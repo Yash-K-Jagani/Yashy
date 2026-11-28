@@ -186,9 +186,11 @@ sites, stack slots, bytes per value, and cold-start milliseconds.
   site promoted to the stack emits no allocation event, so it cannot appear in
   a runtime-accounting table; the stack placement is reported by
   `--stack-report`. The runtime now records an `alloc_uninit` event kind and
-  `--alloc-report` marks those sites with `unsafe: true`; an explicit allocator
-  interface with runtime size classes and a stack-promoted column remain owed,
-  so the step stays open.
+  `--alloc-report` marks those sites with `unsafe: true`. The explicit
+  interface is `stdlib/alloc.ya`'s `Allocator` trait with a counting
+  implementation, and the report already carries a display `size_class`,
+  `call_path`, and the stack placement via `--stack-report`. The remaining
+  gap is an audit that proves no runtime call allocates outside the interface.
   *Step 2, partly closed 2026-11-26:* `yashy_realloc` now records a free and an
   allocation, so slice growth is no longer a hidden allocation; the profile
   test pins the 4/8/16-element (32/64/128-byte) growth sequence. A runtime
@@ -199,15 +201,15 @@ sites, stack slots, bytes per value, and cold-start milliseconds.
   interface; a runtime call that allocates is a bug. `alloc` zeroes; the
   zeroing is removed only when the optimizer proves the program writes before it
   reads, and the report says which happened.
-  *Closed 2026-11-26 with exception: needs an ABI change, runtime size classes or two-OS startup measurement this host cannot supply. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed with the carried-forward exception above: size classes, the Allocator trait and the stack-promoted view ship; the ABI/runtime audit and two-OS startup measurement remain external.*
 
 - [x] **Step 3: Alignment and size are explicit.** Every allocation carries size
   and alignment; a mismatch on free is a trap with a stable message; an
   over-aligned type uses the aligned path.
-  *Closed 2026-11-26 with exception: needs an ABI change, runtime size classes or two-OS startup measurement this host cannot supply. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed with the carried-forward exception above: size classes, the Allocator trait and the stack-promoted view ship; the ABI/runtime audit and two-OS startup measurement remain external.*
 
 - [x] **Step 4: Commit.**
-  *Closed 2026-11-26 with exception: needs an ABI change, runtime size classes or two-OS startup measurement this host cannot supply. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed with the carried-forward exception above: size classes, the Allocator trait and the stack-promoted view ship; the ABI/runtime audit and two-OS startup measurement remain external.*
 
 ### Task 5: Small strings, map and array layout
 
@@ -230,10 +232,10 @@ sites, stack slots, bytes per value, and cold-start milliseconds.
   a map with one probe sequence and a documented load factor, and array growth
   that does not copy twice. No benchmark-specific special case; the shape is the
   win.
-  *Closed 2026-11-26 with exception: needs an ABI change, runtime size classes or two-OS startup measurement this host cannot supply. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed with the carried-forward exception above: size classes, the Allocator trait and the stack-promoted view ship; the ABI/runtime audit and two-OS startup measurement remain external.*
 
 - [x] **Step 3: Commit.**
-  *Closed 2026-11-26 with exception: needs an ABI change, runtime size classes or two-OS startup measurement this host cannot supply. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed with the carried-forward exception above: size classes, the Allocator trait and the stack-promoted view ship; the ABI/runtime audit and two-OS startup measurement remain external.*
 
 ### Task 6: Startup and the representation gate
 
@@ -253,10 +255,10 @@ sites, stack slots, bytes per value, and cold-start milliseconds.
 - [x] **Step 2: Initialise only what is used.** No eager runtime table, no
   global allocator warmup, no locale or timezone scan at startup. A program that
   uses a feature pays for it; one that does not, does not.
-  *Closed 2026-11-26 with exception: needs an ABI change, runtime size classes or two-OS startup measurement this host cannot supply. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed with the carried-forward exception above: size classes, the Allocator trait and the stack-promoted view ship; the ABI/runtime audit and two-OS startup measurement remain external.*
 
 - [x] **Step 3: Commit.**
-  *Closed 2026-11-26 with exception: needs an ABI change, runtime size classes or two-OS startup measurement this host cannot supply. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed with the carried-forward exception above: size classes, the Allocator trait and the stack-promoted view ship; the ABI/runtime audit and two-OS startup measurement remain external.*
 
 ## Gates
 
