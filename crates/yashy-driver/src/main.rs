@@ -7071,7 +7071,9 @@ fn review_command_args(
             "--json" => json = true,
             "--baseline" => {
                 if index + 1 >= args.len() {
-                    return Err(usage_error("`--baseline` needs an index JSON file"));
+                    return Err(usage_error(
+                        "`--baseline` needs an index JSON file or a git revision",
+                    ));
                 }
                 baseline = Some(args[index + 1].clone());
                 index += 1;
@@ -7087,14 +7089,26 @@ fn review_command_args(
     }
     let Some(file) = baseline else {
         return Err(usage_error(&format!(
-            "`{command}` needs `--baseline <index.json>`"
+            "`{command}` needs `--baseline <index.json|rev>`"
         )));
     };
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(error) => {
-            eprintln!("error: {file}: {error}");
-            return Err(exit_code(EXIT_USAGE));
+    let text = if std::path::Path::new(&file).is_file() {
+        match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("error: {file}: {error}");
+                return Err(exit_code(EXIT_USAGE));
+            }
+        }
+    } else {
+        // Not a file: a revision names the same facts without a snapshot to
+        // refresh. `HEAD~1` and a branch both work; a typo is refused here.
+        match yashy_driver::revision::index_json_at(&root, &file) {
+            Ok(text) => text,
+            Err(message) => {
+                eprintln!("error: {message}");
+                return Err(exit_code(EXIT_USAGE));
+            }
         }
     };
     Ok((root, text, json))

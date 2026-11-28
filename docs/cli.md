@@ -1171,16 +1171,18 @@ they appear as `out-of-scope` with their own harness in
 `--fail-under <pct>` gates source conformance; `100` passes when every source
 page reproduces its code.
 
-## `yashyc review --baseline <index.json> [--json] [path]`
+## `yashyc review --baseline <index.json|rev> [--json] [path]`
 
-Compares a snapshot made by `yashyc index --json` with the workspace and
-classifies changes by symbol and kind: signature, effect, contract, ownership
-or behaviour. `public_break` is true only when a `pub` symbol's contract with
-its callers changed; a comment-only edit reports no changes. The same `Review`
-value renders the human list of changes with spans and the schema-v1 JSON with
-`capability_delta`, `unsafe_delta`, `test_delta` and `risk`.
+Compares a snapshot made by `yashyc index --json`, or the tree at a git
+revision, with the workspace and classifies changes by symbol and kind:
+signature, effect, contract, ownership or behaviour. A revision is exported to
+a detached worktree, indexed and removed again. `public_break` is true only
+when a `pub` symbol's contract with its callers changed; a comment-only edit
+reports no changes. The same `Review` value renders the human list of changes
+with spans and the schema-v1 JSON with `capability_delta`, `unsafe_delta`,
+`test_delta` and `risk`.
 
-## `yashyc impact --baseline <index.json> [--json] [path]`
+## `yashyc impact --baseline <index.json|rev> [--json] [path]`
 
 Names the tests, packages, examples and docs a review's changed symbols reach.
 It reports the work to re-run and does not run it; an empty review gives an

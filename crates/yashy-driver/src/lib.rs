@@ -54,6 +54,7 @@ pub mod registry;
 pub mod repl;
 pub mod resolve;
 pub mod review;
+pub mod revision;
 pub mod sample;
 pub mod sandbox;
 pub mod sarif;

@@ -2,10 +2,10 @@
 //!
 //! A line-level diff cannot say whether a change breaks callers. The index can:
 //! it carries signatures, effects, contracts, typestate, visibility, spans and
-//! the capability declarations. `yashyc review --baseline <index.json>` reads
-//! a snapshot made by `yashyc index --json` and reports what changed in the
-//! language's terms, not in the editor's. A change to documentation alone is
-//! not a semantic change.
+//! the capability declarations. `yashyc review --baseline <index.json|rev>`
+//! reads a snapshot made by `yashyc index --json`, or indexes a git revision,
+//! and reports what changed in the language's terms, not in the editor's. A
+//! change to documentation alone is not a semantic change.
 
 use std::collections::BTreeMap;
 use std::path::Path;

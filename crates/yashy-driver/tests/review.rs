@@ -121,6 +121,68 @@ fn a_private_rename_is_bounded_and_not_a_break() {
 }
 
 #[test]
+fn a_git_revision_is_a_baseline_without_a_snapshot_file() {
+    if Command::new("git").arg("--version").output().is_err() {
+        return; // No git on this host; the file baseline is still covered.
+    }
+    let dir = workspace("review-git-baseline");
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .expect("git must run");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    ]);
+
+    common::write(
+        &dir,
+        "main.ya",
+        "pub fn add(int a, int b) -> string {\n    return \"changed\";\n}\n\n\
+         fn helper(int x) -> int {\n    return x + 1;\n}\n\n\
+         fn main() {\n    print(add(1, 2));\n}\n",
+    );
+
+    let (ok, stdout, stderr) = run(&dir, &["review", "--baseline", "HEAD", "--json"]);
+    assert!(ok, "a revision must be a baseline: {stderr}");
+    assert!(stdout.contains("\"kind\": \"signature\""), "{stdout}");
+    assert!(stdout.contains("\"public_break\": true"), "{stdout}");
+
+    // The detached worktree must not survive the review.
+    let worktrees = git(&["worktree", "list", "--porcelain"]);
+    assert_eq!(
+        worktrees.matches("worktree ").count(),
+        1,
+        "only the main worktree remains:\n{worktrees}"
+    );
+
+    let (ok, _, stderr) = run(&dir, &["review", "--baseline", "no-such-rev", "--json"]);
+    assert!(!ok, "an unknown revision must be refused");
+    assert!(
+        stderr.contains("neither a readable index file nor a git revision"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn capability_and_test_deltas_are_reported() {
     let dir = workspace("review-deltas");
     let base = baseline(&dir);

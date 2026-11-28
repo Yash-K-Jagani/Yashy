@@ -10,7 +10,14 @@ not a line diff.
 $ yashyc index --json > baseline.json
 $ yashyc review --baseline baseline.json --json
 $ yashyc impact --baseline baseline.json --json
+$ yashyc review --baseline HEAD~1 --json
 ```
+
+`--baseline` takes an index file or a git revision. A revision is checked out
+into a detached worktree, indexed by the same code the working tree uses, and
+removed again, so `HEAD~1`, a branch and a tag all work without a snapshot to
+refresh. The exported paths are rebased onto the workspace, so a symbol that
+did not move is still the same symbol.
 
 ## What counts as a change
 
@@ -46,7 +53,7 @@ the same `Review` value.
 The report says what to re-run; it does not run it. An empty review gives an
 empty impact.
 
-The baseline must be an index snapshot from this compiler. Review does not
-read git history, and a snapshot from another toolchain version can name
-spans that no longer match. The SDK wrapper, MCP resources and prompts, and a
-git-aware baseline are still owed.
+The baseline must be an index snapshot from this compiler or a git revision.
+A snapshot from another toolchain version can name spans that no longer
+match. The SDK wrapper (`yashy_sdk::review` and `yashy_sdk::impact`) and the
+MCP resources and prompts ship with the same model.

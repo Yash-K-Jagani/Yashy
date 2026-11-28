@@ -401,14 +401,14 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "review",
         summary: "classify semantic changes against a recorded index",
-        usage: "yashyc review --baseline <index.json> [--json] [path]",
+        usage: "yashyc review --baseline <index.json|rev> [--json] [path]",
         flags: &["--baseline", "--json"],
         takes_path: false,
     },
     CommandSpec {
         name: "impact",
         summary: "name the work to re-run after semantic changes",
-        usage: "yashyc impact --baseline <index.json> [--json] [path]",
+        usage: "yashyc impact --baseline <index.json|rev> [--json] [path]",
         flags: &["--baseline", "--json"],
         takes_path: false,
     },
