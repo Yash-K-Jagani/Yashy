@@ -290,8 +290,10 @@ what keeps a 138-week programme honest.
   the same array as `certificates`. The rule mapping is a closed match over
   `ObligationKind` (`RUNTIME-2` for bounds/overflow, `TYPE-6` for shifts), so an
   obligation without a rule cannot be emitted. Both renderings are documented
-  in `docs/cli.md`. The CI orphan check that asserts every rule appears in a
-  certificate (Step 3) is still owed.
+  in `docs/cli.md`. `crates/yashy-driver/tests/verify.rs` now drives a program
+  with both obligations and refuses a certificate with an empty rule, so an
+  orphan cannot enter the JSON report.
+
 - [x] **Step 5: Commit.**
 
 ### Task 6: Examples and book

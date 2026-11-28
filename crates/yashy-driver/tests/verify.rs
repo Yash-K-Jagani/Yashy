@@ -638,6 +638,45 @@ fn require_inventory_warns_when_a_program_trusts_c() {
 }
 
 #[test]
+fn every_obligation_kind_has_a_rule_in_the_certificates() {
+    let dir = work_dir("verify-certificate-orphans");
+    write(
+        &dir,
+        "main.ya",
+        "fn main() {\n    print(1 << 3);\n    const values = [1, 2, 3];\n    print(values[1]);\n}\n",
+    );
+    let output = run(
+        &dir,
+        &[
+            "verify",
+            "--json",
+            "--certificates",
+            "certs.json",
+            "main.ya",
+        ],
+    );
+    let json = stdout(&output);
+    assert_eq!(output.status.code(), Some(0), "{json}");
+    let value = yashy_common::json_rpc::parse(&json).expect("a JSON report");
+    let certificates = value
+        .get("certificates")
+        .and_then(yashy_common::json_rpc::Value::as_array)
+        .expect("a certificate array");
+    assert!(!certificates.is_empty(), "the program has obligations: {json}");
+    let mut rules = std::collections::BTreeSet::new();
+    for certificate in certificates {
+        let rule = certificate
+            .get("rule")
+            .and_then(yashy_common::json_rpc::Value::as_str)
+            .expect("a certificate has a rule");
+        assert!(!rule.is_empty(), "an orphan certificate: {certificate:?}");
+        rules.insert(rule.to_string());
+    }
+    assert!(rules.contains("TYPE-6"), "the shift rule: {rules:?}");
+    assert!(rules.contains("RUNTIME-2"), "the bounds rule: {rules:?}");
+}
+
+#[test]
 fn certificates_report_each_obligation_with_its_rule_and_span() {
     let dir = work_dir("verify-certificates");
     write(&dir, "shift.ya", "fn main() {\n    print(1 << 3);\n}\n");
