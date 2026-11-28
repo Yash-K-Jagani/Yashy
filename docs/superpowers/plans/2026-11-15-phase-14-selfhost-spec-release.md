@@ -405,8 +405,11 @@ end stays the reference for the 2.0 release (design call 7).
   `docs/migrate/2.0-to-2027.md` are tested programs: `crates/yashy-driver/tests/migrate_docs.rs`
   extracts every `yashy` block, checks it with the shipping compiler and
   compares the `edition` claim with `yashyc migrate --dry-run`. The advisory
-  half is a signed feed (`yashyc advisory --check`); running it against a real
-  resolved lockfile is still owed.
+  half is a signed feed (`yashyc advisory --check`); `audit --feed` matches it
+  against every package the lockfile resolves, including a path dependency,
+  and `crates/yashy-driver/tests/audit.rs` pins that. The guide is checked
+  with the shipping compiler; compiling it with the previous release still
+  needs a shipped 1.0 binary.
 
 - [x] **Step 2: Advisories are a signed feed, not a web page.** The format is
   a small, versioned JSON document signed by the release key; the feed is

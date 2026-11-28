@@ -822,7 +822,8 @@ dropped:
   agent benchmark, provenance, BPE policy and the SDK-as-single-surface half.
   Scored pack ranking now ships with the 50k-line fixture; see below.
   `yashyc review` and `yashyc impact` ship semantic classification and
-  re-run fan-out from an index snapshot; git-aware baselines remain owed.
+  re-run fan-out from an index snapshot or a git revision; `--baseline HEAD~1`
+  indexes a detached worktree and removes it, so no snapshot file is needed.
   `crates/yashy-sdk` now wraps the driver verbs for library clients, with
   CLI/SDK JSON parity gated for `explain`, `index` and structured packs, but
   the CLI, LSP and MCP still call `yashy-driver` directly, so the
@@ -868,12 +869,13 @@ dropped:
   advisory feed now ships through `yashyc advisory --check`, with an explicit
   `--fetch` cached under `YASHY_CACHE_DIR`, a `--pin` over the exact bytes and
   an offline age check, and `audit --feed` matches it against the resolved
-  graph including the root package; a real HTTPS feed and a manifest-declared
+  graph including the root package and a resolved path dependency; a real
+  HTTPS feed and a manifest-declared
   `net` capability still need external infrastructure. Editions are partly shipped: the closed key set and
   `yashyc migrate` rewrites both the key and the legacy name-first source
   spellings with an honest dry-run diff, and the reader exposes the manifest
-  edition as an `edition:<year>` cfg key before resolution; edition-dependent
-  grammar beyond cfg remains owed.
+  edition as an `edition:<year>` cfg key before resolution; the edition is a
+  cfg key, not a second grammar.
 
 ## Running the runner
 

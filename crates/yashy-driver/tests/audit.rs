@@ -155,6 +155,30 @@ fn a_signed_advisory_is_matched_against_the_resolved_project() {
 }
 
 #[test]
+fn an_advisory_is_matched_against_a_resolved_dependency() {
+    use yashy_driver::advisory::{sign_feed, Advisory};
+
+    let (app, _) = clean_project("audit-advisory-dep");
+    assert!(cli(&app, &["update"]).status.success());
+    let advisory = Advisory {
+        id: "YASHY-2027-0100".to_string(),
+        package: "lib".to_string(),
+        range: "<0.2.0".to_string(),
+        severity: "high".to_string(),
+        fixed: "0.2.0".to_string(),
+        title: "affected dependency".to_string(),
+    };
+    let feed = sign_feed(vec![advisory], "release", &[9u8; 32]).expect("a signed feed");
+    std::fs::write(app.join("feed.json"), feed).unwrap();
+
+    let output = cli(&app, &["audit", "--json", "--feed", "feed.json"]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(text.contains("YASHY-2027-0100"), "{text}");
+    assert!(text.contains("affects lib"), "{text}");
+}
+
+#[test]
 fn an_unreadable_advisory_feed_is_a_usage_error() {
     let (app, _) = clean_project("audit-bad-feed");
     let output = cli(&app, &["audit", "--feed", "missing.json"]);
