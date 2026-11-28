@@ -69,7 +69,9 @@ compiler grows more phases to measure.
   query database, so the hundred checks now run on a bounded worker pool and
   merge back in source order. `crates/yashy-driver/tests/test_runner_v2.rs`
   measures 100 tests finishing in under 2 s; before the change the same test
-  took 2.1 s on this machine.
+  took 2.1 s on this machine. The loader now resolves the stdlib root once per
+  process instead of once per test, removing a repeated `current_exe` and set
+  of directory probes from the load phase (1.3 s → ~0.3 s warm).
 - [x] **Step 4: Preserve the 1.0 semantics.** A test is a Yashy program with
   `main`; exit 0 is a pass. Keep `--filter`, `--json`, `--timings`, `--list`,
   `--sandbox`, `--target`, `--jobs`. `compile_error` and `failed` stay

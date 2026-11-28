@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use yashy_common::{Diagnostic, FileId, Severity, SourceMap, Span};
 use yashy_lexer::{Lexer, Token, TokenKind};
@@ -181,6 +182,14 @@ fn declared_name(item: &Item) -> Option<&str> {
 /// candidate must be a directory; a stale path is ignored rather than turned
 /// into a confusing "module not found" for every import.
 pub fn default_stdlib_root() -> Option<PathBuf> {
+    static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    ROOT.get_or_init(|| find_stdlib_root()).clone()
+}
+
+/// The uncached search. A hundred small checks in one harness ask for the same
+/// root a hundred times; `current_exe` and the directory probes are a
+/// measurable part of the load phase when they are repeated that often.
+fn find_stdlib_root() -> Option<PathBuf> {
     if let Some(value) = env::var_os("YASHY_STDLIB") {
         let path = PathBuf::from(value);
         if path.is_dir() {
