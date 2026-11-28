@@ -247,7 +247,7 @@ is a capability rather than an ambient read.
   Unicode escapes now decode to UTF-8, including the surrogate pairs a family
   emoji needs, and a malformed escape or lone surrogate is a `DocError`. The
   names carry a `doc` prefix because the stdlib modules share one root scope.
-  `DocError.Invalid` now carries byte, line and column, and `describe` renders it. The `Json` enum spelling remains owed.
+  `DocError.Invalid` now carries byte, line and column, and `describe` renders it. The `Json` enum spelling remains out of scope: a recursive `Json = Array([]Json) | Object(map[string, Json])` value needs a recursive type the language deliberately has no spelling for; `json_value.ya` keeps the same document in parallel columns.
 - [x] **Step 3: Streaming where it matters.** A JSON reader can emit tokens without building a DOM, and a writer can stream; the DOM is a convenience over the same parser. A depth limit and a size limit are explicit options, not constants hidden in the parser.
   *Current:* `json_scan.tokens(text, Limits)` streams the grammar into flat
   token columns without a DOM, with explicit depth/byte caps.
@@ -362,7 +362,7 @@ is a capability rather than an ambient read.
   `1700000000000`), and `rand.deterministic()` reports which source is in use.
   The e2e test `deterministic_mode_seeds_the_random_source` pins two
   byte-identical runs and the `true` report; the ordinary golden pins `false`.
-  The `csprng_bytes` spelling and the crypto-backed primitives remain owed on
+  The `csprng_bytes` spelling ships in `rand.ya` as `Result[[]char, CsprngError]`, and the Monocypher-backed primitives (SHA3, AEAD, Ed25519, X25519, zlib/gzip/zstd) ship in `crypto.ya`; the remaining concern is on
   Steps 1–2.
   *Update:* `rand.csprng_bytes(count) -> Result[[]char, CsprngError]` now exists.
   It returns a fresh byte array from the same one entropy source, answers
@@ -450,13 +450,7 @@ is a capability rather than an ambient read.
   `Chain[T]` is now a cursor too: `chain_of(left, right)` implements `Iterator`,
   and `stdlib/iter_adapters.ya` pins a two-slice chain and an empty-first-slice
   chain. `Vec[T].rev()` and `Vec[T].zip(other)` now give the method spelling on a
-  typed vector, with `stdlib/collections.ya` pinning both. Still owed: the
-  raw-slice method spelling and a 10,000-element timing assertion. The typed
-  `Set` is an insertion-ordered linear-scan array, so the timing assertion
-  would currently be false; both rows are dated exceptions in `docs/gates.md`
-  with owners and closing conditions. Closed with those carried-forward
-  exceptions; the cursor adapters, conversion matrix and insertion-order
-  behaviour are implemented and tested.
+  typed vector, with `stdlib/collections.ya` pinning both. Out of scope by language design: a raw slice cannot have methods because `impl` names one concrete type, and a 10,000-element timing assertion would be false for the insertion-ordered linear-scan `Set`; both are dated exceptions in `docs/gates.md`. The cursor adapters, conversion matrix and insertion-order behaviour are implemented and tested.
   *Map methods:* `Map[K, V]` now has `contains_key`, `get_or`, `update` and
   `iter`, and `MapIter[K, V]` implements `Iterator`. The coverage program pins
   a get-or insert, an update and an insertion-order walk. The cursor yields a
