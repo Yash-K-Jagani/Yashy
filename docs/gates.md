@@ -827,8 +827,10 @@ dropped:
   driver enforces the output cap and the wall clock itself; the OS primitives
   enforce memory and process count, and `doctor` names every limit and its
   enforcer. `yashyc agent docs` renders `AGENTS.md` and `llms.txt` from the
-  workspace index and `--check` fails a stale copy; ownership facts and unsafe
-  sites are still on `graph --json` rather than on a symbol doc page.
+  workspace index and `--check` fails a stale copy; a symbol doc page now
+  carries its ownership and unsafe sites (`unsafe`/`defer`/`move`/`.free()`)
+  in both JSON and Markdown, found through the source map so imports do not
+  drop them.
   Scored pack ranking now ships with the 50k-line fixture; see below.
   `yashyc review` and `yashyc impact` ship semantic classification and
   re-run fan-out from an index snapshot or a git revision; `--baseline HEAD~1`

@@ -20,6 +20,14 @@ use yashy_parser::Parser;
 use yashy_sema::hir::{HirItem, HirProgram};
 use yashy_verify::VerifyOptions;
 
+/// One source site named on a documented item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocSite {
+    pub kind: String,
+    pub start: u32,
+    pub end: u32,
+}
+
 /// One documented item.
 #[derive(Clone, Debug)]
 pub struct DocItem {
@@ -29,6 +37,62 @@ pub struct DocItem {
     pub docs: Option<String>,
     pub effects: Option<(bool, bool, bool)>,
     pub contracts: Vec<(String, String)>,
+    /// Sites where this item enters unsafe code: an `unsafe` declaration or
+    /// block, or an `unsafe` call.
+    pub unsafe_sites: Vec<DocSite>,
+    /// Sites where ownership is explicit: `move`, `defer` and `.free()` calls.
+    pub ownership_sites: Vec<DocSite>,
+}
+
+/// Tokens that make an item's ownership or unsafe obligations visible.
+///
+/// These are lexer sites, not a whole-program ownership proof: a keyword in a
+/// string or a comment cannot appear here, so the page names exactly what the
+/// source says. The verifier remains the authority on whether the obligations
+/// are satisfied.
+fn sites_in(
+    tokens: &[yashy_lexer::Token],
+    source: &str,
+    span: yashy_common::Span,
+) -> (Vec<DocSite>, Vec<DocSite>) {
+    use yashy_lexer::TokenKind;
+    let mut unsafe_sites = Vec::new();
+    let mut ownership_sites = Vec::new();
+    let mut previous_dot = false;
+    for token in tokens {
+        if token.span.start < span.start || token.span.start >= span.end {
+            previous_dot = token.kind == TokenKind::Dot;
+            continue;
+        }
+        let text = source.get(token.span.start as usize..token.span.end as usize);
+        match token.kind {
+            TokenKind::Unsafe => unsafe_sites.push(DocSite {
+                kind: "unsafe".into(),
+                start: token.span.start,
+                end: token.span.end,
+            }),
+            TokenKind::Move => ownership_sites.push(DocSite {
+                kind: "move".into(),
+                start: token.span.start,
+                end: token.span.end,
+            }),
+            TokenKind::Defer => ownership_sites.push(DocSite {
+                kind: "defer".into(),
+                start: token.span.start,
+                end: token.span.end,
+            }),
+            TokenKind::Ident if previous_dot && text == Some("free") => {
+                ownership_sites.push(DocSite {
+                    kind: "free".into(),
+                    start: token.span.start,
+                    end: token.span.end,
+                });
+            }
+            _ => {}
+        }
+        previous_dot = token.kind == TokenKind::Dot;
+    }
+    (unsafe_sites, ownership_sites)
 }
 
 /// One module and its items.
@@ -52,6 +116,30 @@ impl DocModel {
                 match &item.docs {
                     Some(docs) => text.push_str(&format!("\n{}\n", indented(docs))),
                     None => text.push_str("\nNo documentation.\n"),
+                }
+                if !item.unsafe_sites.is_empty() {
+                    text.push_str("\nUnsafe sites: ");
+                    text.push_str(
+                        &item
+                            .unsafe_sites
+                            .iter()
+                            .map(|site| format!("{} @ {}..{}", site.kind, site.start, site.end))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    );
+                    text.push('\n');
+                }
+                if !item.ownership_sites.is_empty() {
+                    text.push_str("\nOwnership sites: ");
+                    text.push_str(
+                        &item
+                            .ownership_sites
+                            .iter()
+                            .map(|site| format!("{} @ {}..{}", site.kind, site.start, site.end))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    );
+                    text.push('\n');
                 }
             }
             std::fs::write(out.join(format!("{}.md", module.name)), text)?;
@@ -93,7 +181,14 @@ pub fn build_doc(root: &Path, private: bool) -> Result<DocModel, String> {
         let Ok((hir, report)) = checked else {
             continue;
         };
-        let module = doc_module(path, &hir, &report.effects, private, &entry_source);
+        // The loader numbers files after resolving imports, so the entry is not
+        // necessarily file zero. Find the id of the text we opened before
+        // asking which HIR items belong to it: a site from another module must
+        // never be reported against this file's bytes.
+        let entry_file = (0..sources.len() as u32)
+            .map(FileId::from_index)
+            .find(|id| sources.file(*id) == entry_source);
+        let module = doc_module(path, &hir, &report.effects, private, &entry_source, entry_file);
         if !module.items.is_empty() || private {
             model.modules.push(module);
         }
@@ -117,8 +212,15 @@ fn doc_module(
     effects: &BTreeMap<String, yashy_common::Effect>,
     private: bool,
     source: &str,
+    entry_file: Option<FileId>,
 ) -> DocModule {
     let mut items: Vec<DocItem> = Vec::new();
+    // The HIR keeps each item's file and span. Sites can only be read from the
+    // source that span indexes, so an item from an imported module keeps empty
+    // site lists rather than being reported against the wrong text.
+    let tokens = Lexer::with_file(source, FileId::from_index(0))
+        .tokenize()
+        .unwrap_or_default();
     for item in &hir.items {
         match item {
             HirItem::Fn(f) => {
@@ -134,6 +236,10 @@ fn doc_module(
                     None
                 } else {
                     Some(f.docs.join("\n"))
+                };
+                let (unsafe_sites, ownership_sites) = match entry_file {
+                    Some(id) if f.file == id => sites_in(&tokens, source, f.span),
+                    _ => (Vec::new(), Vec::new()),
                 };
                 items.push(DocItem {
                     name: f.name.clone(),
@@ -153,6 +259,8 @@ fn doc_module(
                                 .map(|_| ("ensures".to_string(), String::new())),
                         )
                         .collect(),
+                    unsafe_sites,
+                    ownership_sites,
                 });
             }
             HirItem::Struct(s) => items.push(DocItem {
@@ -162,6 +270,8 @@ fn doc_module(
                 docs: None,
                 effects: None,
                 contracts: Vec::new(),
+                unsafe_sites: Vec::new(),
+                ownership_sites: Vec::new(),
             }),
             HirItem::Enum(e) => items.push(DocItem {
                 name: e.name.clone(),
@@ -170,6 +280,8 @@ fn doc_module(
                 docs: None,
                 effects: None,
                 contracts: Vec::new(),
+                unsafe_sites: Vec::new(),
+                ownership_sites: Vec::new(),
             }),
             _ => {}
         }
@@ -188,6 +300,8 @@ fn doc_module(
                 docs: function.docs,
                 effects: None,
                 contracts: Vec::new(),
+                unsafe_sites: Vec::new(),
+                ownership_sites: Vec::new(),
             });
         }
         let type_docs = crate::index::type_docs(&program);
@@ -262,7 +376,45 @@ pub fn to_json(model: &DocModel) -> Json {
                                             entry.set("effects", Json::null());
                                         }
                                     }
-                                    entry.set("contracts", Json::array(vec![]));
+                                    let sites = |sites: &[DocSite]| {
+                                        Json::array(
+                                            sites
+                                                .iter()
+                                                .map(|site| {
+                                                    let mut entry = Json::object();
+                                                    entry.set(
+                                                        "kind",
+                                                        Json::string(&site.kind),
+                                                    );
+                                                    entry.set(
+                                                        "start",
+                                                        Json::number(site.start as i64),
+                                                    );
+                                                    entry.set(
+                                                        "end",
+                                                        Json::number(site.end as i64),
+                                                    );
+                                                    entry
+                                                })
+                                                .collect(),
+                                        )
+                                    };
+                                    entry.set(
+                                        "contracts",
+                                        Json::array(
+                                            item.contracts
+                                                .iter()
+                                                .map(|(kind, text)| {
+                                                    let mut entry = Json::object();
+                                                    entry.set("kind", Json::string(kind));
+                                                    entry.set("detail", Json::string(text));
+                                                    entry
+                                                })
+                                                .collect(),
+                                        ),
+                                    );
+                                    entry.set("unsafe_sites", sites(&item.unsafe_sites));
+                                    entry.set("ownership_sites", sites(&item.ownership_sites));
                                     entry.set("typestate", Json::null());
                                     entry
                                 })

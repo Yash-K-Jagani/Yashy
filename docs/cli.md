@@ -1358,6 +1358,13 @@ with `--private`; an undocumented public item appears with
 from. The output is byte-identical across runs and OSes. HTML is out of
 scope: the Markdown is what `llms.txt` and the index already consume.
 
+Each item names the unsafe and ownership sites found in its own source —
+`unsafe`, `defer`, `move` and `.free()` byte spans — under `unsafe_sites` and
+`ownership_sites`, rendered the same way in Markdown and JSON. A keyword in a
+string or a comment is not a site, and an item from another module is not
+reported against this file's bytes. These are sites, not an ownership proof;
+`verify` remains the authority on whether the obligations hold.
+
 `--serve` builds the model once and serves it on `127.0.0.1` only. `--port 0`
 asks the OS for a free port and prints the chosen URL; the loop never binds a
 wildcard address and has no write route. The routes are `/` (index), `/json`,

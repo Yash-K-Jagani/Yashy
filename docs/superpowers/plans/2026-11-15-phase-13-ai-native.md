@@ -365,9 +365,15 @@ agent run reproducible.
   is byte-identical; `--check` renders in memory and exits 1 naming each stale
   file. `crates/yashy-driver/tests/agents_docs.rs` pins the map, the stability,
   the stale check and the JSON form. A symbol doc page carries its type,
-  effects and contracts (`yashyc doc --json`); the unsafe effect is visible in
-  `index --json`, but ownership facts and per-site unsafe spans are still not
-  on a symbol doc page, so that half stays owed.
+  effects and contracts (`yashyc doc --json`). *Closed 2026-11-29 (sites half):*
+  each item also carries `unsafe_sites` and `ownership_sites` — lexer-identified
+  `unsafe`, `defer`, `move` and `.free()` byte spans inside that item's own
+  source, rendered in both the JSON and Markdown pages. The entry file id is
+  found from the source map, so sites survive an import. Contracts now render
+  from the checked HIR instead of an empty array. These are sites, not a
+  whole-program ownership proof; the verifier stays the authority on whether
+  the obligations hold. `crates/yashy-driver/tests/doc.rs` pins both renderings,
+  the imported case and the refusal to read a keyword inside a string.
 
 - [x] **Step 2: Provenance is recorded, not inferred.** Every applied edit
   carries the session id, the tool, the span, the before/after hash and the

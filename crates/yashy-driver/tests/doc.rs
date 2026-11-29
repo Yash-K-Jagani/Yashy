@@ -109,7 +109,56 @@ fn the_json_carries_every_field() {
     let dir = library_dir("doc-json");
     let (code, stdout, stderr) = run(&["doc", "--json", dir.to_str().unwrap()]);
     assert_eq!(code, 0, "stderr: {stderr}");
-    for field in ["\"name\"", "\"kind\"", "\"signature\"", "\"docs\"", "\"effects\"", "\"contracts\"", "\"typestate\""] {
+    for field in ["\"name\"", "\"kind\"", "\"signature\"", "\"docs\"", "\"effects\"", "\"contracts\"", "\"typestate\"", "\"unsafe_sites\"", "\"ownership_sites\""] {
         assert!(stdout.contains(field), "the {field} field:\n{stdout}");
     }
+}
+
+#[test]
+fn sites_survive_an_import_because_the_entry_is_not_necessarily_file_zero() {
+    let dir = common::work_dir("doc-sites-import");
+    common::write(&dir, "lib.ya", "pub fn helper() -> int { return 1; }\n");
+    common::write(
+        &dir,
+        "main.ya",
+        "import lib;\n/// Releases.\npub fn release() {\n    let p = alloc(8);\n    defer p.free();\n}\n",
+    );
+    let (code, stdout, stderr) = run(&["doc", "--json", dir.to_str().unwrap()]);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("\"kind\": \"defer\""), "{stdout}");
+    assert!(stdout.contains("\"kind\": \"free\""), "{stdout}");
+}
+
+#[test]
+fn a_symbol_page_names_its_unsafe_and_ownership_sites() {
+    let dir = common::work_dir("doc-sites");
+    common::write(
+        &dir,
+        "lib.ya",
+        "/// Releases its buffer.\npub fn release() {\n    let p = alloc(8);\n    defer p.free();\n    unsafe { let x = 1; }\n}\n",
+    );
+    let out = dir.join("out");
+    let (code, _, stderr) = run(&["doc", "--out", out.to_str().unwrap(), dir.to_str().unwrap()]);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let page = std::fs::read_to_string(out.join("lib.md")).expect("lib.md is written");
+    assert!(page.contains("Unsafe sites: unsafe @"), "the unsafe site:\n{page}");
+    assert!(page.contains("Ownership sites: defer @"), "the defer site:\n{page}");
+    assert!(page.contains("free @"), "the free site:\n{page}");
+
+    let (code, stdout, stderr) = run(&["doc", "--json", dir.to_str().unwrap()]);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("\"kind\": \"unsafe\""), "{stdout}");
+    assert!(stdout.contains("\"kind\": \"defer\""), "{stdout}");
+    assert!(stdout.contains("\"kind\": \"free\""), "{stdout}");
+    // A string or a comment carrying the same word is not a site.
+    common::write(
+        &dir,
+        "lib.ya",
+        "/// defer free unsafe\npub fn release() {\n    let note = \"defer free unsafe\";\n}\n",
+    );
+    let (code, stdout, stderr) = run(&["doc", "--json", dir.to_str().unwrap()]);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(!stdout.contains("\"kind\": \"defer\""), "{stdout}");
+    assert!(!stdout.contains("\"kind\": \"unsafe\""), "{stdout}");
+    assert!(!stdout.contains("\"kind\": \"free\""), "{stdout}");
 }
