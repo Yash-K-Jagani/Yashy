@@ -124,7 +124,13 @@ agent run reproducible.
   `parameter` declaration fragment such as `int count = 0`, adds it to the
   function's declaration and appends the default expression at every call site;
   a fragment without a default is refused and the whole patch is re-checked.
-  The MCP test pins both halves. Extract-function is still owed.
+  The MCP test pins both halves. *Closed 2026-11-29 for the parameterless
+  subset of extract-function:* `refactor` with `operation: "extract-function"`
+  takes a byte range, a name and a return type, inserts
+  `fn <name>() -> <type> { return <range>; }` above the enclosing declaration
+  and replaces the range with a call. Because the patch is re-checked, an
+  expression that needs a captured local cannot be extracted silently. All six
+  refactor operations now have a shipped, tested subset.
 
 - [x] **Step 4: No shell, ever.** The MCP surface has no command execution, no
   environment mutation, no network, and no path outside the workspace root. A

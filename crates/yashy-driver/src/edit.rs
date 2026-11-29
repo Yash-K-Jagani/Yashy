@@ -482,6 +482,103 @@ pub fn commit_annotation(text: &str) -> Result<CommitAnnotation, String> {
     })
 }
 
+/// A patch that extracts a byte range into a parameterless function.
+///
+/// This is the conservative form of extract-function: the body must check on
+/// its own with the caller's declared return type, so an expression that reads
+/// a local binding is rolled back rather than silently capturing it. The new
+/// function is inserted before the enclosing function's declaration line and
+/// the original range becomes a call.
+pub fn extract_function_patch(
+    root: &std::path::Path,
+    shown: &str,
+    start: usize,
+    end: usize,
+    name: &str,
+    returns: &str,
+) -> Result<Patch, EditError> {
+    let path = root.join(shown);
+    let base = std::fs::canonicalize(root).map_err(|error| EditError::Io(error.to_string()))?;
+    let canonical = std::fs::canonicalize(&path).map_err(|error| EditError::Io(error.to_string()))?;
+    if !canonical.starts_with(&base) {
+        return Err(EditError::OutsideWorkspace(shown.to_string()));
+    }
+    let text = std::fs::read_to_string(&path).map_err(|error| EditError::Io(error.to_string()))?;
+    let expression = text
+        .get(start..end)
+        .filter(|slice| !slice.trim().is_empty())
+        .ok_or_else(|| EditError::InvalidSpan(shown.to_string()))?;
+    let tokens = yashy_lexer::Lexer::new(name)
+        .tokenize()
+        .map_err(|diagnostics| {
+            EditError::CheckFailed(diagnostics.iter().map(|d| d.message.clone()).collect())
+        })?;
+    let identifiers = tokens
+        .iter()
+        .filter(|token| token.kind == yashy_lexer::TokenKind::Ident)
+        .count();
+    if identifiers != 1
+        || tokens.iter().any(|token| {
+            !matches!(
+                token.kind,
+                yashy_lexer::TokenKind::Ident | yashy_lexer::TokenKind::Eof
+            )
+        })
+    {
+        return Err(EditError::CheckFailed(vec![format!(
+            "`{name}` is not one identifier"
+        )]));
+    }
+    if returns.trim().is_empty() {
+        return Err(EditError::CheckFailed(vec![
+            "extract-function needs a return type".to_string(),
+        ]));
+    }
+    // Insert above the nearest declaration line at or before the range. A
+    // range outside a function is a usage error rather than a guess.
+    let mut line_start = text[..start].rfind('\n').map(|at| at + 1).unwrap_or(0);
+    while line_start > 0 {
+        let line_end = text[line_start..].find('\n').map(|at| line_start + at).unwrap_or(text.len());
+        if text[line_start..line_end].contains("fn ") {
+            break;
+        }
+        line_start = text[..line_start.saturating_sub(1)]
+            .rfind('\n')
+            .map(|at| at + 1)
+            .unwrap_or(0);
+        if line_start == 0 && !text[..line_end].contains("fn ") {
+            return Err(EditError::CheckFailed(vec![
+                "the range is not inside a function".to_string(),
+            ]));
+        }
+    }
+    let hash = file_hash(&path)?;
+    let function = format!(
+        "fn {name}() -> {} {{\n    return {};\n}}\n\n",
+        returns.trim(),
+        expression.trim()
+    );
+    Ok(Patch {
+        edits: vec![
+            Edit {
+                file: shown.to_string(),
+                span: Span::new(line_start as u32, line_start as u32),
+                expected_hash: hash.clone(),
+                replacement: function,
+                rationale: format!("extract `{expression}` into `{name}`"),
+            },
+            Edit {
+                file: shown.to_string(),
+                span: Span::new(start as u32, end as u32),
+                expected_hash: hash,
+                replacement: format!("{name}()"),
+                rationale: format!("call the extracted `{name}`"),
+            },
+        ],
+        expected_tree_hash: tree_hash(root)?,
+    })
+}
+
 /// A patch that adds one defaulted parameter to a function and its callers.
 ///
 /// `parameter` is written as a declaration fragment (`int count = 0`); the

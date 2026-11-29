@@ -42,7 +42,10 @@ with statements or early returns is refused rather than guessed. With
 `operation: "change-signature"` it takes `path`, `from` and `parameter`
 (`int count = 0`): the defaulted parameter is added to the declaration and the
 default expression is passed at every call site, then the patch is re-checked.
-`format` takes `path`
+With `operation: "extract-function"` it takes `path`, `name`, `returns`,
+`start` and `end`, extracts that byte range into a parameterless function and
+replaces the range with a call; an expression that reads a local is refused by
+the re-check rather than silently capturing it. `format` takes `path`
 and applies the canonical formatter through that transaction; `lint` takes an
 optional `group` and returns diagnostics without writing anything. `fix` takes
 `path` and applies only machine-applicable suggestions through the same

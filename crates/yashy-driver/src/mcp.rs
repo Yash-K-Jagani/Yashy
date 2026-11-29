@@ -650,6 +650,39 @@ fn call_edit_tool(root: &Path, id: Value, name: &str, arguments: Option<&Value>)
     } else if arguments
         .get("operation")
         .and_then(Value::as_str)
+        == Some("extract-function")
+    {
+        let shown = arguments.get("path").and_then(Value::as_str).unwrap_or("");
+        let name = arguments.get("name").and_then(Value::as_str).unwrap_or("");
+        let returns = arguments.get("returns").and_then(Value::as_str).unwrap_or("");
+        let start = arguments.get("start").and_then(Value::as_i64).unwrap_or(-1);
+        let end = arguments.get("end").and_then(Value::as_i64).unwrap_or(-1);
+        if shown.is_empty()
+            || name.is_empty()
+            || returns.is_empty()
+            || start < 0
+            || end <= start
+        {
+            return error(
+                id,
+                -32602,
+                "`extract-function` needs `path`, `name`, `returns`, `start` and `end`",
+            );
+        }
+        match crate::edit::extract_function_patch(
+            root,
+            shown,
+            start as usize,
+            end as usize,
+            name,
+            returns,
+        ) {
+            Ok(patch) => patch,
+            Err(edit_error) => return error(id, -32001, &edit_error.message()),
+        }
+    } else if arguments
+        .get("operation")
+        .and_then(Value::as_str)
         == Some("change-signature")
     {
         let shown = arguments.get("path").and_then(Value::as_str).unwrap_or("");

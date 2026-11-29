@@ -324,6 +324,26 @@ fn refactor_changes_a_signature_and_passes_defaults_at_call_sites() {
 }
 
 #[test]
+fn refactor_extracts_an_expression_into_a_function() {
+    let dir = common::work_dir("mcp-refactor-extract");
+    let source = "fn main() {\n    assert(1 + 2 == 3);\n}\n";
+    common::write(&dir, "main.ya", source);
+    let at = source.find("1 + 2").expect("the expression is in the source");
+    allow_every_verb(&dir);
+    let mut mcp = Mcp::start(&dir);
+    let arguments = format!(
+        r#"{{"name":"refactor","arguments":{{"path":"main.ya","operation":"extract-function","name":"three","returns":"int","start":{},"end":{}}}}}"#,
+        at,
+        at + 5
+    );
+    let response = mcp.call(&request(64, "tools/call", &arguments));
+    assert!(response.contains("\"applied\""), "{response}");
+    let patched = std::fs::read_to_string(dir.join("main.ya")).unwrap();
+    assert!(patched.contains("fn three() -> int"), "{patched}");
+    assert!(patched.contains("assert(three() == 3)"), "{patched}");
+}
+
+#[test]
 fn lint_reports_diagnostics_without_mutating() {
     let dir = workspace_dir();
     let before = std::fs::read(dir.join("bad.ya")).unwrap();
