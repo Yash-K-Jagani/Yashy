@@ -1135,7 +1135,11 @@ byte-identical across runs.
 `outline` prints one file's symbols in source order, one line each.
 `graph` prints the module graph plus the call graph; `--json` is
 `{"nodes":[...],"edges":[{"from","to","kind":"import"|"call"}]}` and
-`--dot` is Graphviz. `--from <symbol> --depth <n>` is a JSON query over that
+`--dot` is Graphviz. The JSON also carries a `symbols` array rendered from the
+same model as `index --json`: name, kind, file, span, signature, effects,
+contracts, typestate, visibility, docs, `ownership_sites` and `unsafe_sites`.
+`nodes` and `edges` keep schema v1; `symbols` is additive, so a caller that
+only reads the graph is unaffected. `--from <symbol> --depth <n>` is a JSON query over that
 same graph: it returns the start node, every node reachable within `n` edges
 and only the edges that led there; `--depth 0` has no edges. `--edges
 import,call` restricts the query to the named kinds; the graph models those two,

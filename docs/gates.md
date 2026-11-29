@@ -819,8 +819,10 @@ dropped:
   now carries an ABI version, direction-aware ownership markers and a
   `--header --check` drift gate; `--emit=staticlib` writes a self-contained
   `lib<stem>.a`/`.lib`, and library targets need no `main`.
-- Phase 13: remaining refactor operations, generic graph, a `seccomp`-class
-  syscall filter for the sandbox, agent benchmark, BPE policy and the
+- Phase 13: remaining refactor operations, the rest of the generic graph
+  (type ids, `owns`/`raises` edges and capability reads; symbol facts already
+  render from one model in `index --json`, `graph --json` and `doc`), a
+  `seccomp`-class syscall filter for the sandbox, agent benchmark, BPE policy and the
   SDK-as-single-surface half. Commit annotation is no longer owed: `yashyc
   annotate` renders every session and tree from the provenance log without
   calling git. The

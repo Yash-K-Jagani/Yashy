@@ -137,17 +137,22 @@ agent run reproducible.
   capability read, assert the graph carries each symbol's type, its effects, its
   contract, its ownership facts, its unsafe sites and its capability reads, and
   that a rename moves every incoming edge.
-  *2026-11-26: this step is not claimed beyond the facts recorded above. Its
-  remaining obligations are carried in `docs/gates.md`, which names the owner
-  and the condition that closes each one; none is silently dropped.*
+  *Partly closed 2026-11-29:* `graph --json` now carries a `symbols` array
+  rendered from the same `IndexModel` as `index --json`, including effects,
+  contracts and the ownership/unsafe sites of each symbol's own source.
+  `crates/yashy-driver/tests/outline.rs` pins that the fact for one item is
+  byte-identical in both surfaces. Generic type ids, `owns`/`raises` edges and
+  capability-read spans are still not modelled, so those parts stay owed.
 
 - [x] **Step 2: One model, rendered twice.** `index --json`, `context`, `doc`,
   the LSP and the MCP server read the same graph. The human rendering is
   generated from the JSON; a divergence is a test failure. Schema v1 fields are
   frozen; new fields are additive.
-  *2026-11-26: this step is not claimed beyond the facts recorded above. Its
-  remaining obligations are carried in `docs/gates.md`, which names the owner
-  and the condition that closes each one; none is silently dropped.*
+  *Partly closed 2026-11-29:* `index --json`, `graph --json` and `yashyc doc`
+  now share one `symbol_json` renderer, so ownership sites, unsafe sites and
+  contracts cannot drift between them; the graph's `nodes` and `edges` keep
+  schema v1 and `symbols` is additive. The LSP and MCP still read the raw
+  model rather than this renderer, so that half stays owed.
 
 - [x] **Step 3: The graph is queryable.** `graph --json --from <symbol> --depth N
   --edges calls,owns,raises` answers "what can this function touch, allocate and

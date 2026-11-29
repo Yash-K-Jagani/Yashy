@@ -70,6 +70,21 @@ pub fn graph_json(model: &IndexModel) -> Json {
         Json::array(nodes.into_iter().map(Json::string).collect()),
     );
     root.set("edges", Json::array(edges));
+    // The graph carries the facts an agent asks about from a call site: what a
+    // symbol is, what it does, what it promises and where its ownership and
+    // unsafe obligations sit. The nodes and edges above stay schema v1; this
+    // is an additive field rendered from the same symbol model `index --json`
+    // uses, so the two surfaces cannot disagree.
+    root.set(
+        "symbols",
+        Json::array(
+            model
+                .symbols
+                .iter()
+                .map(crate::index::symbol_json)
+                .collect(),
+        ),
+    );
     root
 }
 

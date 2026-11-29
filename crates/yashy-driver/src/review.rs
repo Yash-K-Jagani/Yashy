@@ -328,6 +328,8 @@ pub fn review(root: &Path, baseline_text: &str) -> Result<Review, String> {
             typestate: old.typestate.clone(),
             visibility: old.visibility.clone(),
             docs: None,
+            ownership_sites: Vec::new(),
+            unsafe_sites: Vec::new(),
         };
         push_change(
             &mut changes,

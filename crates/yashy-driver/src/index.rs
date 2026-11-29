@@ -22,6 +22,65 @@ use yashy_sema::hir::{HirExpr, HirFn, HirItem, HirProgram, HirStmt};
 use yashy_sema::ty::TypeKind;
 use yashy_verify::{ContractMode, VerifyOptions};
 
+/// One source site named on a symbol.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Site {
+    pub kind: String,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// Tokens that make a symbol's ownership or unsafe obligations visible.
+///
+/// These are lexer sites, not a whole-program ownership proof: a keyword in a
+/// string or a comment cannot appear here, so every consumer names exactly
+/// what the source says. The verifier remains the authority on whether the
+/// obligations are satisfied.
+pub fn sites_in(
+    tokens: &[yashy_lexer::Token],
+    source: &str,
+    span: Span,
+) -> (Vec<Site>, Vec<Site>) {
+    use yashy_lexer::TokenKind;
+    let mut unsafe_sites = Vec::new();
+    let mut ownership_sites = Vec::new();
+    let mut previous_dot = false;
+    for token in tokens {
+        if token.span.start < span.start || token.span.start >= span.end {
+            previous_dot = token.kind == TokenKind::Dot;
+            continue;
+        }
+        let text = source.get(token.span.start as usize..token.span.end as usize);
+        match token.kind {
+            TokenKind::Unsafe => unsafe_sites.push(Site {
+                kind: "unsafe".into(),
+                start: token.span.start,
+                end: token.span.end,
+            }),
+            TokenKind::Move => ownership_sites.push(Site {
+                kind: "move".into(),
+                start: token.span.start,
+                end: token.span.end,
+            }),
+            TokenKind::Defer => ownership_sites.push(Site {
+                kind: "defer".into(),
+                start: token.span.start,
+                end: token.span.end,
+            }),
+            TokenKind::Ident if previous_dot && text == Some("free") => {
+                ownership_sites.push(Site {
+                    kind: "free".into(),
+                    start: token.span.start,
+                    end: token.span.end,
+                });
+            }
+            _ => {}
+        }
+        previous_dot = token.kind == TokenKind::Dot;
+    }
+    (unsafe_sites, ownership_sites)
+}
+
 /// One symbol the compiler knows about.
 #[derive(Clone, Debug)]
 pub struct Symbol {
@@ -35,6 +94,11 @@ pub struct Symbol {
     pub typestate: Option<String>,
     pub visibility: String,
     pub docs: Option<String>,
+    /// Ownership obligations in this symbol's own source: `move`, `defer` and
+    /// `.free()` sites, or empty when the symbol came from another module.
+    pub ownership_sites: Vec<Site>,
+    /// Unsafe sites in this symbol's own source.
+    pub unsafe_sites: Vec<Site>,
 }
 
 /// The spelling a `derive(..)` clause contributes to a symbol's signature.
@@ -373,7 +437,10 @@ fn collect_file(
     let tokens = Lexer::with_file(&file_text, file)
         .tokenize()
         .unwrap_or_default();
-    let program = Parser::new(tokens, sources, file)
+    // Keep the tokens: the same lexer pass also names each function's
+    // ownership and unsafe sites below, and a string or comment must not be
+    // mistaken for one.
+    let program = Parser::new(tokens.clone(), sources, file)
         .parse_program()
         .unwrap_or(yashy_parser::ast::Program { items: Vec::new() });
     fn item_facts(
@@ -440,6 +507,11 @@ fn collect_file(
                     .find(|(name, span, ..)| name == &f.name && span.start == f.span.start)
                     .map(|(_, _, visibility, _)| (visibility.clone(), ()))
                     .unwrap_or_else(|| ("private".to_string(), ()));
+                let (unsafe_sites, ownership_sites) = if f.file == file {
+                    sites_in(&tokens, &file_text, f.span)
+                } else {
+                    (Vec::new(), Vec::new())
+                };
                 model.symbols.push(Symbol {
                     name: f.name.clone(),
                     kind: "fn".to_string(),
@@ -468,6 +540,8 @@ fn collect_file(
                     typestate: None,
                     visibility,
                     docs: doc,
+                    ownership_sites,
+                    unsafe_sites,
                 });
             }
             HirItem::Struct(s) => {
@@ -487,6 +561,8 @@ fn collect_file(
                     typestate: None,
                     visibility,
                     docs,
+                    ownership_sites: Vec::new(),
+                    unsafe_sites: Vec::new(),
                 });
             }
             HirItem::Enum(e) => {
@@ -506,6 +582,8 @@ fn collect_file(
                     typestate: None,
                     visibility,
                     docs,
+                    ownership_sites: Vec::new(),
+                    unsafe_sites: Vec::new(),
                 });
             }
             HirItem::Import(_) => {}
@@ -528,6 +606,8 @@ fn collect_file(
             typestate: None,
             visibility: "pub".to_string(),
             docs: function.docs,
+            ownership_sites: Vec::new(),
+            unsafe_sites: Vec::new(),
         });
     }
     for item in &program.items {
@@ -659,6 +739,8 @@ pub fn build_index(root: &Path) -> Result<IndexModel, String> {
                             typestate: None,
                             visibility: if pubbed { "pub" } else { "private" }.to_string(),
                             docs: None,
+                            ownership_sites: Vec::new(),
+                            unsafe_sites: Vec::new(),
                         });
                     }
                     for item in &program.items {
@@ -809,7 +891,15 @@ fn span_json(span: Span) -> Json {
     entry
 }
 
-fn symbol_json(symbol: &Symbol) -> Json {
+pub fn site_json(site: &Site) -> Json {
+    let mut entry = Json::object();
+    entry.set("kind", Json::string(&site.kind));
+    entry.set("start", Json::number(site.start as i64));
+    entry.set("end", Json::number(site.end as i64));
+    entry
+}
+
+pub fn symbol_json(symbol: &Symbol) -> Json {
     let mut entry = Json::object();
     entry.set("name", Json::string(&symbol.name));
     entry.set("kind", Json::string(&symbol.kind));
@@ -852,6 +942,14 @@ fn symbol_json(symbol: &Symbol) -> Json {
             entry.set("typestate", Json::null());
         }
     }
+    entry.set(
+        "ownership_sites",
+        Json::array(symbol.ownership_sites.iter().map(site_json).collect()),
+    );
+    entry.set(
+        "unsafe_sites",
+        Json::array(symbol.unsafe_sites.iter().map(site_json).collect()),
+    );
     entry.set("visibility", Json::string(&symbol.visibility));
     match &symbol.docs {
         Some(text) => {

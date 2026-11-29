@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::index::sites_in;
 use crate::pipeline::check_and_verify;
 use yashy_common::{FileId, Json, SourceMap};
 use yashy_lexer::Lexer;
@@ -20,13 +21,7 @@ use yashy_parser::Parser;
 use yashy_sema::hir::{HirItem, HirProgram};
 use yashy_verify::VerifyOptions;
 
-/// One source site named on a documented item.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DocSite {
-    pub kind: String,
-    pub start: u32,
-    pub end: u32,
-}
+pub use crate::index::Site as DocSite;
 
 /// One documented item.
 #[derive(Clone, Debug)]
@@ -42,57 +37,6 @@ pub struct DocItem {
     pub unsafe_sites: Vec<DocSite>,
     /// Sites where ownership is explicit: `move`, `defer` and `.free()` calls.
     pub ownership_sites: Vec<DocSite>,
-}
-
-/// Tokens that make an item's ownership or unsafe obligations visible.
-///
-/// These are lexer sites, not a whole-program ownership proof: a keyword in a
-/// string or a comment cannot appear here, so the page names exactly what the
-/// source says. The verifier remains the authority on whether the obligations
-/// are satisfied.
-fn sites_in(
-    tokens: &[yashy_lexer::Token],
-    source: &str,
-    span: yashy_common::Span,
-) -> (Vec<DocSite>, Vec<DocSite>) {
-    use yashy_lexer::TokenKind;
-    let mut unsafe_sites = Vec::new();
-    let mut ownership_sites = Vec::new();
-    let mut previous_dot = false;
-    for token in tokens {
-        if token.span.start < span.start || token.span.start >= span.end {
-            previous_dot = token.kind == TokenKind::Dot;
-            continue;
-        }
-        let text = source.get(token.span.start as usize..token.span.end as usize);
-        match token.kind {
-            TokenKind::Unsafe => unsafe_sites.push(DocSite {
-                kind: "unsafe".into(),
-                start: token.span.start,
-                end: token.span.end,
-            }),
-            TokenKind::Move => ownership_sites.push(DocSite {
-                kind: "move".into(),
-                start: token.span.start,
-                end: token.span.end,
-            }),
-            TokenKind::Defer => ownership_sites.push(DocSite {
-                kind: "defer".into(),
-                start: token.span.start,
-                end: token.span.end,
-            }),
-            TokenKind::Ident if previous_dot && text == Some("free") => {
-                ownership_sites.push(DocSite {
-                    kind: "free".into(),
-                    start: token.span.start,
-                    end: token.span.end,
-                });
-            }
-            _ => {}
-        }
-        previous_dot = token.kind == TokenKind::Dot;
-    }
-    (unsafe_sites, ownership_sites)
 }
 
 /// One module and its items.

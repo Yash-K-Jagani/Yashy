@@ -64,6 +64,44 @@ fn graph_has_one_edge_per_import() {
 }
 
 #[test]
+fn graph_carries_the_same_symbol_facts_as_the_index() {
+    let dir = common::work_dir("graph-symbol-facts");
+    common::write(
+        &dir,
+        "main.ya",
+        "/// Releases its buffer.\npub pure fn release() {\n    let p = alloc(8);\n    defer p.free();\n}\n",
+    );
+    let (ok, graph, stderr) = run(&["graph", "--json", dir.to_str().unwrap()]);
+    assert!(ok, "graph must succeed: {stderr}");
+    let (ok, index, stderr) = run(&["index", "--json", dir.to_str().unwrap()]);
+    assert!(ok, "index must succeed: {stderr}");
+    for field in [
+        "\"name\": \"release\"",
+        "\"signature\": \"fn release()",
+        "\"kind\": \"defer\"",
+        "\"kind\": \"free\"",
+        "\"contracts\": []",
+        "\"effects\": {",
+    ] {
+        assert!(graph.contains(field), "the graph fact {field}:\n{graph}");
+    }
+    // The graph and the index render one model, so the fact that names this
+    // item is byte-identical in both surfaces.
+    let symbol = |text: &str| {
+        text.split("\"name\": \"release\"")
+            .nth(1)
+            .map(|tail| &tail[..tail.len().min(600)])
+            .unwrap_or("")
+            .to_string()
+    };
+    assert_eq!(
+        symbol(&graph),
+        symbol(&index),
+        "graph and index must render the same symbol facts"
+    );
+}
+
+#[test]
 fn the_dot_output_is_a_digraph() {
     let dir = fixture_dir("graph-dot");
     let (ok, stdout, stderr) = run(&["graph", "--dot", dir.to_str().unwrap()]);
