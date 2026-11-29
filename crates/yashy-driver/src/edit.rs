@@ -482,6 +482,158 @@ pub fn commit_annotation(text: &str) -> Result<CommitAnnotation, String> {
     })
 }
 
+/// A patch that adds the arms named by a non-exhaustive `switch` diagnostic.
+///
+/// The missing names come from the checker's `E0600` message, not from guessing
+/// at the source, and the payload arity comes from the enum declaration the
+/// parser read. `body` is the caller's expression for each new arm: the patch
+/// still goes through the ordinary re-check, so a body of the wrong type is
+/// rolled back rather than written as a "fix".
+pub fn add_missing_arm_patch(
+    root: &std::path::Path,
+    shown: &str,
+    body: &str,
+) -> Result<Patch, EditError> {
+    use yashy_parser::ast::Item;
+
+    let path = root.join(shown);
+    let base = std::fs::canonicalize(root).map_err(|error| EditError::Io(error.to_string()))?;
+    let canonical = std::fs::canonicalize(&path).map_err(|error| EditError::Io(error.to_string()))?;
+    if !canonical.starts_with(&base) {
+        return Err(EditError::OutsideWorkspace(shown.to_string()));
+    }
+    let text = std::fs::read_to_string(&path).map_err(|error| EditError::Io(error.to_string()))?;
+    let mut sources = yashy_common::SourceMap::new();
+    let options = yashy_verify::VerifyOptions {
+        contracts: yashy_verify::ContractMode::Enforce,
+    };
+    let diagnostics = match crate::pipeline::check_and_verify(
+        &mut sources,
+        &path,
+        text.clone(),
+        false,
+        &options,
+        1,
+    ) {
+        Ok((_, report)) => report.diagnostics,
+        Err(diagnostics) => diagnostics,
+    };
+    let missing: Vec<(yashy_common::Span, String)> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == Some(yashy_common::codes::NON_EXHAUSTIVE_MATCH))
+        .filter_map(|diagnostic| {
+            let name = diagnostic
+                .message
+                .split("missing case `")
+                .nth(1)
+                .and_then(|tail| tail.split('`').next())?;
+            Some((diagnostic.span, name.to_string()))
+        })
+        .collect();
+    if missing.is_empty() {
+        return Err(EditError::CheckFailed(vec![format!(
+            "`{shown}` has no non-exhaustive switch to fix"
+        )]));
+    }
+
+    // Payload arity is a declaration fact: find the variant in every parsed
+    // file in the workspace, not by counting commas in the diagnostic.
+    let mut arities: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let file = entry.path();
+            if file.extension().and_then(|ext| ext.to_str()) != Some("ya") {
+                continue;
+            }
+            let Ok(source) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            let tokens = yashy_lexer::Lexer::new(&source)
+                .tokenize()
+                .unwrap_or_default();
+            let program = yashy_parser::Parser::new(tokens, &sources, yashy_common::FileId::from_index(0))
+                .parse_program()
+                .ok();
+            let Some(program) = program else { continue };
+            fn variants(item: &Item, out: &mut std::collections::BTreeMap<String, usize>) {
+                match item {
+                    Item::Enum { variants, .. } => {
+                        for variant in variants {
+                            out.insert(variant.name.clone(), variant.fields.len());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for item in &program.items {
+                variants(item, &mut arities);
+            }
+        }
+    }
+
+    let mut edits = Vec::new();
+    for (span, name) in missing {
+        let start = span.start as usize;
+        let Some(relative) = text.get(start..).and_then(|tail| tail.find("switch")) else {
+            continue;
+        };
+        let switch_at = start + relative;
+        let Some(open) = text[switch_at..].find('{').map(|at| switch_at + at) else {
+            continue;
+        };
+        let mut depth = 0i32;
+        let mut close = None;
+        for (offset, byte) in text[open..].bytes().enumerate() {
+            match byte {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(open + offset);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(close) = close else { continue };
+        let arity = arities.get(&name).copied().unwrap_or(0);
+        let pattern = if arity == 0 {
+            name.clone()
+        } else {
+            format!(
+                "{}({})",
+                name,
+                (0..arity)
+                    .map(|index| format!("_v{index}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let line_start = text[..close].rfind('\n').map(|at| at + 1).unwrap_or(0);
+        let indent: String = text[line_start..]
+            .chars()
+            .take_while(|character| character.is_whitespace())
+            .collect();
+        edits.push(Edit {
+            file: shown.to_string(),
+            span: Span::new(close as u32, close as u32),
+            expected_hash: file_hash(&path)?,
+            replacement: format!("\n{indent}case {pattern} {{ {body} }}"),
+            rationale: format!("cover the missing case `{name}`"),
+        });
+    }
+    if edits.is_empty() {
+        return Err(EditError::CheckFailed(vec![
+            "the missing cases have no source switch to edit".to_string(),
+        ]));
+    }
+    Ok(Patch {
+        edits,
+        expected_tree_hash: tree_hash(root)?,
+    })
+}
+
 /// A patch that imports the module declaring `symbol` into `shown`.
 ///
 /// The module is read from the compiler's index rather than guessed from the

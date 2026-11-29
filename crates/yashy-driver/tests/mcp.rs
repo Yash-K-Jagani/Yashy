@@ -241,6 +241,33 @@ fn refactor_qualifies_an_import_from_the_index() {
 }
 
 #[test]
+fn refactor_adds_the_missing_switch_arm_from_the_checker() {
+    let dir = common::work_dir("mcp-refactor-add-arm");
+    common::write(
+        &dir,
+        "main.ya",
+        "enum Color { Red, Green }\nfn code(Color c) -> int {\n    return switch c {\n        case Red { 1 }\n    };\n}\nfn main() {}\n",
+    );
+    allow_every_verb(&dir);
+    let mut mcp = Mcp::start(&dir);
+    let response = mcp.call(&request(
+        58,
+        "tools/call",
+        r#"{"name":"refactor","arguments":{"path":"main.ya","operation":"add-missing-arm","body":"0"}}"#,
+    ));
+    assert!(response.contains("\"applied\""), "{response}");
+    let source = std::fs::read_to_string(dir.join("main.ya")).unwrap();
+    assert!(source.contains("case Green { 0 }"), "{source}");
+
+    let again = mcp.call(&request(
+        59,
+        "tools/call",
+        r#"{"name":"refactor","arguments":{"path":"main.ya","operation":"add-missing-arm","body":"0"}}"#,
+    ));
+    assert!(again.contains("no non-exhaustive switch"), "{again}");
+}
+
+#[test]
 fn lint_reports_diagnostics_without_mutating() {
     let dir = workspace_dir();
     let before = std::fs::read(dir.join("bad.ya")).unwrap();

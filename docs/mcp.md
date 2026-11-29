@@ -31,7 +31,11 @@ alone, then applies them through the same transaction. With
 `operation: "qualify-import"` it instead takes `path` and `symbol`, finds the
 module declaring that public symbol in the compiler's index, and inserts
 `import <module>;` at the top of the file; a second call refuses because the
-import is already there. `format` takes `path`
+import is already there. With `operation: "add-missing-arm"` it takes `path` and
+an optional `body` (default `0`), reads the missing variant names from the
+checker's `E0600` message and the payload arity from the enum declaration, and
+inserts the arms through the same transaction; a `body` of the wrong type is
+rolled back. `format` takes `path`
 and applies the canonical formatter through that transaction; `lint` takes an
 optional `group` and returns diagnostics without writing anything. `fix` takes
 `path` and applies only machine-applicable suggestions through the same

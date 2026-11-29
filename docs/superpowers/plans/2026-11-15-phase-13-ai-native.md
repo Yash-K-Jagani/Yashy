@@ -108,8 +108,13 @@ agent run reproducible.
   the compiler's index for a public symbol, the import is detected in the token
   stream, and the insertion goes through the same verified patch transaction.
   `crates/yashy-driver/tests/mcp.rs` pins the insertion and the refusal to add
-  it twice. Extract-function, inline-function, change-signature and
-  add-missing-match-arm are still owed.
+  it twice. *Closed 2026-11-29 for add-missing-arm:* `refactor` with
+  `operation: "add-missing-arm"` reads the missing variant names from the
+  checker's `E0600` message, the payload arity from the enum declaration, and
+  inserts `case <Variant>(...) { <body> }` arms through the verified patch; a
+  wrong-typed body is rolled back. The MCP test pins both the insertion and the
+  refusal when no switch is non-exhaustive. Extract-function, inline-function
+  and change-signature are still owed.
 
 - [x] **Step 4: No shell, ever.** The MCP surface has no command execution, no
   environment mutation, no network, and no path outside the workspace root. A
