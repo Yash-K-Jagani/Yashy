@@ -27,7 +27,11 @@ bytes, printed as decimal strings; they are staleness checks, not signatures.
 
 `refactor` takes `path`, `from` and `to`. It computes the edits from the lexer's
 identifier tokens, so strings and comments carrying the same word are left
-alone, then applies them through the same transaction. `format` takes `path`
+alone, then applies them through the same transaction. With
+`operation: "qualify-import"` it instead takes `path` and `symbol`, finds the
+module declaring that public symbol in the compiler's index, and inserts
+`import <module>;` at the top of the file; a second call refuses because the
+import is already there. `format` takes `path`
 and applies the canonical formatter through that transaction; `lint` takes an
 optional `group` and returns diagnostics without writing anything. `fix` takes
 `path` and applies only machine-applicable suggestions through the same

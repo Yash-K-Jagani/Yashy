@@ -819,7 +819,9 @@ dropped:
   now carries an ABI version, direction-aware ownership markers and a
   `--header --check` drift gate; `--emit=staticlib` writes a self-contained
   `lib<stem>.a`/`.lib`, and library targets need no `main`.
-- Phase 13: remaining refactor operations, the rest of the generic graph
+- Phase 13: remaining refactor operations (extract-function, inline-function,
+  change-signature and add-missing-match-arm; rename and qualify-import ship),
+  the rest of the generic graph
   (type ids, `owns`/`raises` edges and capability reads; symbol facts already
   render from one model in `index --json`, `graph --json` and `doc`), held-out
   agent benchmark with an external runner (the ten-task harness, recorded CI

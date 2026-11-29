@@ -210,6 +210,37 @@ fn refactor_renames_a_function_and_every_call_site() {
 }
 
 #[test]
+fn refactor_qualifies_an_import_from_the_index() {
+    let dir = common::work_dir("mcp-refactor-qualify-import");
+    common::write(
+        &dir,
+        "lib.ya",
+        "pub fn helper() -> int { return 1; }\n",
+    );
+    common::write(&dir, "main.ya", "fn main() { print(helper()); }\n");
+    allow_every_verb(&dir);
+    let mut mcp = Mcp::start(&dir);
+    let response = mcp.call(&request(
+        56,
+        "tools/call",
+        r#"{"name":"refactor","arguments":{"path":"main.ya","operation":"qualify-import","symbol":"helper"}}"#,
+    ));
+    assert!(response.contains("\"applied\""), "{response}");
+    let source = std::fs::read_to_string(dir.join("main.ya")).unwrap();
+    assert!(
+        source.starts_with("import lib;\n"),
+        "the module came from the index:\n{source}"
+    );
+
+    let again = mcp.call(&request(
+        57,
+        "tools/call",
+        r#"{"name":"refactor","arguments":{"path":"main.ya","operation":"qualify-import","symbol":"helper"}}"#,
+    ));
+    assert!(again.contains("already imports"), "{again}");
+}
+
+#[test]
 fn lint_reports_diagnostics_without_mutating() {
     let dir = workspace_dir();
     let before = std::fs::read(dir.join("bad.ya")).unwrap();

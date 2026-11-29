@@ -647,6 +647,20 @@ fn call_edit_tool(root: &Path, id: Value, name: &str, arguments: Option<&Value>)
             },
             None => return error(id, -32602, "`edit` needs a patch"),
         }
+    } else if arguments
+        .get("operation")
+        .and_then(Value::as_str)
+        == Some("qualify-import")
+    {
+        let shown = arguments.get("path").and_then(Value::as_str).unwrap_or("");
+        let symbol = arguments.get("symbol").and_then(Value::as_str).unwrap_or("");
+        if shown.is_empty() || symbol.is_empty() {
+            return error(id, -32602, "`qualify-import` needs `path` and `symbol`");
+        }
+        match crate::edit::qualify_import_patch(root, shown, symbol) {
+            Ok(patch) => patch,
+            Err(edit_error) => return error(id, -32001, &edit_error.message()),
+        }
     } else {
         let shown = arguments.get("path").and_then(Value::as_str).unwrap_or("");
         let path = match contain(root, shown) {

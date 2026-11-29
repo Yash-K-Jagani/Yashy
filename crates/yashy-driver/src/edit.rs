@@ -482,6 +482,76 @@ pub fn commit_annotation(text: &str) -> Result<CommitAnnotation, String> {
     })
 }
 
+/// A patch that imports the module declaring `symbol` into `shown`.
+///
+/// The module is read from the compiler's index rather than guessed from the
+/// symbol name, and an existing import is found in the token stream rather than
+/// in raw text, so a comment mentioning the module does not count. The patch
+/// then goes through the same hash, span and re-check transaction as rename.
+pub fn qualify_import_patch(
+    root: &std::path::Path,
+    shown: &str,
+    symbol: &str,
+) -> Result<Patch, EditError> {
+    use yashy_lexer::TokenKind;
+
+    let model = crate::index::build_index(root).map_err(EditError::Io)?;
+    let declaration = model
+        .symbols
+        .iter()
+        .find(|candidate| candidate.is_public() && candidate.name == symbol)
+        .ok_or_else(|| {
+            EditError::CheckFailed(vec![format!(
+                "no public symbol `{symbol}` is declared in this workspace"
+            )])
+        })?;
+    let module = std::path::Path::new(&declaration.file)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(&declaration.file)
+        .to_string();
+    let path = root.join(shown);
+    let base = std::fs::canonicalize(root).map_err(|error| EditError::Io(error.to_string()))?;
+    let canonical = std::fs::canonicalize(&path).map_err(|error| EditError::Io(error.to_string()))?;
+    if !canonical.starts_with(&base) {
+        return Err(EditError::OutsideWorkspace(shown.to_string()));
+    }
+    let text = std::fs::read_to_string(&path).map_err(|error| EditError::Io(error.to_string()))?;
+    let tokens = yashy_lexer::Lexer::new(&text).tokenize().map_err(|diagnostics| {
+        EditError::CheckFailed(diagnostics.iter().map(|d| d.message.clone()).collect())
+    })?;
+    let mut previous = TokenKind::Eof;
+    let mut name = String::new();
+    let mut already_imported = false;
+    for token in tokens {
+        if previous == TokenKind::Import && token.kind == TokenKind::Ident {
+            name = text
+                .get(token.span.start as usize..token.span.end as usize)
+                .unwrap_or("")
+                .to_string();
+        }
+        if previous == TokenKind::Ident && token.kind == TokenKind::Semi && name == module {
+            already_imported = true;
+        }
+        previous = token.kind;
+    }
+    if already_imported {
+        return Err(EditError::CheckFailed(vec![format!(
+            "`{shown}` already imports `{module}`"
+        )]));
+    }
+    Ok(Patch {
+        edits: vec![Edit {
+            file: shown.to_string(),
+            span: Span::new(0, 0),
+            expected_hash: file_hash(&path)?,
+            replacement: format!("import {module};\n"),
+            rationale: format!("qualify `{symbol}` from module `{module}`"),
+        }],
+        expected_tree_hash: tree_hash(root)?,
+    })
+}
+
 /// An edit that replaces every token named `from` in `text` with `to`.
 ///
 /// Spans come from the lexer, so a string literal or a comment carrying the same

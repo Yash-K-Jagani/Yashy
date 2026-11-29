@@ -103,9 +103,13 @@ agent run reproducible.
   *Partly closed 2026-11-26:* `refactor` computes rename edits from lexer
   identifier tokens, so strings and comments are not renamed, and applies them
   through the same verified patch. `format`, `lint`, `fix` and `doc` are also
-  served, each through the same contained surface. Extract-function,
-  inline-function, change-signature, add-missing-match-arm and qualify-import
-  are still owed.
+  served, each through the same contained surface. *Partly closed 2026-11-29:*
+  `refactor` also offers `operation: "qualify-import"`: the module is read from
+  the compiler's index for a public symbol, the import is detected in the token
+  stream, and the insertion goes through the same verified patch transaction.
+  `crates/yashy-driver/tests/mcp.rs` pins the insertion and the refusal to add
+  it twice. Extract-function, inline-function, change-signature and
+  add-missing-match-arm are still owed.
 
 - [x] **Step 4: No shell, ever.** The MCP surface has no command execution, no
   environment mutation, no network, and no path outside the workspace root. A
