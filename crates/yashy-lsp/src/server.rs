@@ -971,7 +971,7 @@ impl Server {
         // snapshot rather than from the open documents: an editor that has not
         // opened a file still sees its declarations.
         if let Some(root) = &self.root {
-            if let Ok(model) = yashy_driver::index::build_index(root) {
+            if let Ok(model) = yashy_driver::sdk::index_model(root) {
                 let mut from_index = Vec::new();
                 for symbol in model.symbols {
                     if !query.is_empty() && !symbol.name.to_lowercase().contains(&query) {

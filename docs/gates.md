@@ -845,9 +845,11 @@ dropped:
   `crates/yashy-sdk` now wraps the driver verbs for library clients, with
   CLI/SDK JSON parity gated for `explain`, `index`, structured packs,
   `trace --edits`, `annotate`, `graph` and `doc`; those adapters now live once
-  in `yashy_driver::sdk` and `yashy-sdk` re-exports them. The CLI, LSP and MCP
-  still call lower-level driver modules for commands whose human rendering
-  needs the typed model, so the SDK-as-single-surface row stays open. Structured focus/diff/tests/docs/error packs shipped under
+  in `yashy_driver::sdk` and `yashy-sdk` re-exports them. Typed-model accessors
+  (`index_model`, `doc_model`, `graph_from_model`) now carry `index`, `graph`,
+  `outline`, `search`, `doc`, `agent docs`, the MCP index/doc tools and the LSP
+  workspace index through the same facade; only driver functions without a
+  public wrapper still bypass it. Structured focus/diff/tests/docs/error packs shipped under
   `yashyc context --mode`, with a stable model revision; the 50k-line fixture
   and graph-distance/edit-recency ranking are now gated by
   `crates/yashy-driver/tests/pack.rs`, and `context --expect-revision` refuses a

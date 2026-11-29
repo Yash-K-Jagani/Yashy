@@ -486,7 +486,7 @@ fn parse_patch(value: &Value) -> Result<crate::edit::Patch, String> {
 
 fn call_fix_doc_tool(root: &Path, id: Value, name: &str, arguments: Option<&Value>) -> Value {
     if name == "doc" {
-        return match crate::doc::build_doc(root, false) {
+        return match crate::sdk::doc_model(root, false) {
             Ok(model) => ok(id, json_rpc::string(crate::doc::to_json(&model).render())),
             Err(message) => error(id, -32001, &message),
         };
@@ -883,7 +883,7 @@ fn call_tool(root: &Path, id: Value, name: &str, params: Option<&Value>) -> Valu
                 Err(message) => error(id, -32001, &message),
             }
         }
-        "index" => match crate::index::build_index(root) {
+        "index" => match crate::sdk::index_model(root) {
             Ok(model) => ok(id, json_rpc::string(crate::index::to_json(&model).render())),
             Err(message) => error(id, -32001, &message),
         },

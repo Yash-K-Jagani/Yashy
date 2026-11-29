@@ -7088,7 +7088,7 @@ fn index_cmd(args: &[String]) -> ExitCode {
         }
     }
     let root = input.unwrap_or_else(|| PathBuf::from("."));
-    match yashy_driver::index::build_index(&root) {
+    match yashy_driver::sdk::index_model(&root) {
         Ok(model) => {
             if json {
                 println!("{}", yashy_driver::index::to_json(&model).render());
@@ -7127,7 +7127,7 @@ fn outline_cmd(args: &[String]) -> ExitCode {
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
-    match yashy_driver::outline::load(&input) {
+    match yashy_driver::sdk::index_model(&input) {
         Ok(model) => {
             let file = input.to_string_lossy().replace('\\', "/");
             for line in yashy_driver::outline::outline_of(&model, &file) {
@@ -7202,7 +7202,7 @@ fn graph_cmd(args: &[String]) -> ExitCode {
         );
     }
     let root = input.unwrap_or_else(|| PathBuf::from("."));
-    match yashy_driver::outline::load(&root) {
+    match yashy_driver::sdk::index_model(&root) {
         Ok(model) => {
             if let Some(symbol) = from {
                 let kinds: Vec<&str> = edges.iter().map(String::as_str).collect();
@@ -7298,7 +7298,7 @@ fn search_cmd(args: &[String]) -> ExitCode {
         return usage_error("`search` needs a query");
     };
     let root = input.unwrap_or_else(|| PathBuf::from("."));
-    match yashy_driver::outline::load(&root) {
+    match yashy_driver::sdk::index_model(&root) {
         Ok(model) => {
             for line in yashy_driver::outline::search(&model, &query) {
                 println!("{line}");
@@ -8181,7 +8181,7 @@ fn agent_cmd(args: &[String]) -> ExitCode {
             // reads, so the agent's map of the project and the compiler's map
             // cannot disagree. `--check` is the CI form: it renders in memory
             // and fails when the checked-in copy is not what the code says.
-            let model = match yashy_driver::index::build_index(&root) {
+            let model = match yashy_driver::sdk::index_model(&root) {
                 Ok(model) => yashy_driver::agents_md::rebase_paths(&model, &root),
                 Err(message) => {
                     eprintln!("error: {message}");
@@ -9133,7 +9133,7 @@ fn doc_cmd(args: &[String]) -> ExitCode {
         if json {
             return usage_error("`--versioned` writes files; `--json` is not a file write");
         }
-        let model = match yashy_driver::doc::build_doc(&root, private) {
+        let model = match yashy_driver::sdk::doc_model(&root, private) {
             Ok(model) => model,
             Err(message) => {
                 eprintln!("error: {message}");
@@ -9174,7 +9174,7 @@ fn doc_cmd(args: &[String]) -> ExitCode {
             }
         }
     } else {
-        match yashy_driver::doc::build_doc(&root, private) {
+        match yashy_driver::sdk::doc_model(&root, private) {
             Ok(model) => {
                 if json {
                     println!("{}", yashy_driver::doc::to_json(&model).render());

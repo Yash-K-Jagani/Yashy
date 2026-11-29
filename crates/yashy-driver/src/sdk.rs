@@ -114,6 +114,21 @@ pub fn index(root: &Path) -> Result<Json, String> {
     crate::index::build_index(root).map(|model| crate::index::to_json(&model))
 }
 
+/// The typed index model, for callers that render both JSON and human views.
+pub fn index_model(root: &Path) -> Result<crate::index::IndexModel, String> {
+    crate::index::build_index(root)
+}
+
+/// The typed documentation model, for callers that render Markdown and JSON.
+pub fn doc_model(root: &Path, private: bool) -> Result<crate::doc::DocModel, String> {
+    crate::doc::build_doc(root, private)
+}
+
+/// The graph JSON for a model already obtained from this surface.
+pub fn graph_from_model(model: &crate::index::IndexModel) -> Json {
+    crate::outline::graph_json(model)
+}
+
 /// Semantic review against an index snapshot, as JSON.
 pub fn review(root: &Path, baseline: &str) -> Result<Json, String> {
     crate::review::review(root, baseline).map(|review| review.to_json())

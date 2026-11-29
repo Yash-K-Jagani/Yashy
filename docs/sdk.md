@@ -47,7 +47,8 @@ client finds the workspace a source file belongs to.
 
 The crate is `#![forbid(unsafe_code)]` and is now a re-export of
 `yashy_driver::sdk`: there is one implementation of each adapter, in the driver,
-so the library crate cannot drift from the command line. The CLI, LSP and MCP
-server still call lower-level driver modules for commands whose human rendering
-needs the typed model; moving those call sites onto the facade is the remaining
-half of the "one embedding surface" obligation in the Phase 13 plan.
+so the library crate cannot drift from the command line. The typed-model
+accessors (`index_model`, `doc_model`, `graph_from_model`) let the CLI, LSP and
+MCP server read the same model through the facade too; `index`, `graph`,
+`outline`, `search`, `doc` and `agent docs` now call it. The remaining call sites
+use driver functions that have no public facade wrapper yet.
