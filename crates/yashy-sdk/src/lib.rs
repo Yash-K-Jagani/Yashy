@@ -143,9 +143,28 @@ pub fn pack(root: &Path, request: yashy_driver::pack::PackRequest) -> Result<Jso
     yashy_driver::pack::context_pack(root, &request).map(|pack| pack.to_json())
 }
 
+/// The commit annotation derived from a workspace's edit provenance, as
+/// `yashyc annotate --json` prints it. Rendering only: no git call is made.
+pub fn annotate(root: &Path) -> Result<Json, String> {
+    let text = yashy_driver::edit::read_provenance(root)?;
+    yashy_driver::edit::commit_annotation(&text).map(|annotation| annotation.to_json())
+}
+
+/// The module and call graph, plus each symbol's facts, as `yashyc graph --json`.
+pub fn graph(root: &Path) -> Result<Json, String> {
+    yashy_driver::outline::load(root).map(|model| yashy_driver::outline::graph_json(&model))
+}
+
+/// The public documentation model, as `yashyc doc --json` prints it.
+pub fn doc(root: &Path, private: bool) -> Result<Json, String> {
+    yashy_driver::doc::build_doc(root, private).map(|model| yashy_driver::doc::to_json(&model))
+}
+
 /// The verbs whose JSON is produced by exactly the same function in the CLI
 /// and in this crate. A client can use either without drifting from the other.
-pub const PARITY_VERBS: [&str; 3] = ["explain", "index", "context"];
+pub const PARITY_VERBS: [&str; 6] = [
+    "explain", "index", "context", "annotate", "graph", "doc",
+];
 
 /// The workspace root for a path: the nearest ancestor with `yashy.toml`.
 pub fn workspace_root(path: &Path) -> PathBuf {

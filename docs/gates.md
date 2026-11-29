@@ -838,9 +838,9 @@ dropped:
   re-run fan-out from an index snapshot or a git revision; `--baseline HEAD~1`
   indexes a detached worktree and removes it, so no snapshot file is needed.
   `crates/yashy-sdk` now wraps the driver verbs for library clients, with
-  CLI/SDK JSON parity gated for `explain`, `index` and structured packs, but
-  the CLI, LSP and MCP still call `yashy-driver` directly, so the
-  SDK-as-single-surface row stays open. Structured focus/diff/tests/docs/error packs shipped under
+  CLI/SDK JSON parity gated for `explain`, `index`, structured packs,
+  `annotate`, `graph` and `doc`, but the CLI, LSP and MCP still call
+  `yashy-driver` directly, so the SDK-as-single-surface row stays open. Structured focus/diff/tests/docs/error packs shipped under
   `yashyc context --mode`, with a stable model revision; the 50k-line fixture
   and graph-distance/edit-recency ranking are now gated by
   `crates/yashy-driver/tests/pack.rs`, and `context --expect-revision` refuses a

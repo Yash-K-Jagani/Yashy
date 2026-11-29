@@ -177,5 +177,33 @@ fn the_cli_and_sdk_render_the_same_index_explain_and_pack_answers() {
         parsed(&yashy_sdk::pack(&dir, request).expect("a pack").render()),
         "a context pack is one value"
     );
-    assert_eq!(yashy_sdk::PARITY_VERBS.len(), 3);
+    // The later verbs join the same surface: the SDK does not grow a second
+    // renderer when the CLI gains a JSON answer.
+    let provenance = dir.join(".yashy/provenance.jsonl");
+    fs::create_dir_all(provenance.parent().unwrap()).unwrap();
+    fs::write(
+        &provenance,
+        "{\"schema_version\":2,\"tool\":\"yashyc\",\"recorded_at\":1,\"session\":\"ses_sdk\",\"tree_hash\":\"777\",\"edit_count\":1,\"edits\":[],\"files\":[]}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        cli_json(&dir, &["annotate", "--json", root]),
+        parsed(&yashy_sdk::annotate(&dir).expect("an annotation").render()),
+        "an annotation is one model whatever the caller"
+    );
+    assert_eq!(
+        cli_json(&dir, &["graph", "--json", root]),
+        parsed(&yashy_sdk::graph(&dir).expect("a graph").render()),
+        "a graph is one model whatever the caller"
+    );
+    assert_eq!(
+        cli_json(&dir, &["doc", "--json", root]),
+        parsed(
+            &yashy_sdk::doc(&dir, false)
+                .expect("a doc model")
+                .render()
+        ),
+        "a doc page is one model whatever the caller"
+    );
+    assert_eq!(yashy_sdk::PARITY_VERBS.len(), 6);
 }
