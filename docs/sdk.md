@@ -45,6 +45,9 @@ compares the two outputs byte-for-value.
 `workspace_root(path)` walks up to the nearest `yashy.toml`, which is how a
 client finds the workspace a source file belongs to.
 
-The crate is `#![forbid(unsafe_code)]`. The CLI, LSP and MCP server still call
-`yashy-driver` directly today; moving those call sites to the SDK is the
-remaining half of the "one embedding surface" obligation in the Phase 13 plan.
+The crate is `#![forbid(unsafe_code)]` and is now a re-export of
+`yashy_driver::sdk`: there is one implementation of each adapter, in the driver,
+so the library crate cannot drift from the command line. The CLI, LSP and MCP
+server still call lower-level driver modules for commands whose human rendering
+needs the typed model; moving those call sites onto the facade is the remaining
+half of the "one embedding surface" obligation in the Phase 13 plan.
