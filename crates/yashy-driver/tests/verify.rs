@@ -14,10 +14,56 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// The module roots the corpus programs are written against. CI exports them
+/// for the whole job; a developer running this test directly has to give the
+/// CLI the same roots, or the packages under `packages/` look like missing
+/// modules. This is harness setup, not a relaxation of what `verify` checks.
+fn module_path(args: &[&str]) -> String {
+    let driver = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace = driver
+        .parent()
+        .and_then(Path::parent)
+        .expect("yashy-driver lives in crates/ of the workspace");
+    let mut roots = vec![workspace.join("crates/yashy-stdlib/yashy")];
+    if let Ok(entries) = fs::read_dir(workspace.join("packages")) {
+        let mut packages: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path().join("src"))
+            .filter(|path| path.is_dir())
+            .collect();
+        packages.sort();
+        roots.extend(packages);
+    }
+    // With YASHY_PATH set, the loader does not add the entry's own directory,
+    // so co-located test helpers (`vis_lib`, `wc_words`) need it here.
+    if let Some(entry) = args.iter().find(|argument| argument.ends_with(".ya")) {
+        if let Some(parent) = Path::new(entry).parent().filter(|path| !path.as_os_str().is_empty()) {
+            // Last, not first: the tests directory also holds standalone
+            // programs named `memory` and `session`, which must not shadow
+            // the packages the programs were written against.
+            roots.push(parent.to_path_buf());
+        }
+    }
+    let separator = if cfg!(windows) { ';' } else { ':' };
+    let mut text = roots
+        .iter()
+        .map(|root| root.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(&separator.to_string());
+    if let Some(existing) = std::env::var_os("YASHY_PATH") {
+        if !existing.is_empty() {
+            text.push(separator);
+            text.push_str(&existing.to_string_lossy());
+        }
+    }
+    text
+}
+
 fn run(dir: &Path, args: &[&str]) -> Output {
     Command::new(yashyc())
         .args(args)
         .current_dir(dir)
+        .env("YASHY_PATH", module_path(args))
         .output()
         .expect("the yashyc CLI must be runnable")
 }
@@ -267,6 +313,24 @@ fn corpus() -> Vec<PathBuf> {
 
     programs.sort();
     programs
+}
+
+#[test]
+fn a_pointer_receiver_counts_as_a_read_of_its_binding() {
+    let dir = work_dir("verify-pointer-receiver");
+    write(
+        &dir,
+        "main.ya",
+        "struct Counter { n: int }\nimpl Counter {\n    pub fn bump(self: *mut Counter) {\n        self[0].n = self[0].n + 1;\n    }\n}\nfn main() {\n    let counter = Counter { n: 0 };\n    counter.bump();\n}\n",
+    );
+    let file = dir.join("main.ya");
+    let output = run(&dir, &["verify", "--json", file.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        !stdout(&output).contains("E2000"),
+        "the method reads `counter` through `&counter`: {}",
+        stdout(&output)
+    );
 }
 
 #[test]

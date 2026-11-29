@@ -259,6 +259,13 @@ fn collect_reads_in_expr(expr: &HirExpr, reads: &mut HashSet<String>) {
                 collect_reads_in_expr(element, reads);
             }
         }
+        // A pointer-receiver method call passes `&binding` as its first
+        // argument. The checker writes that address itself, so there is no
+        // source `Ident` to collect; without this the receiver looks unused
+        // even though the method reads and mutates it.
+        HirExpr::AddrOf { name, .. } => {
+            reads.insert(name.clone());
+        }
         HirExpr::FieldAccess { base, .. } => collect_reads_in_expr(base, reads),
         HirExpr::Index { base, index, .. } => {
             collect_reads_in_expr(base, reads);
