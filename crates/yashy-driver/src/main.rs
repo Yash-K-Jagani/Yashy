@@ -5276,6 +5276,10 @@ fn check_sandbox() -> SandboxReport {
         limits.push(("memory", "rlimit"));
         limits.push(("processes", "rlimit"));
     }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        limits.push(("syscalls", "seccomp"));
+    }
     let note = if cfg!(target_os = "macos") {
         Some(
             "RLIMIT_AS is best effort on macOS; the runtime's live-allocation cap is the portable bound",

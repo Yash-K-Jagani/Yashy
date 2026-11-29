@@ -8,6 +8,8 @@
 //!   resolved at launch) before opening anything;
 //! - Windows enforces memory, process count and kill-on-close with a Job
 //!   Object; the POSIX hosts set rlimits for the child;
+//! - on Linux/x86-64 a seccomp filter denies kernel interfaces the capability
+//!   model never grants (tracing, module loading, mount and namespace changes);
 //! - time and output are measured by the driver that launches the child.
 //!
 //! A denied capability is `E1900` naming the capability; a breached limit is
@@ -183,6 +185,157 @@ pub fn assign_child(job: usize, child: &std::process::Child) -> std::io::Result<
     }
 }
 
+/// A Linux/x86-64 seccomp deny-list, installed in the child before exec.
+///
+/// This is a second line of defence, not a second capability model: the
+/// runtime still checks paths, network and spawn by name, and the driver still
+/// bounds time and output. What the filter adds is a kernel-level refusal of
+/// interfaces a capability check cannot reach — tracing another process,
+/// loading a module, mounting a filesystem or entering a namespace. Everything
+/// else is allowed, so the language's normal syscalls (mmap, futex, clone,
+/// read, write and exec of the program itself) keep working.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod linux_seccomp {
+    use std::io;
+
+    #[repr(C)]
+    struct SockFilter {
+        code: u16,
+        jt: u8,
+        jf: u8,
+        k: u32,
+    }
+
+    #[repr(C)]
+    struct SockFprog {
+        len: u16,
+        filter: *const SockFilter,
+    }
+
+    const BPF_LD_W_ABS: u16 = 0x20;
+    const BPF_JEQ_K: u16 = 0x15;
+    const BPF_RET_K: u16 = 0x06;
+    const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
+    const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
+    const PR_SET_NO_NEW_PRIVS: std::os::raw::c_int = 38;
+    const SECCOMP_SET_MODE_FILTER: std::os::raw::c_long = 1;
+    const SYS_SECCOMP: std::os::raw::c_long = 317;
+    const EPERM: u32 = 1;
+
+    /// x86-64 syscall numbers the capability model never grants.
+    pub(super) const DENIED: &[u32] = &[
+        101, // ptrace
+        310, // process_vm_readv
+        311, // process_vm_writev
+        321, // bpf
+        298, // perf_event_open
+        323, // userfaultfd
+        105, // init_module
+        176, // delete_module
+        313, // finit_module
+        104, // kexec_load
+        320, // kexec_file_load
+        169, // reboot
+        174, // swapon
+        175, // swapoff
+        40,  // mount
+        166, // umount2
+        155, // pivot_root
+        161, // chroot
+        308, // setns
+        272, // unshare
+        172, // iopl
+        173, // ioperm
+        103, // syslog
+        163, // acct
+        60,  // quotactl
+        139, // sysfs
+    ];
+
+    /// One BPF instruction per entry, plus the load and the final allow.
+    fn program() -> Vec<SockFilter> {
+        let mut instructions = vec![SockFilter {
+            code: BPF_LD_W_ABS,
+            jt: 0,
+            jf: 0,
+            k: 0, // seccomp_data.nr
+        }];
+        for nr in DENIED {
+            instructions.push(SockFilter {
+                code: BPF_JEQ_K,
+                jt: 0,
+                jf: 1,
+                k: *nr,
+            });
+            instructions.push(SockFilter {
+                code: BPF_RET_K,
+                jt: 0,
+                jf: 0,
+                k: SECCOMP_RET_ERRNO | EPERM,
+            });
+        }
+        instructions.push(SockFilter {
+            code: BPF_RET_K,
+            jt: 0,
+            jf: 0,
+            k: SECCOMP_RET_ALLOW,
+        });
+        instructions
+    }
+
+    extern "C" {
+        fn prctl(option: std::os::raw::c_int, ...) -> std::os::raw::c_int;
+        fn syscall(number: std::os::raw::c_long, ...) -> std::os::raw::c_long;
+    }
+
+    /// Fail closed: a filter the kernel refuses means the program does not
+    /// start, rather than a sandbox that silently has no syscall layer.
+    pub(super) fn install() -> io::Result<()> {
+        let instructions = program();
+        let filter = SockFprog {
+            len: instructions.len() as u16,
+            filter: instructions.as_ptr(),
+        };
+        unsafe {
+            if prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if syscall(SYS_SECCOMP, SECCOMP_SET_MODE_FILTER, 0, &filter) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_filter_denies_each_listed_syscall_and_allows_the_rest() {
+            let instructions = program();
+            assert_eq!(instructions.len(), 1 + DENIED.len() * 2 + 1);
+            assert_eq!(instructions[0].code, BPF_LD_W_ABS);
+            for (index, nr) in DENIED.iter().enumerate() {
+                let compare = &instructions[1 + index * 2];
+                let ret = &instructions[2 + index * 2];
+                assert_eq!(compare.code, BPF_JEQ_K);
+                assert_eq!(compare.k, *nr);
+                assert_eq!(compare.jf, 1, "a non-match skips the refusal");
+                assert_eq!(ret.k, SECCOMP_RET_ERRNO | EPERM);
+            }
+            let last = instructions.last().expect("an allow instruction");
+            assert_eq!(last.k, SECCOMP_RET_ALLOW);
+        }
+
+        #[test]
+        fn execve_is_not_denied_because_the_filter_is_installed_before_exec() {
+            assert!(!DENIED.contains(&59));  // execve
+            assert!(!DENIED.contains(&322)); // execveat
+        }
+    }
+}
+
 /// Apply to a not-yet-spawned command (Linux rlimits; on Windows use
 /// [`windows_job`] + [`assign_child`] around the spawn).
 pub fn apply_limits(
@@ -254,6 +407,8 @@ pub fn linux_apply(
             let _ = apply(RLIMIT_AS, memory);
             apply(RLIMIT_CPU, cpu)?;
             apply(RLIMIT_NPROC, 64)?;
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            linux_seccomp::install()?;
             Ok(())
         });
     }

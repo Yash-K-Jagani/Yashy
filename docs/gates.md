@@ -821,10 +821,9 @@ dropped:
   `lib<stem>.a`/`.lib`, and library targets need no `main`.
 - Phase 13: remaining refactor operations, the rest of the generic graph
   (type ids, `owns`/`raises` edges and capability reads; symbol facts already
-  render from one model in `index --json`, `graph --json` and `doc`), a
-  `seccomp`-class syscall filter for the sandbox, held-out agent benchmark with
-  an external runner (the ten-task harness, recorded CI threshold and no-model
-  gate ship), BPE policy and the
+  render from one model in `index --json`, `graph --json` and `doc`), held-out
+  agent benchmark with an external runner (the ten-task harness, recorded CI
+  threshold and no-model gate ship), BPE policy and the
   SDK-as-single-surface half. Commit annotation is no longer owed: `yashyc
   annotate` renders every session and tree from the provenance log without
   calling git. The

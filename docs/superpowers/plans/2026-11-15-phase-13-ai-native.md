@@ -272,7 +272,13 @@ agent run reproducible.
   every limit and its enforcer (`driver`, `runtime`, `job-object` or `rlimit`),
   with a `note` when a platform's limit is best effort, so a platform that
   cannot enforce a limit says so instead of pretending. A `seccomp`-class
-  syscall filter is still owed.
+  syscall filter is still owed. *Closed 2026-11-29:* Linux/x86-64 now installs
+  a seccomp deny-list before exec, refusing tracing, module loading, mount and
+  namespace interfaces with `EPERM` while allowing the exec itself and ordinary
+  syscalls. `crates/yashy-driver/src/sandbox/mod.rs` unit-tests the generated
+  BPF program (including that `execve` is not denied), `doctor` names `seccomp`
+  as the enforcer, and the sandbox escape and limit corpora still pass. Other
+  platforms keep no syscall layer and report that.
 
 - [x] **Step 3: Limits are enforced, not requested.** The wall clock kills the
   child, memory is capped, output is truncated with a marker, and a process

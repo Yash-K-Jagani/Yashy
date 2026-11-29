@@ -132,6 +132,11 @@ fn doctor_names_every_sandbox_limit_and_its_enforcer() {
         stdout.contains("\"sandbox\": {"),
         "the report must carry a sandbox section:\n{stdout}"
     );
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    assert!(
+        stdout.contains("\"limit\": \"syscalls\", \"enforced_by\": \"seccomp\""),
+        "Linux/x86-64 must name the syscall filter:\n{stdout}"
+    );
 }
 
 #[test]

@@ -254,6 +254,8 @@ mod tests {
                 docs: Some("Reads a file and answers with a Result.".to_string()),
                 effects: None,
                 contracts: Vec::new(),
+                unsafe_sites: Vec::new(),
+                ownership_sites: Vec::new(),
             }],
         });
         model

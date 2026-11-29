@@ -33,6 +33,12 @@ there is no second channel.
   more. The prefix is followed by `[sandbox] output truncated at <n> bytes` and
   `E1901` names `output (<n> bytes)`. `run --sandbox --json` is the same facts
   as one envelope, with `limit_breached` naming `time`, `output` or `null`.
+- **Syscalls**: on Linux/x86-64 a seccomp filter is installed in the child
+  before exec. It refuses tracing, module loading, mount, namespace changes and
+  similar kernel interfaces the capability model never grants, with `EPERM`;
+  everything else — including the exec of the program itself, `mmap`, `futex`
+  and thread clone — is allowed. A kernel that refuses the filter refuses the
+  launch; other platforms have no syscall layer and say so through `doctor`.
 - **Memory and process count**: Windows creates a Job Object with a job-memory
   limit, an active-process limit of 64 and kill-on-close. Linux and Darwin set
   `RLIMIT_AS`, `RLIMIT_CPU` and `RLIMIT_NPROC` in the child before exec.
