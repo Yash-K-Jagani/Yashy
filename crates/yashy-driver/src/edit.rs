@@ -343,6 +343,113 @@ pub fn read_provenance(root: &Path) -> Result<String, String> {
     }
 }
 
+/// A commit message annotation derived from the provenance log.
+///
+/// The log is append-only and can hold patches from several sessions, so every
+/// session is named rather than only the newest one: picking one silently would
+/// be hidden attribution. This is rendered evidence for a human to paste into a
+/// commit message; nothing here runs git or writes `.git`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommitAnnotation {
+    pub patch_count: usize,
+    /// `None` is a human edit with no session; it is named explicitly.
+    pub sessions: Vec<Option<String>>,
+    pub tree_hashes: Vec<String>,
+    pub footer: String,
+}
+
+impl CommitAnnotation {
+    /// The same facts as one schema-v1 object, for `annotate --json`.
+    pub fn to_json(&self) -> Json {
+        let mut root = Json::object();
+        root.set("schema_version", Json::number(1));
+        root.set("tool", Json::string("yashyc annotate"));
+        root.set("patch_count", Json::number(self.patch_count as i64));
+        root.set(
+            "sessions",
+            Json::array(
+                self.sessions
+                    .iter()
+                    .map(|session| match session {
+                        Some(id) => Json::string(id),
+                        None => Json::null(),
+                    })
+                    .collect(),
+            ),
+        );
+        root.set(
+            "tree_hashes",
+            Json::array(
+                self.tree_hashes
+                    .iter()
+                    .map(|tree| Json::string(tree))
+                    .collect(),
+            ),
+        );
+        root.set("footer", Json::string(&self.footer));
+        root
+    }
+}
+
+/// Render a commit annotation from the compact JSONL provenance log.
+///
+/// Sorting is total and the footer carries no timestamp, host path or process
+/// id, so the same log always renders the same bytes. A malformed line is an
+/// error naming its line number rather than a skipped row: an annotation that
+/// quietly dropped a session would claim less than the log says.
+pub fn commit_annotation(text: &str) -> Result<CommitAnnotation, String> {
+    use yashy_common::json_rpc::{self, Value};
+    let mut sessions: Vec<Option<String>> = Vec::new();
+    let mut tree_hashes: Vec<String> = Vec::new();
+    let mut patch_count = 0usize;
+    for (index, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let record: Value = json_rpc::parse(line)
+            .map_err(|error| format!("line {}: {error}", index + 1))?;
+        patch_count += 1;
+        let session = match record.get("session") {
+            Some(Value::Str(id)) => Some(id.clone()),
+            _ => None,
+        };
+        if !sessions.contains(&session) {
+            sessions.push(session);
+        }
+        if let Some(Value::Str(tree)) = record.get("tree_hash") {
+            if !tree_hashes.contains(tree) {
+                tree_hashes.push(tree.clone());
+            }
+        }
+    }
+    sessions.sort_by(|left, right| match (left, right) {
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (Some(left), Some(right)) => left.cmp(right),
+    });
+    tree_hashes.sort();
+    let mut lines = Vec::new();
+    if patch_count > 0 {
+        lines.push(format!("Provenance-Patches: {patch_count}"));
+        for session in &sessions {
+            lines.push(format!(
+                "Provenance-Session: {}",
+                session.as_deref().unwrap_or("none (human edit)")
+            ));
+        }
+        for tree in &tree_hashes {
+            lines.push(format!("Provenance-Tree: {tree}"));
+        }
+    }
+    Ok(CommitAnnotation {
+        patch_count,
+        sessions,
+        tree_hashes,
+        footer: lines.join("\n"),
+    })
+}
+
 /// An edit that replaces every token named `from` in `text` with `to`.
 ///
 /// Spans come from the lexer, so a string literal or a comment carrying the same

@@ -1112,6 +1112,16 @@ a line that is not JSON is an internal error rather than a silently skipped
 record. Each record also carries `before` and `after` hashes of the replaced
 text, so a reader can tell a real edit from a no-op without the old bytes.
 
+`yashyc annotate [root] [--json]` renders a commit message footer from the same
+log: `Provenance-Patches: <n>`, one `Provenance-Session: <id>` line per session
+(`none (human edit)` when no session was recorded), and one `Provenance-Tree:
+<hash>` line per tree. Every session in the log is named, not just the newest,
+because the log is append-only and selecting one would hide attribution. `--json`
+is a schema-v1 object with `patch_count`, `sessions`, `tree_hashes` and `footer`.
+The command prints evidence only: it never calls git, creates a commit or writes
+`.git`. An empty log prints nothing; a malformed line is an internal error naming
+the line.
+
 ## `yashyc index [path] [--json]`
 
 Walks a directory (or one file) and prints the symbol index: every top-level

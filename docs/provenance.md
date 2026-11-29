@@ -14,6 +14,16 @@ edit with its file, byte span, the SHA-256 of the replaced text, the SHA-256 of
 the replacement, and the caller's rationale. `yashyc trace --edits` renders the
 log as text; `--json` returns the parsed records.
 
+`yashyc annotate [root] [--json]` turns the same log into a commit message
+footer: the number of patches, every session that contributed one (including an
+explicit `none (human edit)`), and every tree hash, each on its own
+`Provenance-Session:` / `Provenance-Tree:` line. It names *all* sessions rather
+than the most recent one: the append-only log may hold work from several
+sessions and picking one would hide attribution. `--json` returns the same
+facts as a schema-v1 object. The command only prints; it never calls git, makes
+a commit or writes `.git`. A malformed log line is an error naming the line
+instead of a row silently dropped from the annotation.
+
 ## Artifact attestation
 
 `yashyc attest <artifact> --key-id <id> [--material <file>]...` writes an

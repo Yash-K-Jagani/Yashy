@@ -101,3 +101,92 @@ fn trace_edits_refuses_to_combine_with_the_event_trace() {
     let output = trace(&dir, &["--edits", "--events", "main.ya"]);
     assert_eq!(output.status.code(), Some(2), "{output:?}");
 }
+
+fn annotate(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(common::yashyc())
+        .arg("annotate")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("the yashyc CLI must be runnable")
+}
+
+fn write_log(dir: &Path, lines: &[&str]) {
+    let path = dir.join(".yashy").join("provenance.jsonl");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, format!("{}\n", lines.join("\n"))).unwrap();
+}
+
+#[test]
+fn annotate_names_every_session_and_tree_without_making_a_commit() {
+    let dir = common::work_dir("provenance-annotate");
+    // Two sessions contributed patches. Naming only the newest one would be
+    // hidden attribution, so the footer must carry both.
+    write_log(
+        &dir,
+        &[
+            "{\"schema_version\":2,\"tool\":\"yashyc\",\"recorded_at\":1,\"session\":\"ses_first\",\"tree_hash\":\"111\",\"edit_count\":1,\"edits\":[],\"files\":[]}",
+            "{\"schema_version\":2,\"tool\":\"yashyc\",\"recorded_at\":2,\"session\":\"ses_second\",\"tree_hash\":\"222\",\"edit_count\":1,\"edits\":[],\"files\":[]}",
+        ],
+    );
+    let human = annotate(&dir, &[]);
+    assert!(human.status.success(), "{human:?}");
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("Provenance-Patches: 2"), "{text}");
+    assert!(text.contains("Provenance-Session: ses_first"), "{text}");
+    assert!(text.contains("Provenance-Session: ses_second"), "{text}");
+    assert!(text.contains("Provenance-Tree: 111"), "{text}");
+    assert!(text.contains("Provenance-Tree: 222"), "{text}");
+    assert!(
+        !dir.join(".git").exists(),
+        "rendering an annotation must not create a repository or a commit"
+    );
+
+    let again = annotate(&dir, &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&again.stdout), text,
+        "the same log must render the same bytes"
+    );
+
+    let output = annotate(&dir, &["--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let json = String::from_utf8_lossy(&output.stdout);
+    assert!(json.contains("\"patch_count\": 2"), "{json}");
+    assert!(json.contains("\"ses_first\""), "{json}");
+    assert!(json.contains("\"ses_second\""), "{json}");
+    assert!(json.contains("\"tree_hashes\""), "{json}");
+    assert!(json.contains("\"footer\""), "{json}");
+}
+
+#[test]
+fn annotate_names_a_human_edit_and_refuses_a_malformed_log() {
+    let dir = common::work_dir("provenance-annotate-human");
+    write_log(
+        &dir,
+        &["{\"schema_version\":2,\"session\":null,\"tree_hash\":\"333\",\"edit_count\":1,\"edits\":[],\"files\":[]}"],
+    );
+    let output = annotate(&dir, &[]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("Provenance-Session: none (human edit)"), "{text}");
+    assert!(text.contains("Provenance-Tree: 333"), "{text}");
+
+    write_log(&dir, &["not json"]);
+    let broken = annotate(&dir, &[]);
+    assert_eq!(broken.status.code(), Some(3), "{broken:?}");
+    let stderr = String::from_utf8_lossy(&broken.stderr);
+    assert!(stderr.contains("line 1"), "{stderr}");
+}
+
+#[test]
+fn annotate_an_empty_log_is_empty() {
+    let dir = common::work_dir("provenance-annotate-empty");
+    let human = annotate(&dir, &[]);
+    assert!(human.status.success(), "{human:?}");
+    assert!(String::from_utf8_lossy(&human.stdout).is_empty());
+    let output = annotate(&dir, &["--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let json = String::from_utf8_lossy(&output.stdout);
+    assert!(json.contains("\"patch_count\": 0"), "{json}");
+    assert!(json.contains("\"sessions\": []"), "{json}");
+}

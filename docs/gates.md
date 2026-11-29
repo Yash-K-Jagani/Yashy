@@ -820,8 +820,10 @@ dropped:
   `--header --check` drift gate; `--emit=staticlib` writes a self-contained
   `lib<stem>.a`/`.lib`, and library targets need no `main`.
 - Phase 13: remaining refactor operations, generic graph, a `seccomp`-class
-  syscall filter for the sandbox, agent benchmark, commit annotation on top of
-  the edit provenance log, BPE policy and the SDK-as-single-surface half. The
+  syscall filter for the sandbox, agent benchmark, BPE policy and the
+  SDK-as-single-surface half. Commit annotation is no longer owed: `yashyc
+  annotate` renders every session and tree from the provenance log without
+  calling git. The
   driver enforces the output cap and the wall clock itself; the OS primitives
   enforce memory and process count, and `doctor` names every limit and its
   enforcer. `yashyc agent docs` renders `AGENTS.md` and `llms.txt` from the

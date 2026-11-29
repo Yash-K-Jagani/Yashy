@@ -365,9 +365,9 @@ agent run reproducible.
   is byte-identical; `--check` renders in memory and exits 1 naming each stale
   file. `crates/yashy-driver/tests/agents_docs.rs` pins the map, the stability,
   the stale check and the JSON form. A symbol doc page carries its type,
-  effects and contracts (`yashyc doc --json`); ownership facts and unsafe sites
-  are still in `graph --json` rather than on the symbol page, so that half
-  stays owed.
+  effects and contracts (`yashyc doc --json`); the unsafe effect is visible in
+  `index --json`, but ownership facts and per-site unsafe spans are still not
+  on a symbol doc page, so that half stays owed.
 
 - [x] **Step 2: Provenance is recorded, not inferred.** Every applied edit
   carries the session id, the tool, the span, the before/after hash and the
@@ -378,8 +378,15 @@ agent run reproducible.
   and one row per edit with file, span, before and after SHA-256 and the
   rationale. `yashyc trace --edits [--json]` renders the log and refuses a
   non-JSON line, and `crates/yashy-driver/tests/provenance.rs` pins the record
-  and both renderings. Annotating a commit with the session is not implemented
-  and stays open; no automatic commit is made.
+  and both renderings. *Closed 2026-11-29:* `yashyc annotate [root] [--json]`
+  renders a commit footer from that log: the patch count, every contributing
+  session (an explicit `none (human edit)` when the session is `null`) and every
+  tree hash, each sorted and byte-stable. It names all sessions rather than the
+  newest one, so an append-only log with several contributors cannot hide
+  attribution. The command only prints; it never calls git, makes a commit or
+  writes `.git`. A malformed line is an internal error naming its line.
+  `crates/yashy-driver/tests/provenance.rs` pins the multi-session footer, the
+  human case, byte stability, the JSON form and the absence of a `.git` write.
 
 - [x] **Step 3: Docs are generated from the compiler's tables.** `docs/` pages
   for the stdlib come from `yashyc doc`; a hand-edited generated page fails the

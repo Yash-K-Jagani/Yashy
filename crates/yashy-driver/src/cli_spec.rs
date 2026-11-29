@@ -258,6 +258,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         takes_path: false,
     },
     CommandSpec {
+        name: "annotate",
+        summary: "render a commit annotation from the edit provenance log",
+        usage: "yashyc annotate [root] [--json]",
+        flags: &["--json"],
+        takes_path: true,
+    },
+    CommandSpec {
         name: "bench",
         summary: "measure a program or compare benchmark rows",
         usage: "yashyc bench [--json] [--list] [--check-baseline <file>] [--thresholds <file>] [--measure <file.ya>] [file] | bench dashboard [--history <file>] [--append <measurement>] [--check] [--json]",

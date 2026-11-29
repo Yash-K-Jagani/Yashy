@@ -241,6 +241,7 @@ fn dispatch(args: &[String]) -> ExitCode {
         "inspect" => inspect_cmd(rest),
         "tokens" => tokens(rest),
         "trace" => trace_cmd(rest),
+        "annotate" => annotate_cmd(rest),
         "serve" => serve(rest),
         "watch" => watch_cmd(rest),
         "dev" => dev_cmd(rest),
@@ -2222,6 +2223,50 @@ fn trace_edits_cmd(root: &Path, json: bool) -> ExitCode {
             let rationale = edit.get("rationale").and_then(Value::as_str).unwrap_or("");
             println!("  {file} {start}..{end}  {rationale}");
         }
+    }
+    exit_code(EXIT_OK)
+}
+
+/// `yashyc annotate [root] [--json]`: a commit message footer derived from the
+/// workspace's edit provenance. It renders evidence only — no git call, no
+/// commit, no write to `.git` — so an agent can hand the text to a human or a
+/// separate release step that actually makes the commit.
+fn annotate_cmd(args: &[String]) -> ExitCode {
+    let mut json = false;
+    let mut root: Option<PathBuf> = None;
+    for argument in args {
+        match argument.as_str() {
+            "--json" => json = true,
+            other if other.starts_with('-') => {
+                return usage_error(&format!("unknown option `{other}` for `annotate`"))
+            }
+            other => {
+                if root.is_some() {
+                    return usage_error(&format!("unexpected extra argument `{other}`"));
+                }
+                root = Some(PathBuf::from(other));
+            }
+        }
+    }
+    let root = root.unwrap_or_else(|| PathBuf::from("."));
+    let text = match yashy_driver::edit::read_provenance(&root) {
+        Ok(text) => text,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return exit_code(EXIT_USAGE);
+        }
+    };
+    let annotation = match yashy_driver::edit::commit_annotation(&text) {
+        Ok(annotation) => annotation,
+        Err(message) => {
+            eprintln!("error: {}: {message}", yashy_driver::edit::provenance_path(&root).display());
+            return exit_code(EXIT_INTERNAL);
+        }
+    };
+    if json {
+        println!("{}", annotation.to_json().render());
+    } else if !annotation.footer.is_empty() {
+        println!("{}", annotation.footer);
     }
     exit_code(EXIT_OK)
 }
