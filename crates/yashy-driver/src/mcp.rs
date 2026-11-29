@@ -650,6 +650,25 @@ fn call_edit_tool(root: &Path, id: Value, name: &str, arguments: Option<&Value>)
     } else if arguments
         .get("operation")
         .and_then(Value::as_str)
+        == Some("change-signature")
+    {
+        let shown = arguments.get("path").and_then(Value::as_str).unwrap_or("");
+        let name = arguments.get("from").and_then(Value::as_str).unwrap_or("");
+        let parameter = arguments.get("parameter").and_then(Value::as_str).unwrap_or("");
+        if shown.is_empty() || name.is_empty() || parameter.is_empty() {
+            return error(
+                id,
+                -32602,
+                "`change-signature` needs `path`, `from` and `parameter` with a default",
+            );
+        }
+        match crate::edit::change_signature_patch(root, shown, name, parameter) {
+            Ok(patch) => patch,
+            Err(edit_error) => return error(id, -32001, &edit_error.message()),
+        }
+    } else if arguments
+        .get("operation")
+        .and_then(Value::as_str)
         == Some("inline-function")
     {
         let shown = arguments.get("path").and_then(Value::as_str).unwrap_or("");

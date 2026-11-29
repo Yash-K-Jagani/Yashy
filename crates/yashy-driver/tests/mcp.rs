@@ -296,6 +296,34 @@ fn refactor_inlines_a_single_expression_function() {
 }
 
 #[test]
+fn refactor_changes_a_signature_and_passes_defaults_at_call_sites() {
+    let dir = common::work_dir("mcp-refactor-signature");
+    common::write(
+        &dir,
+        "main.ya",
+        "fn add(int a, int b) -> int {\n    return a + b;\n}\nfn main() {\n    assert(add(1, 2) == 3);\n}\n",
+    );
+    allow_every_verb(&dir);
+    let mut mcp = Mcp::start(&dir);
+    let response = mcp.call(&request(
+        62,
+        "tools/call",
+        r#"{"name":"refactor","arguments":{"path":"main.ya","operation":"change-signature","from":"add","parameter":"int c = 0"}}"#,
+    ));
+    assert!(response.contains("\"applied\""), "{response}");
+    let source = std::fs::read_to_string(dir.join("main.ya")).unwrap();
+    assert!(source.contains("int b, int c = 0"), "{source}");
+    assert!(source.contains("add(1, 2, 0)"), "{source}");
+
+    let missing_default = mcp.call(&request(
+        63,
+        "tools/call",
+        r#"{"name":"refactor","arguments":{"path":"main.ya","operation":"change-signature","from":"add","parameter":"int d"}}"#,
+    ));
+    assert!(missing_default.contains("needs a default"), "{missing_default}");
+}
+
+#[test]
 fn lint_reports_diagnostics_without_mutating() {
     let dir = workspace_dir();
     let before = std::fs::read(dir.join("bad.ya")).unwrap();

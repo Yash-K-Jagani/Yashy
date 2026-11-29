@@ -119,7 +119,12 @@ agent run reproducible.
   with the body after parameter substitution, using the call's token spans and
   the declaration's parameter names; a body with statements or early returns,
   or an argument count mismatch, is refused. The patch is re-checked like any
-  other. Extract-function and change-signature are still owed.
+  other. *Closed 2026-11-29 for the defaulted-parameter subset of
+  change-signature:* `refactor` with `operation: "change-signature"` takes a
+  `parameter` declaration fragment such as `int count = 0`, adds it to the
+  function's declaration and appends the default expression at every call site;
+  a fragment without a default is refused and the whole patch is re-checked.
+  The MCP test pins both halves. Extract-function is still owed.
 
 - [x] **Step 4: No shell, ever.** The MCP surface has no command execution, no
   environment mutation, no network, and no path outside the workspace root. A

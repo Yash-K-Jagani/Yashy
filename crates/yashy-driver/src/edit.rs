@@ -482,6 +482,106 @@ pub fn commit_annotation(text: &str) -> Result<CommitAnnotation, String> {
     })
 }
 
+/// A patch that adds one defaulted parameter to a function and its callers.
+///
+/// `parameter` is written as a declaration fragment (`int count = 0`); the
+/// part after `=` is appended to every call. This is the conservative form of
+/// change-signature: existing callers keep their meaning, and the patch is
+/// re-checked like any other, so a default the checker rejects is rolled back.
+pub fn change_signature_patch(
+    root: &std::path::Path,
+    shown: &str,
+    name: &str,
+    parameter: &str,
+) -> Result<Patch, EditError> {
+    use yashy_lexer::TokenKind;
+
+    let default = parameter
+        .split_once('=')
+        .map(|(_, value)| value.trim())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            EditError::CheckFailed(vec![
+                "a changed signature needs a default: write `int count = 0`".to_string(),
+            ])
+        })?;
+    let path = root.join(shown);
+    let base = std::fs::canonicalize(root).map_err(|error| EditError::Io(error.to_string()))?;
+    let canonical = std::fs::canonicalize(&path).map_err(|error| EditError::Io(error.to_string()))?;
+    if !canonical.starts_with(&base) {
+        return Err(EditError::OutsideWorkspace(shown.to_string()));
+    }
+    let text = std::fs::read_to_string(&path).map_err(|error| EditError::Io(error.to_string()))?;
+    let tokens = yashy_lexer::Lexer::new(&text).tokenize().map_err(|diagnostics| {
+        EditError::CheckFailed(diagnostics.iter().map(|d| d.message.clone()).collect())
+    })?;
+    let token_text = |token: &yashy_lexer::Token| {
+        text.get(token.span.start as usize..token.span.end as usize)
+            .unwrap_or("")
+    };
+    let hash = file_hash(&path)?;
+    let mut edits = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        if tokens[index].kind != TokenKind::Ident || token_text(&tokens[index]) != name {
+            index += 1;
+            continue;
+        }
+        let declaration = index > 0 && tokens[index - 1].kind == TokenKind::Fn;
+        if index + 1 >= tokens.len() || tokens[index + 1].kind != TokenKind::LParen {
+            index += 1;
+            continue;
+        }
+        let open = index + 1;
+        let mut depth = 0i32;
+        let mut close = None;
+        for cursor in open..tokens.len() {
+            match tokens[cursor].kind {
+                TokenKind::LParen => depth += 1,
+                TokenKind::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(cursor);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(close) = close else {
+            index += 1;
+            continue;
+        };
+        let prefix = if close > open + 1 { ", " } else { "" };
+        let replacement = if declaration {
+            format!("{prefix}{parameter}")
+        } else {
+            format!("{prefix}{default}")
+        };
+        edits.push(Edit {
+            file: shown.to_string(),
+            span: Span::new(tokens[close].span.start, tokens[close].span.start),
+            expected_hash: hash.clone(),
+            replacement,
+            rationale: if declaration {
+                format!("add `{parameter}` to the declaration of `{name}`")
+            } else {
+                format!("pass the default of `{parameter}` at a call to `{name}`")
+            },
+        });
+        index = close + 1;
+    }
+    if !edits.iter().any(|edit| edit.rationale.contains("declaration")) {
+        return Err(EditError::CheckFailed(vec![format!(
+            "no declaration of `{name}` was found in {shown}"
+        )]));
+    }
+    Ok(Patch {
+        edits,
+        expected_tree_hash: tree_hash(root)?,
+    })
+}
+
 /// A patch that inlines every call to a one-expression function.
 ///
 /// Only a function whose body is exactly `return <expr>;` is offered: a body

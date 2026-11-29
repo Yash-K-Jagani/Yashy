@@ -38,7 +38,11 @@ inserts the arms through the same transaction; a `body` of the wrong type is
 rolled back. With `operation: "inline-function"` it takes `path` and `from`,
 replaces every call to a function whose body is exactly `return <expr>;` with
 that expression after parameter substitution, and verifies the patch; a body
-with statements or early returns is refused rather than guessed. `format` takes `path`
+with statements or early returns is refused rather than guessed. With
+`operation: "change-signature"` it takes `path`, `from` and `parameter`
+(`int count = 0`): the defaulted parameter is added to the declaration and the
+default expression is passed at every call site, then the patch is re-checked.
+`format` takes `path`
 and applies the canonical formatter through that transaction; `lint` takes an
 optional `group` and returns diagnostics without writing anything. `fix` takes
 `path` and applies only machine-applicable suggestions through the same
