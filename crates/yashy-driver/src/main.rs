@@ -7169,10 +7169,12 @@ fn graph_cmd(args: &[String]) -> ExitCode {
                         match kind.trim() {
                             "import" | "imports" => edges.push("import".to_string()),
                             "call" | "calls" => edges.push("call".to_string()),
+                            "owns" | "own" => edges.push("owns".to_string()),
+                            "raises" | "raise" => edges.push("raises".to_string()),
                             "" => {}
                             other => {
                                 return usage_error(&format!(
-                                    "unknown edge kind `{other}`; the graph models import and call"
+                                    "unknown edge kind `{other}`; the graph models import, call, owns and raises"
                                 ))
                             }
                         }

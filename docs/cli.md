@@ -1160,9 +1160,11 @@ contracts, typestate, visibility, docs, `ownership_sites` and `unsafe_sites`.
 only reads the graph is unaffected. `--from <symbol> --depth <n>` is a JSON query over that
 same graph: it returns the start node, every node reachable within `n` edges
 and only the edges that led there; `--depth 0` has no edges. `--edges
-import,call` restricts the query to the named kinds; the graph models those two,
-so `owns` and `raises` are a usage error rather than a silent empty answer. A
-scope cannot be combined with `--dot`. `search` matches symbols and doc text, ranked exact
+import,call,owns,raises` restricts the query to the named kinds. `owns` names
+allocation and release builtins in a symbol's source, `raises` names fallible
+`?` propagation, and each symbol carries `capability_reads` from the manifest's
+closed name set. An unknown edge kind is a usage error rather than a silent
+empty answer. A scope cannot be combined with `--dot`. `search` matches symbols and doc text, ranked exact
 name, then prefix, then doc match; no match exits 0 with an empty result.
 
 ## `yashyc context --task "..." [path] [--budget <n>] [--json]`

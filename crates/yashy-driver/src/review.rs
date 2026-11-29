@@ -330,6 +330,7 @@ pub fn review(root: &Path, baseline_text: &str) -> Result<Review, String> {
             docs: None,
             ownership_sites: Vec::new(),
             unsafe_sites: Vec::new(),
+            capability_reads: Vec::new(),
         };
         push_change(
             &mut changes,

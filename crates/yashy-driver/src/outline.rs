@@ -64,6 +64,42 @@ pub fn graph_json(model: &IndexModel) -> Json {
             edges.push(edge);
         }
     }
+    // Owns and raises are additive edge kinds over the same symbol spans the
+    // index renders. The names are lexer facts inside a symbol's own source:
+    // allocation/release builtins for `owns`, `?` for fallible propagation.
+    for symbol in &model.symbols {
+        let Ok(text) = std::fs::read_to_string(&symbol.file) else {
+            continue;
+        };
+        let tokens = yashy_lexer::Lexer::new(&text)
+            .tokenize()
+            .unwrap_or_default();
+        let mut seen: Vec<(String, String)> = Vec::new();
+        for token in tokens {
+            if token.span.start < symbol.span.start || token.span.start >= symbol.span.end {
+                continue;
+            }
+            let name = text.get(token.span.start as usize..token.span.end as usize).unwrap_or("");
+            let (kind, target) = match token.kind {
+                yashy_lexer::TokenKind::Ident
+                    if matches!(name, "alloc" | "free" | "global_alloc" | "arena_alloc" | "free_slice") =>
+                {
+                    ("owns", name.to_string())
+                }
+                yashy_lexer::TokenKind::Question => ("raises", "Result".to_string()),
+                _ => continue,
+            };
+            if seen.iter().any(|(k, t)| k == kind && t == &target) {
+                continue;
+            }
+            seen.push((kind.to_string(), target.clone()));
+            let mut edge = Json::object();
+            edge.set("from", Json::string(&symbol.name));
+            edge.set("to", Json::string(&target));
+            edge.set("kind", Json::string(kind));
+            edges.push(edge);
+        }
+    }
     let mut root = Json::object();
     root.set(
         "nodes",

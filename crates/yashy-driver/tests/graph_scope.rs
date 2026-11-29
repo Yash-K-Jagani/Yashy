@@ -80,12 +80,12 @@ fn edge_filters_restrict_the_kinds_followed() {
 #[test]
 fn an_unmodelled_edge_kind_is_a_usage_error() {
     let output = Command::new(common::yashyc())
-        .args(["graph", "--from", "main.ya", "--edges", "owns"])
+        .args(["graph", "--from", "main.ya", "--edges", "telepathy"])
         .output()
         .expect("the CLI must run");
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("import and call"), "{stderr}");
+    assert!(stderr.contains("import, call, owns and raises"), "{stderr}");
 }
 
 #[test]

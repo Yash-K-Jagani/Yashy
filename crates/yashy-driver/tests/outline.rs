@@ -102,6 +102,37 @@ fn graph_carries_the_same_symbol_facts_as_the_index() {
 }
 
 #[test]
+fn graph_carries_owns_and_raises_edges_from_symbol_sources() {
+    let dir = common::work_dir("graph-owns-raises");
+    common::write(
+        &dir,
+        "main.ya",
+        "fn make() -> int {\n    let buffer = alloc(8);\n    buffer.free();\n    return 0;\n}\nfn fallible() -> int {\n    let value = parse_i64(\"1\")?;\n    return value;\n}\nfn main() {}\n",
+    );
+    let (ok, stdout, stderr) = run(&["graph", "--json", dir.to_str().unwrap()]);
+    assert!(ok, "graph must succeed: {stderr}");
+    assert!(stdout.contains("\"kind\": \"owns\""), "{stdout}");
+    assert!(stdout.contains("\"to\": \"alloc\""), "{stdout}");
+    assert!(stdout.contains("\"to\": \"free\""), "{stdout}");
+    assert!(stdout.contains("\"kind\": \"raises\""), "{stdout}");
+    assert!(stdout.contains("\"capability_reads\""), "{stdout}");
+
+    let (ok, scoped, stderr) = run(&[
+        "graph",
+        "--from",
+        "make",
+        "--depth",
+        "1",
+        "--edges",
+        "owns",
+        dir.to_str().unwrap(),
+    ]);
+    assert!(ok, "a scoped query must succeed: {stderr}");
+    assert!(scoped.contains("\"kind\": \"owns\""), "{scoped}");
+    assert!(!scoped.contains("\"kind\": \"raises\""), "{scoped}");
+}
+
+#[test]
 fn the_dot_output_is_a_digraph() {
     let dir = fixture_dir("graph-dot");
     let (ok, stdout, stderr) = run(&["graph", "--dot", dir.to_str().unwrap()]);

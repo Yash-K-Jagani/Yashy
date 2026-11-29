@@ -822,8 +822,9 @@ dropped:
 - Phase 13: remaining refactor operations (extract-function, inline-function
   and change-signature; rename, qualify-import and add-missing-arm ship),
   the rest of the generic graph
-  (type ids, `owns`/`raises` edges and capability reads; symbol facts already
-  render from one model in `index --json`, `graph --json` and `doc`), held-out
+  (type ids; `owns`/`raises` edges and capability reads now ship, and symbol
+  facts already render from one model in `index --json`, `graph --json` and
+  `doc`), held-out
   agent benchmark with an external runner (the ten-task harness, recorded CI
   threshold and no-model gate ship), BPE policy and the
   SDK-as-single-surface half. Commit annotation is no longer owed: `yashyc

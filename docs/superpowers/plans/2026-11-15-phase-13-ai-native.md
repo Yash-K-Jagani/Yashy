@@ -169,8 +169,14 @@ agent run reproducible.
   *Closed 2026-11-26:* `graph --from <symbol> --depth <n> [--edges import,call]`
   answers reachability over the same model `graph --json` renders: the start
   node, every node within `n` edges, and only the edges that led there, with
-  `--depth 0` returning none. The model carries import and call edges only, so
-  `owns` and `raises` are refused by name rather than answered as empty.
+  `--depth 0` returning none. *Closed 2026-11-29 for the remaining edge kinds:*
+  `owns` edges name allocation and release builtins inside a symbol's source,
+  `raises` edges name `?` propagation, and `capability_reads` names manifest
+  capabilities read as identifiers. Both new kinds flow through the same
+  `--depth` query and are additive to the frozen `nodes`/`edges` shape.
+  `crates/yashy-driver/tests/outline.rs` pins the facts and an `owns`-only
+  scoped query; `crates/yashy-driver/tests/graph_scope.rs` pins that an unknown
+  kind is still a usage error.
 
 - [x] **Step 4: Byte-stable.** Two runs produce byte-identical JSON on both
   OSes: sorted keys, sorted ids, no addresses, no timestamps, no hash-map order.

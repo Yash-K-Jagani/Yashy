@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::pipeline::check_and_verify;
 use yashy_common::{FileId, Json, SourceMap, Span};
-use yashy_lexer::Lexer;
+use yashy_lexer::{Lexer, TokenKind};
 use yashy_parser::ast::Item;
 use yashy_parser::Parser;
 use yashy_sema::hir::{HirExpr, HirFn, HirItem, HirProgram, HirStmt};
@@ -99,6 +99,10 @@ pub struct Symbol {
     pub ownership_sites: Vec<Site>,
     /// Unsafe sites in this symbol's own source.
     pub unsafe_sites: Vec<Site>,
+    /// Manifest capability names read by a call in this symbol's own source.
+    /// The names come from the manifest's closed set, so a string or a comment
+    /// mentioning one is not a read.
+    pub capability_reads: Vec<String>,
 }
 
 /// The spelling a `derive(..)` clause contributes to a symbol's signature.
@@ -542,6 +546,7 @@ fn collect_file(
                     docs: doc,
                     ownership_sites,
                     unsafe_sites,
+                    capability_reads: Vec::new(),
                 });
             }
             HirItem::Struct(s) => {
@@ -563,6 +568,7 @@ fn collect_file(
                     docs,
                     ownership_sites: Vec::new(),
                     unsafe_sites: Vec::new(),
+                    capability_reads: Vec::new(),
                 });
             }
             HirItem::Enum(e) => {
@@ -584,6 +590,7 @@ fn collect_file(
                     docs,
                     ownership_sites: Vec::new(),
                     unsafe_sites: Vec::new(),
+                    capability_reads: Vec::new(),
                 });
             }
             HirItem::Import(_) => {}
@@ -608,6 +615,7 @@ fn collect_file(
             docs: function.docs,
             ownership_sites: Vec::new(),
             unsafe_sites: Vec::new(),
+            capability_reads: Vec::new(),
         });
     }
     for item in &program.items {
@@ -741,6 +749,7 @@ pub fn build_index(root: &Path) -> Result<IndexModel, String> {
                             docs: None,
                             ownership_sites: Vec::new(),
                             unsafe_sites: Vec::new(),
+                            capability_reads: Vec::new(),
                         });
                     }
                     for item in &program.items {
@@ -768,6 +777,35 @@ pub fn build_index(root: &Path) -> Result<IndexModel, String> {
             names
         })
         .unwrap_or_default();
+    // Capability reads are manifest names used as identifiers inside a symbol's
+    // own span. The manifest's closed set is the source of the names, so a
+    // string or a comment that spells one is not reported as a read.
+    for symbol in &mut model.symbols {
+        if model.capabilities.is_empty() {
+            break;
+        }
+        let path = Path::new(&symbol.file);
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        let tokens = Lexer::new(&text).tokenize().unwrap_or_default();
+        for token in tokens {
+            if token.kind != TokenKind::Ident
+                || token.span.start < symbol.span.start
+                || token.span.start >= symbol.span.end
+            {
+                continue;
+            }
+            let Some(name) = text.get(token.span.start as usize..token.span.end as usize) else {
+                continue;
+            };
+            if model.capabilities.iter().any(|capability| capability == name)
+                && !symbol.capability_reads.iter().any(|read| read == name)
+            {
+                symbol.capability_reads.push(name.to_string());
+            }
+        }
+    }
     Ok(model)
 }
 
@@ -949,6 +987,16 @@ pub fn symbol_json(symbol: &Symbol) -> Json {
     entry.set(
         "unsafe_sites",
         Json::array(symbol.unsafe_sites.iter().map(site_json).collect()),
+    );
+    entry.set(
+        "capability_reads",
+        Json::array(
+            symbol
+                .capability_reads
+                .iter()
+                .map(|name| Json::string(name))
+                .collect(),
+        ),
     );
     entry.set("visibility", Json::string(&symbol.visibility));
     match &symbol.docs {
