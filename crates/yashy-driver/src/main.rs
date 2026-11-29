@@ -7866,12 +7866,28 @@ fn agent_bench_cmd(args: &[String]) -> ExitCode {
     let mut json = false;
     let mut list = false;
     let mut init: Option<PathBuf> = None;
+    let mut all = false;
+    let mut record: Option<PathBuf> = None;
+    let mut check: Option<PathBuf> = None;
     let mut positional: Vec<&str> = Vec::new();
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
             "--json" => json = true,
             "--list" => list = true,
+            "--all" => all = true,
+            "--record" | "--check" => {
+                if index + 1 >= args.len() {
+                    return usage_error(&format!("`{}` needs a file", args[index]));
+                }
+                let file = PathBuf::from(&args[index + 1]);
+                if args[index] == "--record" {
+                    record = Some(file);
+                } else {
+                    check = Some(file);
+                }
+                index += 1;
+            }
             "--init" => {
                 if index + 1 >= args.len() {
                     return usage_error("`--init` needs a directory");
@@ -7898,6 +7914,61 @@ fn agent_bench_cmd(args: &[String]) -> ExitCode {
             }
         }
         return exit_code(EXIT_OK);
+    }
+    if all {
+        if !positional.is_empty() || init.is_some() || list {
+            return usage_error("`agent bench --all` takes no task or solution directory");
+        }
+        let cli = match std::env::current_exe() {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("error: cannot find the running yashyc: {error}");
+                return exit_code(EXIT_INTERNAL);
+            }
+        };
+        let results = yashy_driver::agent_bench::run_all(&cli);
+        let failures = results.iter().filter(|result| !result.passed).count();
+        let report = yashy_driver::agent_bench::report_json(&results);
+        if json {
+            println!("{}", report.render());
+        } else {
+            for result in &results {
+                println!(
+                    "{}: {} ({} tokens, {})",
+                    result.task,
+                    if result.passed { "pass" } else { "FAIL" },
+                    result.tokens,
+                    result.trace_hash
+                );
+            }
+        }
+        if let Some(file) = record {
+            let baseline = yashy_driver::agent_bench::baseline_json(&results);
+            if let Err(error) = std::fs::write(&file, format!("{}\n", baseline.render())) {
+                eprintln!("error: cannot write {}: {error}", file.display());
+                return exit_code(EXIT_USAGE);
+            }
+        }
+        let mut baseline_ok = true;
+        if let Some(file) = check {
+            match std::fs::read_to_string(&file) {
+                Ok(text) => {
+                    if let Err(error) = yashy_driver::agent_bench::check_baseline(&text, &results)
+                    {
+                        eprintln!("error: {error}");
+                        baseline_ok = false;
+                    }
+                }
+                Err(error) => {
+                    eprintln!("error: cannot read {}: {error}", file.display());
+                    baseline_ok = false;
+                }
+            }
+        }
+        if failures == 0 && baseline_ok {
+            return exit_code(EXIT_OK);
+        }
+        return exit_code(EXIT_COMPILE_ERROR);
     }
     if init.is_some() && positional.len() != 1 {
         return usage_error("`agent bench --init <dir>` needs a task id");

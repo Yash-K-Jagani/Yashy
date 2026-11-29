@@ -123,6 +123,42 @@ fn a_cheap_wrong_solution_fails_the_assertions() {
 }
 
 #[test]
+fn every_task_passes_and_a_recorded_baseline_catches_a_regression() {
+    let output = bench(&["--all", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let text = stdout(&output);
+    assert!(text.contains("\"passed\": 10"), "{text}");
+    assert!(text.contains("\"failed\": 0"), "{text}");
+    assert!(text.contains("\"tokens_total\""), "{text}");
+    for id in ["add-function", "rename-symbol", "release-a-buffer"] {
+        assert!(text.contains(&format!("\"task\": \"{id}\"")), "{text}");
+    }
+
+    let dir = common::work_dir("bench-baseline");
+    let file = dir.join("baseline.json");
+    let file_arg = file.to_string_lossy().into_owned();
+    let recorded = bench(&["--all", "--record", &file_arg]);
+    assert_eq!(recorded.status.code(), Some(0), "{recorded:?}");
+    let baseline = std::fs::read_to_string(&file).expect("the baseline is written");
+    assert!(baseline.contains("\"trace_hash\""), "{baseline}");
+
+    let checked = bench(&["--all", "--check", &file_arg]);
+    assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+
+    let marker = "\"tokens_total\": ";
+    let at = baseline.find(marker).expect("a token total") + marker.len();
+    let end = baseline[at..].find(',').expect("a comma") + at;
+    let tightened = format!("{}{}1{}", &baseline[..at], "", &baseline[end..]);
+    std::fs::write(&file, tightened).unwrap();
+    let failed = bench(&["--all", "--check", &file_arg]);
+    assert_ne!(failed.status.code(), Some(0), "a token regression must fail");
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("token regression"),
+        "{failed:?}"
+    );
+}
+
+#[test]
 fn an_unknown_task_and_a_missing_solution_are_usage_errors() {
     let output = bench(&["--json", "not-a-task", "."]);
     assert_eq!(output.status.code(), Some(2), "{output:?}");

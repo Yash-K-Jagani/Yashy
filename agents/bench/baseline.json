@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "tool": "yashyc agent bench baseline",
+  "tokens_total": 510,
+  "tasks": [
+    {
+      "id": "add-function",
+      "passed": true,
+      "tokens": 33,
+      "trace_hash": "2de4da53d12aeeada85098649afeb6110506f8409cf59436090280124de275d8"
+    },
+    {
+      "id": "fix-failing-test",
+      "passed": true,
+      "tokens": 43,
+      "trace_hash": "19266ca5500be48361661cb9d502f692adaf692be3b5dbee39cd06fd0f11b890"
+    },
+    {
+      "id": "rename-symbol",
+      "passed": true,
+      "tokens": 36,
+      "trace_hash": "9d1b829c3819a107785dd5134aa7c98d337f153eb13d52b505a79f3552cd5e01"
+    },
+    {
+      "id": "thread-result",
+      "passed": true,
+      "tokens": 74,
+      "trace_hash": "8cfbabe6aaa075089a73fd5d960da20b6ab3a53b6f2a4d94af4b85edc842570b"
+    },
+    {
+      "id": "fix-diagnostic",
+      "passed": true,
+      "tokens": 33,
+      "trace_hash": "a4550157486b3152aa1a1942d9fc4a49fb135eb5057785a0b796dc6184d36d3d"
+    },
+    {
+      "id": "guard-a-branch",
+      "passed": true,
+      "tokens": 69,
+      "trace_hash": "4f6fc0971a4da675547e1b5e1a1f4645036cd8258eb054e99013fe26163924e0"
+    },
+    {
+      "id": "checked-sum",
+      "passed": true,
+      "tokens": 53,
+      "trace_hash": "8ce203f69c476cf3c4b2a6277bfebd106cd41a8138747824cfd92347adc987e9"
+    },
+    {
+      "id": "string-length",
+      "passed": true,
+      "tokens": 58,
+      "trace_hash": "6422349e0ccb5ff67c9d7ced9ea996bee3f3708c244d1fcc1ff347a8cd10363d"
+    },
+    {
+      "id": "loop-count",
+      "passed": true,
+      "tokens": 71,
+      "trace_hash": "3a5a4a93c27d36e6e2a6cebc85282fcc7c4b23e208f62c9123bc8ad14cc81aef"
+    },
+    {
+      "id": "release-a-buffer",
+      "passed": true,
+      "tokens": 40,
+      "trace_hash": "f268079b57cc5ca530814bf01a48c4733adfdabc8effa26d50c92b2e1221d6dc"
+    }
+  ]
+}

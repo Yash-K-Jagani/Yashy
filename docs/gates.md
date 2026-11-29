@@ -823,8 +823,8 @@ dropped:
   (type ids, `owns`/`raises` edges and capability reads; symbol facts already
   render from one model in `index --json`, `graph --json` and `doc`), a
   `seccomp`-class syscall filter for the sandbox, held-out agent benchmark with
-  an external runner and a recorded CI threshold (the ten-task, no-model harness
-  ships), BPE policy and the
+  an external runner (the ten-task harness, recorded CI threshold and no-model
+  gate ship), BPE policy and the
   SDK-as-single-surface half. Commit annotation is no longer owed: `yashyc
   annotate` renders every session and tree from the provenance log without
   calling git. The

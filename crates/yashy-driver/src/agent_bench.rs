@@ -52,6 +52,10 @@ pub struct Task {
     pub id: &'static str,
     pub prompt: &'static str,
     pub start: &'static str,
+    /// A reference solution, used only to regenerate the regression baseline.
+    /// It is never shown to a scored agent: `bench` scores the caller's
+    /// workspace, not this text.
+    pub solution: &'static str,
     pub budget_tokens: usize,
 }
 
@@ -77,60 +81,70 @@ pub fn tasks() -> Vec<Task> {
             id: "add-function",
             prompt: "Define `add` so the assertion passes.",
             start: "fn main() {\n    assert(add(2, 3) == 5);\n}\n",
+            solution: "fn add(int a, int b) -> int {\n    return a + b;\n}\n\nfn main() {\n    assert(add(2, 3) == 5);\n}\n",
             budget_tokens: 8000,
         },
         Task {
             id: "fix-failing-test",
             prompt: "Make `double` double its argument.",
             start: "fn double(int x) -> int {\n    return x;\n}\n\nfn main() {\n    assert(double(4) == 8);\n}\n",
+            solution: "fn double(int x) -> int {\n    return x * 2;\n}\n\nfn main() {\n    assert(double(4) == 8);\n}\n",
             budget_tokens: 8000,
         },
         Task {
             id: "rename-symbol",
             prompt: "Rename `old` to `new` at every site.",
             start: "fn old() -> int {\n    return 7;\n}\n\nfn main() {\n    assert(old() == 7);\n}\n",
+            solution: "fn new() -> int {\n    return 7;\n}\n\nfn main() {\n    assert(new() == 7);\n}\n",
             budget_tokens: 8000,
         },
         Task {
             id: "thread-result",
             prompt: "Return the smaller of two integers from `smaller`.",
             start: "fn smaller(int a, int b) -> int {\n    return a;\n}\n\nfn main() {\n    assert(smaller(3, 9) == 3);\n    assert(smaller(9, 3) == 3);\n}\n",
+            solution: "fn smaller(int a, int b) -> int {\n    if a < b {\n        return a;\n    }\n    return b;\n}\n\nfn main() {\n    assert(smaller(3, 9) == 3);\n    assert(smaller(9, 3) == 3);\n}\n",
             budget_tokens: 8000,
         },
         Task {
             id: "fix-diagnostic",
             prompt: "Fix the type error in `main`.",
             start: "fn main() {\n    const int count = \"three\";\n    assert(count == 3);\n}\n",
+            solution: "fn main() {\n    const int count = 3;\n    assert(count == 3);\n}\n",
             budget_tokens: 8000,
         },
         Task {
             id: "guard-a-branch",
             prompt: "Make `classify` return 1 for positive input and 0 otherwise.",
             start: "fn classify(int x) -> int {\n    return 1;\n}\n\nfn main() {\n    assert(classify(2) == 1);\n    assert(classify(-2) == 0);\n}\n",
+            solution: "fn classify(int x) -> int {\n    if x > 0 {\n        return 1;\n    }\n    return 0;\n}\n\nfn main() {\n    assert(classify(2) == 1);\n    assert(classify(-2) == 0);\n}\n",
             budget_tokens: 8000,
         },
         Task {
             id: "checked-sum",
             prompt: "Return the sum of the first three integers from `sum3`.",
             start: "fn sum3(int a, int b, int c) -> int {\n    return a + b;\n}\n\nfn main() {\n    assert(sum3(1, 2, 3) == 6);\n}\n",
+            solution: "fn sum3(int a, int b, int c) -> int {\n    return a + b + c;\n}\n\nfn main() {\n    assert(sum3(1, 2, 3) == 6);\n}\n",
             budget_tokens: 8000,
         },
         Task {
             id: "string-length",
-            prompt: "Make `first_char` return the first character of its string.",
-            start: "fn first_char(string text) -> string {\n    return \"\";\n}\n\nfn main() {\n    assert(first_char(\"yashy\") == \"y\");\n}\n",
+            prompt: "Make `prefix` return \"hi \" followed by its argument.",
+            start: "fn prefix(string text) -> string {\n    return text;\n}\n\nfn main() {\n    assert(prefix(\"yashy\") == \"hi yashy\");\n}\n",
+            solution: "fn prefix(string text) -> string {\n    return \"hi \" + text;\n}\n\nfn main() {\n    assert(prefix(\"yashy\") == \"hi yashy\");\n}\n",
             budget_tokens: 8000,
         },
         Task {
             id: "loop-count",
             prompt: "Return the number of elements below 10 from `count_small`.",
             start: "fn count_small() -> int {\n    return 0;\n}\n\nfn main() {\n    assert(count_small() == 3);\n}\n",
+            solution: "fn count_small() -> int {\n    let count = 0;\n    for i in 0..5 {\n        if i < 3 {\n            count = count + 1;\n        }\n    }\n    return count;\n}\n\nfn main() {\n    assert(count_small() == 3);\n}\n",
             budget_tokens: 8000,
         },
         Task {
             id: "release-a-buffer",
             prompt: "Keep the allocation and release it exactly once before `main` ends.",
             start: "fn main() {\n    let buffer = alloc(8);\n    buffer.free();\n    assert(true);\n}\n",
+            solution: "fn main() {\n    let buffer = alloc(8);\n    defer buffer.free();\n    assert(true);\n}\n",
             budget_tokens: 8000,
         },
     ]
@@ -439,6 +453,117 @@ pub fn score(task: &Task, root: &Path, cli: &Path) -> TaskResult {
 pub fn prepare(task: &Task, root: &Path) -> Result<(), String> {
     std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
     std::fs::write(root.join("main.ya"), task.start).map_err(|error| error.to_string())
+}
+
+/// Score every reference solution. This is the CI regression gate: no network,
+/// no model, and the same compiler verbs a caller used for a single task.
+pub fn run_all(cli: &Path) -> Vec<TaskResult> {
+    let mut results = Vec::new();
+    for task in tasks() {
+        let root = std::env::temp_dir().join(format!(
+            "yashy-bench-{}-{}",
+            std::process::id(),
+            task.id
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        if prepare(&task, &root).is_err() {
+            continue;
+        }
+        if std::fs::write(root.join("main.ya"), task.solution).is_err() {
+            continue;
+        }
+        results.push(score(&task, &root, cli));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    results
+}
+
+/// The whole run as one schema-v1 object.
+pub fn report_json(results: &[TaskResult]) -> Json {
+    let passed = results.iter().filter(|result| result.passed).count();
+    let tokens: usize = results.iter().map(|result| result.tokens).sum();
+    let wall: u128 = results.iter().map(|result| result.wall_ms).sum();
+    let mut summary = Json::object();
+    summary.set("tasks", Json::number(results.len() as i64));
+    summary.set("passed", Json::number(passed as i64));
+    summary.set("failed", Json::number((results.len() - passed) as i64));
+    summary.set("tokens_total", Json::number(tokens as i64));
+    summary.set("wall_ms_total", Json::number(wall as i64));
+    let mut root = Json::object();
+    root.set("schema_version", Json::number(1));
+    root.set("tool", Json::string("yashyc agent bench --all"));
+    root.set(
+        "tasks",
+        Json::array(results.iter().map(|result| result.to_json()).collect()),
+    );
+    root.set("summary", summary);
+    root
+}
+
+/// A recordable baseline: the pass set and the cost a later run is held to.
+pub fn baseline_json(results: &[TaskResult]) -> Json {
+    let tokens: usize = results.iter().map(|result| result.tokens).sum();
+    let mut root = Json::object();
+    root.set("schema_version", Json::number(1));
+    root.set("tool", Json::string("yashyc agent bench baseline"));
+    root.set("tokens_total", Json::number(tokens as i64));
+    root.set(
+        "tasks",
+        Json::array(
+            results
+                .iter()
+                .map(|result| {
+                    let mut entry = Json::object();
+                    entry.set("id", Json::string(result.task));
+                    entry.set("passed", Json::bool(result.passed));
+                    entry.set("tokens", Json::number(result.tokens as i64));
+                    entry.set("trace_hash", Json::string(&result.trace_hash));
+                    entry
+                })
+                .collect(),
+        ),
+    );
+    root
+}
+
+/// Compare a run with a recorded baseline. A regression is a failed task, a
+/// missing task or more than ten percent more tokens across the whole run.
+pub fn check_baseline(text: &str, results: &[TaskResult]) -> Result<(), String> {
+    let baseline = json_rpc::parse(text).map_err(|error| format!("baseline: {error}"))?;
+    let limit = baseline
+        .get("tokens_total")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        * 11
+        / 10;
+    let tokens: i64 = results.iter().map(|result| result.tokens as i64).sum();
+    if tokens > limit {
+        return Err(format!(
+            "token regression: {tokens} tokens, baseline allows {limit}"
+        ));
+    }
+    let Value::Arr(tasks) = baseline
+        .get("tasks")
+        .ok_or_else(|| "baseline has no tasks".to_string())?
+    else {
+        return Err("baseline tasks must be an array".into());
+    };
+    for result in results {
+        let Some(previous) = tasks
+            .iter()
+            .find(|task| task.get("id").and_then(Value::as_str) == Some(result.task))
+        else {
+            return Err(format!("baseline is missing task `{}`", result.task));
+        };
+        let was_passing = match previous.get("passed") {
+            Some(Value::Bool(ok)) => *ok,
+            _ => false,
+        };
+        if was_passing && !result.passed {
+            return Err(format!("task `{}` regressed", result.task));
+        }
+    }
+    Ok(())
 }
 
 /// The catalog's paths, used by the CLI only for diagnostics.

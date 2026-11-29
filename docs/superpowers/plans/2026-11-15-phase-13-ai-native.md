@@ -339,10 +339,13 @@ agent run reproducible.
 - [x] **Step 3: The benchmark is a regression gate, not a leaderboard.** It
   runs on the repo's own fixtures, needs no network, and a drop of more than the
   recorded threshold fails CI. No private model is required to run it.
-  *Partly closed 2026-11-29:* scoring runs entirely on repository fixtures with
-  no network or model call, and a wrong solution fails a named machine check
-  rather than a prose rubric. A recorded pass-rate threshold in CI is still owed;
-  the harness produces the comparable score a threshold would read.
+  *Closed 2026-11-29:* `agent bench --all` scores all ten reference solutions on
+  repository fixtures with no network or model call; a wrong solution fails a
+  named machine check rather than a prose rubric. `--record` writes the pass
+  set, token total and trace hashes to `agents/bench/baseline.json`, and
+  `--check` fails a regressed task or a token total more than ten percent above
+  that baseline. The test records a baseline, checks it, tightens the token
+  total and proves the check then fails.
 
 - [x] **Step 4: Held-out tasks and cost are part of the result.** A held-out
   set the implementation never sees is scored separately; every run reports
