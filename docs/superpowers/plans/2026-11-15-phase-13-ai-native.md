@@ -113,8 +113,13 @@ agent run reproducible.
   checker's `E0600` message, the payload arity from the enum declaration, and
   inserts `case <Variant>(...) { <body> }` arms through the verified patch; a
   wrong-typed body is rolled back. The MCP test pins both the insertion and the
-  refusal when no switch is non-exhaustive. Extract-function, inline-function
-  and change-signature are still owed.
+  refusal when no switch is non-exhaustive. *Closed 2026-11-29 for the
+  single-expression subset of inline-function:* `refactor` with
+  `operation: "inline-function"` replaces calls to a `return <expr>;` function
+  with the body after parameter substitution, using the call's token spans and
+  the declaration's parameter names; a body with statements or early returns,
+  or an argument count mismatch, is refused. The patch is re-checked like any
+  other. Extract-function and change-signature are still owed.
 
 - [x] **Step 4: No shell, ever.** The MCP surface has no command execution, no
   environment mutation, no network, and no path outside the workspace root. A

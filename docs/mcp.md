@@ -35,7 +35,10 @@ import is already there. With `operation: "add-missing-arm"` it takes `path` and
 an optional `body` (default `0`), reads the missing variant names from the
 checker's `E0600` message and the payload arity from the enum declaration, and
 inserts the arms through the same transaction; a `body` of the wrong type is
-rolled back. `format` takes `path`
+rolled back. With `operation: "inline-function"` it takes `path` and `from`,
+replaces every call to a function whose body is exactly `return <expr>;` with
+that expression after parameter substitution, and verifies the patch; a body
+with statements or early returns is refused rather than guessed. `format` takes `path`
 and applies the canonical formatter through that transaction; `lint` takes an
 optional `group` and returns diagnostics without writing anything. `fix` takes
 `path` and applies only machine-applicable suggestions through the same

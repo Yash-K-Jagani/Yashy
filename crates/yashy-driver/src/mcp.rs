@@ -650,6 +650,20 @@ fn call_edit_tool(root: &Path, id: Value, name: &str, arguments: Option<&Value>)
     } else if arguments
         .get("operation")
         .and_then(Value::as_str)
+        == Some("inline-function")
+    {
+        let shown = arguments.get("path").and_then(Value::as_str).unwrap_or("");
+        let name = arguments.get("from").and_then(Value::as_str).unwrap_or("");
+        if shown.is_empty() || name.is_empty() {
+            return error(id, -32602, "`inline-function` needs `path` and `from`");
+        }
+        match crate::edit::inline_function_patch(root, shown, name) {
+            Ok(patch) => patch,
+            Err(edit_error) => return error(id, -32001, &edit_error.message()),
+        }
+    } else if arguments
+        .get("operation")
+        .and_then(Value::as_str)
         == Some("add-missing-arm")
     {
         let shown = arguments.get("path").and_then(Value::as_str).unwrap_or("");

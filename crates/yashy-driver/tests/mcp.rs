@@ -268,6 +268,34 @@ fn refactor_adds_the_missing_switch_arm_from_the_checker() {
 }
 
 #[test]
+fn refactor_inlines_a_single_expression_function() {
+    let dir = common::work_dir("mcp-refactor-inline");
+    common::write(
+        &dir,
+        "main.ya",
+        "fn double(int x) -> int {\n    return x * 2;\n}\nfn main() {\n    assert(double(4) == 8);\n}\n",
+    );
+    allow_every_verb(&dir);
+    let mut mcp = Mcp::start(&dir);
+    let response = mcp.call(&request(
+        60,
+        "tools/call",
+        r#"{"name":"refactor","arguments":{"path":"main.ya","operation":"inline-function","from":"double"}}"#,
+    ));
+    assert!(response.contains("\"applied\""), "{response}");
+    let source = std::fs::read_to_string(dir.join("main.ya")).unwrap();
+    assert!(source.contains("(4 * 2)"), "{source}");
+    assert!(!source.contains("double(4)"), "{source}");
+
+    let again = mcp.call(&request(
+        61,
+        "tools/call",
+        r#"{"name":"refactor","arguments":{"path":"main.ya","operation":"inline-function","from":"double"}}"#,
+    ));
+    assert!(again.contains("no call to `double`"), "{again}");
+}
+
+#[test]
 fn lint_reports_diagnostics_without_mutating() {
     let dir = workspace_dir();
     let before = std::fs::read(dir.join("bad.ya")).unwrap();

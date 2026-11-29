@@ -482,6 +482,198 @@ pub fn commit_annotation(text: &str) -> Result<CommitAnnotation, String> {
     })
 }
 
+/// A patch that inlines every call to a one-expression function.
+///
+/// Only a function whose body is exactly `return <expr>;` is offered: a body
+/// with statements, early returns or local bindings cannot be substituted into
+/// a call site without changing control flow, so it is refused rather than
+/// guessed. Arguments are taken from the call's token spans, parameter names
+/// from the declaration, and the result is still re-checked by the ordinary
+/// patch transaction.
+pub fn inline_function_patch(
+    root: &std::path::Path,
+    shown: &str,
+    name: &str,
+) -> Result<Patch, EditError> {
+    use yashy_lexer::TokenKind;
+    use yashy_parser::ast::Item;
+
+    let path = root.join(shown);
+    let base = std::fs::canonicalize(root).map_err(|error| EditError::Io(error.to_string()))?;
+    let canonical = std::fs::canonicalize(&path).map_err(|error| EditError::Io(error.to_string()))?;
+    if !canonical.starts_with(&base) {
+        return Err(EditError::OutsideWorkspace(shown.to_string()));
+    }
+    let text = std::fs::read_to_string(&path).map_err(|error| EditError::Io(error.to_string()))?;
+    // The parser reads literal text back through the source map. Register this
+    // file first; an empty map makes every literal span unreadable.
+    let mut sources = yashy_common::SourceMap::new();
+    let file = sources.add_file(shown.to_string(), text.clone());
+    let tokens = yashy_lexer::Lexer::with_file(&text, file)
+        .tokenize()
+        .map_err(|diagnostics| {
+            EditError::CheckFailed(diagnostics.iter().map(|d| d.message.clone()).collect())
+        })?;
+    let program = yashy_parser::Parser::new(tokens.clone(), &sources, file)
+        .parse_program()
+    .map_err(|diagnostics| {
+        EditError::CheckFailed(diagnostics.iter().map(|d| d.message.clone()).collect())
+    })?;
+
+    fn function<'a>(
+        item: &'a Item,
+        name: &str,
+    ) -> Option<(
+        &'a Vec<yashy_parser::ast::Param>,
+        &'a yashy_parser::ast::Block,
+    )> {
+        match item {
+            Item::Fn {
+                name: found,
+                params,
+                body,
+                ..
+            } if found == name => Some((params, body)),
+            Item::Public { item, .. }
+            | Item::Effect { item, .. }
+            | Item::Documented { item, .. }
+            | Item::Cfg { item, .. } => function(item, name),
+            _ => None,
+        }
+    }
+    let (declaration_params, declaration_body) = program
+        .items
+        .iter()
+        .find_map(|item| function(item, name))
+        .ok_or_else(|| {
+            EditError::CheckFailed(vec![format!("no function `{name}` is declared in {shown}")])
+        })?;
+    let expression = match declaration_body.stmts.as_slice() {
+        [yashy_parser::ast::Stmt::Return(Some(expr), _)] => expr,
+        _ => {
+            return Err(EditError::CheckFailed(vec![format!(
+                "`{name}` is not a single `return <expr>;` and cannot be inlined safely"
+            )]))
+        }
+    };
+    let span = yashy_parser::exprs::expr_span(expression);
+    let body = text
+        .get(span.start as usize..span.end as usize)
+        .ok_or_else(|| EditError::InvalidSpan(shown.to_string()))?;
+    let parameters: Vec<&str> = declaration_params
+        .iter()
+        .map(|param| param.name.as_str())
+        .collect();
+
+    let token_text = |token: &yashy_lexer::Token| {
+        text.get(token.span.start as usize..token.span.end as usize)
+            .unwrap_or("")
+    };
+    let hash = file_hash(&path)?;
+    let mut edits = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        let is_call = tokens[index].kind == TokenKind::Ident
+            && token_text(&tokens[index]) == name
+            && (index == 0 || tokens[index - 1].kind != TokenKind::Fn)
+            && index + 1 < tokens.len()
+            && tokens[index + 1].kind == TokenKind::LParen;
+        if !is_call {
+            index += 1;
+            continue;
+        }
+        let open = index + 1;
+        let mut depth = 0i32;
+        let mut close = None;
+        let mut arguments: Vec<String> = Vec::new();
+        let mut start = open + 1;
+        for cursor in open..tokens.len() {
+            match tokens[cursor].kind {
+                TokenKind::LParen => depth += 1,
+                TokenKind::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if start < cursor {
+                            arguments.push(
+                                text.get(
+                                    tokens[start].span.start as usize
+                                        ..tokens[cursor - 1].span.end as usize,
+                                )
+                                .unwrap_or("")
+                                .trim()
+                                .to_string(),
+                            );
+                        }
+                        close = Some(cursor);
+                        break;
+                    }
+                }
+                TokenKind::Comma if depth == 1 => {
+                    arguments.push(
+                        text.get(
+                            tokens[start].span.start as usize
+                                ..tokens[cursor - 1].span.end as usize,
+                        )
+                        .unwrap_or("")
+                        .trim()
+                        .to_string(),
+                    );
+                    start = cursor + 1;
+                }
+                _ => {}
+            }
+        }
+        let Some(close) = close else {
+            index += 1;
+            continue;
+        };
+        if arguments.len() != parameters.len() {
+            return Err(EditError::CheckFailed(vec![format!(
+                "`{name}` takes {} arguments, the call has {}",
+                parameters.len(),
+                arguments.len()
+            )]));
+        }
+        // Substitute from the end so earlier spans stay valid.
+        let body_tokens = yashy_lexer::Lexer::new(body)
+            .tokenize()
+            .map_err(|diagnostics| {
+                EditError::CheckFailed(diagnostics.iter().map(|d| d.message.clone()).collect())
+            })?;
+        let mut inlined = body.to_string();
+        for token in body_tokens.iter().rev() {
+            if token.kind != TokenKind::Ident {
+                continue;
+            }
+            let text = body
+                .get(token.span.start as usize..token.span.end as usize)
+                .unwrap_or("");
+            if let Some(position) = parameters.iter().position(|param| *param == text) {
+                let from = token.span.start as usize;
+                let to = token.span.end as usize;
+                inlined.replace_range(from..to, &arguments[position]);
+            }
+        }
+        edits.push(Edit {
+            file: shown.to_string(),
+            span: Span::new(tokens[index].span.start, tokens[close].span.end),
+            expected_hash: hash.clone(),
+            replacement: format!("({inlined})"),
+            rationale: format!("inline the single-expression function `{name}`"),
+        });
+        index = close + 1;
+    }
+    if edits.is_empty() {
+        return Err(EditError::CheckFailed(vec![format!(
+            "no call to `{name}` was found in {shown}"
+        )]));
+    }
+    Ok(Patch {
+        edits,
+        expected_tree_hash: tree_hash(root)?,
+    })
+}
+
 /// A patch that adds the arms named by a non-exhaustive `switch` diagnostic.
 ///
 /// The missing names come from the checker's `E0600` message, not from guessing
