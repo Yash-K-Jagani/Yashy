@@ -26,6 +26,17 @@ fn a_change_reports_diagnostics_and_a_fix_reports_success() {
     let mut watcher = Watcher::new(&dir, None).expect("the watcher must start");
     assert!(watcher.poll().is_empty(), "an untouched tree is quiet");
 
+    // The first check in a process pays for stdlib discovery and a cold query
+    // cache. That is startup cost, not the incremental edit-to-diagnostic
+    // latency this gate measures, so spend it on a throwaway edit first.
+    write(&dir, "main.ya", "fn main() {}\n// warm the incremental cache\n");
+    let warm = watcher.poll();
+    assert!(
+        warm.iter()
+            .any(|event| matches!(event, WatchEvent::Success { .. })),
+        "the warm-up edit must be a clean check: {warm:?}"
+    );
+
     // Introduce a type error; the very next poll must report it.
     write(
         &dir,
