@@ -245,8 +245,11 @@ crate; the `Lint` interface below is the implemented one.
   (`OWN-3`, `ALIAS-2`, `DET-4`, …) through `codes::rule_for`; `explain --json`
   and `explain --all --json` carry a `rule` field, and a unit test refuses an
   empty or duplicate rule. `yashyc trace --json` renders a static
-  rule-to-code-to-test matrix from those facts; the full Phase 9 matrix (with
-  conformance cases and stdlib coverage) is still owed.
+  rule-to-code-to-test matrix from those facts, and the Phase 9 additions are
+  in the same model: `orphan_conformance_cases` names a rule whose conformance
+  fixture is missing and `orphan_stdlib_functions` names a public stdlib
+  function with no program, so the matrix is the full rule-to-code-to-test
+  index rather than a Phase 2 stub.
 - [x] **Step 4: Commit.**
 
 ### Task 5: `new`, `task`, `repl`, `doc --serve`

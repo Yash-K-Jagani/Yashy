@@ -346,6 +346,28 @@ pub fn to_string(value: &Value) -> String {
     out
 }
 
+/// Convert a parsed document into the CLI's JSON writer type.
+///
+/// `Value` keeps numbers as `f64` because it exists for LSP; the compiler's
+/// schema has only integers, so a fractional number is truncated here rather
+/// than silently rendered as `1.5` in a field the schema says is an integer.
+pub fn to_json(value: &Value) -> crate::json::Json {
+    use crate::json::Json;
+    match value {
+        Value::Null => Json::Null,
+        Value::Bool(flag) => Json::Bool(*flag),
+        Value::Num(number) => Json::Number(*number as i64),
+        Value::Str(text) => Json::String(text.clone()),
+        Value::Arr(items) => Json::Array(items.iter().map(to_json).collect()),
+        Value::Obj(fields) => Json::Object(
+            fields
+                .iter()
+                .map(|(name, item)| (name.clone(), to_json(item)))
+                .collect(),
+        ),
+    }
+}
+
 fn write_value(value: &Value, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),

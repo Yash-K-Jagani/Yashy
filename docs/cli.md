@@ -1082,6 +1082,16 @@ is printed instead. Events are ordered by the runtime's bounded table, not by
 wall-clock time, so repeated runs are byte-identical; a full table reports a
 `dropped` count.
 
+`yashyc trace --edits [--json] [root]` reads the workspace's append-only edit
+log, `.yashy/provenance.jsonl`, and renders it: one line per applied patch with
+its edit count, the session that made it, the tree hash and one row per edit
+naming the file, the byte span and the caller's rationale. `--json` is a
+schema-v1 envelope with the parsed records under `records`. A workspace with no
+applied patch prints nothing (an empty `records` array in JSON) and exits `0`;
+a line that is not JSON is an internal error rather than a silently skipped
+record. Each record also carries `before` and `after` hashes of the replaced
+text, so a reader can tell a real edit from a no-op without the old bytes.
+
 ## `yashyc index [path] [--json]`
 
 Walks a directory (or one file) and prints the symbol index: every top-level

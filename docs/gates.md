@@ -793,8 +793,9 @@ claimed green here.
 
 - **Remaining Phase 11A tasks** — **owed as of 2026-11-26**, tracked in
   `docs/superpowers/plans/2026-11-15-phase-11a-representation.md`: a used niche
-  (Task 1 Step 2), recursion-depth accounting (Task 3), an allocator interface
-  with runtime size classes and a stack-promoted column (Task 4),
+  (Task 1 Step 2), recursion-depth accounting (Task 3), an audit proving no
+  runtime call allocates outside the `Allocator` interface — the trait, size
+  classes and the stack-promoted view ship (Task 4),
   small strings and map/array layout (Task 5),
   and the two-OS startup gate (Task 6). What shipped is recorded in the plan's
   closing notes and the dated rows above; no owed item is silently dropped.
@@ -819,7 +820,8 @@ dropped:
   `--header --check` drift gate; `--emit=staticlib` writes a self-contained
   `lib<stem>.a`/`.lib`, and library targets need no `main`.
 - Phase 13: remaining refactor operations, generic graph, sandbox limits,
-  agent benchmark, provenance, BPE policy and the SDK-as-single-surface half.
+  agent benchmark, commit annotation on top of the edit provenance log, BPE
+  policy and the SDK-as-single-surface half.
   Scored pack ranking now ships with the 50k-line fixture; see below.
   `yashyc review` and `yashyc impact` ship semantic classification and
   re-run fan-out from an index snapshot or a git revision; `--baseline HEAD~1`

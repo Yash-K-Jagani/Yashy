@@ -457,7 +457,7 @@ end stays the reference for the 2.0 release (design call 7).
 | Bootstrap | `cargo test -p yashy-driver --test bootstrap` | stage 2 and stage 3 byte-identical; every stage agrees on every digest |
 | Reference | `cargo test -p yashy-driver --test reference --test docs` | every chapter has grammar, rules and links; EBNF generated; no contradiction with the architecture doc |
 | Conformance | `yashyc conformance --all --json` | every rule has a case; every target passes; rejection cases assert code and span |
-| Editions | `cargo test -p yashy-driver --test migrate` plus manifest unit tests | 1.0 builds unchanged; migrate rewrites the key and legacy source and passes; unknown edition refused. `--test edition` (the multi-edition reader) is still owed |
+| Editions | `cargo test -p yashy-driver --test migrate` plus `--test cfg` | 1.0 builds unchanged; migrate rewrites the key and legacy source and passes; unknown edition refused; the reader is the `edition:<year>` cfg key, so an edition guards a branch rather than selecting a second grammar |
 | Hardening | `yashyc doctor --release` | fuzz, sanitizers, alias, determinism and sandbox corpora all green |
 | Reproducible | `cargo test -p yashy-driver --test reproducible` | two directories, three OSes, identical bytes |
 | Install matrix | `scripts/install/test-install.*` | Windows, Linux and macOS install, verify, `doctor`, uninstall |

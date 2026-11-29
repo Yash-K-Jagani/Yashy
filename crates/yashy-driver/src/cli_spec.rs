@@ -251,9 +251,9 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "trace",
-        summary: "print the rule matrix or a runtime event trace",
-        usage: "yashyc trace [--json|--markdown] [--fail-orphans] [root] | trace --events <file.ya> [-- --args]",
-        flags: &["--json", "--markdown", "--fail-orphans", "--events"],
+        summary: "print the rule matrix, a runtime event trace or the edit log",
+        usage: "yashyc trace [--json|--markdown] [--fail-orphans] [root] | trace --events <file.ya> [-- --args] | trace --edits [--json] [root]",
+        flags: &["--json", "--markdown", "--fail-orphans", "--events", "--edits"],
         takes_path: false,
     },
     CommandSpec {

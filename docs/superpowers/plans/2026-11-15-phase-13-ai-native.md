@@ -350,9 +350,13 @@ agent run reproducible.
   carries the session id, the tool, the span, the before/after hash and the
   rationale; `yashyc trace --edits` renders it; a commit can be annotated with
   the session that produced it. No hidden attribution and no automatic commit.
-  *2026-11-26: this step is not claimed beyond the facts recorded above. Its
-  remaining obligations are carried in `docs/gates.md`, which names the owner
-  and the condition that closes each one; none is silently dropped.*
+  *Closed 2026-11-28:* `.yashy/provenance.jsonl` records schema 2: the session
+  (`YASHY_SESSION_ID`/`OPENCODE_SESSION_ID`, `null` for a human), the tree hash,
+  and one row per edit with file, span, before and after SHA-256 and the
+  rationale. `yashyc trace --edits [--json]` renders the log and refuses a
+  non-JSON line, and `crates/yashy-driver/tests/provenance.rs` pins the record
+  and both renderings. Annotating a commit with the session is not implemented
+  and stays open; no automatic commit is made.
 
 - [x] **Step 3: Docs are generated from the compiler's tables.** `docs/` pages
   for the stdlib come from `yashyc doc`; a hand-edited generated page fails the

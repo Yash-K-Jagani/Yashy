@@ -206,10 +206,12 @@ where
 {
     let changed = validate(root, patch)?;
     let mut originals: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut before: BTreeMap<String, String> = BTreeMap::new();
     let result: Result<(), EditError> = (|| {
         for (file, text) in &changed {
             let path = relative_path(root, file)?;
             let bytes = std::fs::read(&path).map_err(|error| EditError::Io(error.to_string()))?;
+            before.insert(file.clone(), String::from_utf8_lossy(&bytes).into_owned());
             originals.push((path.clone(), bytes));
             std::fs::write(&path, text).map_err(|error| EditError::Io(error.to_string()))?;
         }
@@ -221,7 +223,7 @@ where
             }
         }
         if diagnostics.is_empty() {
-            record_provenance(root, patch, &changed)?;
+            record_provenance(root, patch, &changed, &before)?;
             Ok(())
         } else {
             Err(EditError::CheckFailed(diagnostics))
@@ -240,14 +242,16 @@ pub fn provenance_path(root: &Path) -> PathBuf {
     root.join(".yashy").join("provenance.jsonl")
 }
 
-/// One compact JSON object per applied patch: the tree it was computed from,
-/// every file it changed, the new file hash and the rationale the caller gave.
-/// Written inside the patch transaction, so a patch that is rolled back leaves
-/// no provenance entry behind.
+/// One compact JSON object per applied patch: the session it came from, the
+/// tree it was computed from, every edit's span and before/after hash, the
+/// files it changed and the rationale the caller gave. Written inside the patch
+/// transaction, so a patch that is rolled back leaves no provenance entry
+/// behind.
 fn record_provenance(
     root: &Path,
     patch: &Patch,
     changed: &BTreeMap<String, String>,
+    before: &BTreeMap<String, String>,
 ) -> Result<(), EditError> {
     let path = provenance_path(root);
     if let Some(parent) = path.parent() {
@@ -268,11 +272,31 @@ fn record_provenance(
         entry.set("rationale", Json::string(&rationale.join("; ")));
         files.push(entry);
     }
+    let mut edits = Vec::with_capacity(patch.edits.len());
+    for edit in &patch.edits {
+        let original = before.get(&edit.file).map(String::as_str).unwrap_or("");
+        let start = edit.span.start as usize;
+        let end = (edit.span.end as usize).min(original.len());
+        let replaced = original.get(start..end).unwrap_or("");
+        let mut span = Json::object();
+        span.set("start", Json::number(edit.span.start as i64));
+        span.set("end", Json::number(edit.span.end as i64));
+        let mut entry = Json::object();
+        entry.set("file", Json::string(&edit.file));
+        entry.set("span", span);
+        entry.set("before", Json::string(&sha256_hex(replaced.as_bytes())));
+        entry.set("after", Json::string(&sha256_hex(edit.replacement.as_bytes())));
+        entry.set("rationale", Json::string(&edit.rationale));
+        edits.push(entry);
+    }
     let mut record = Json::object();
-    record.set("schema_version", Json::number(1));
+    record.set("schema_version", Json::number(2));
     record.set("tool", Json::string("yashyc"));
+    record.set("recorded_at", Json::number(now_seconds()));
+    record.set("session", session_id());
     record.set("tree_hash", Json::string(&patch.expected_tree_hash));
-    record.set("edits", Json::number(patch.edits.len() as i64));
+    record.set("edit_count", Json::number(patch.edits.len() as i64));
+    record.set("edits", Json::array(edits));
     record.set("files", Json::array(files));
     let mut file = std::fs::OpenOptions::new()
         .create(true)
@@ -281,6 +305,31 @@ fn record_provenance(
         .map_err(|error| EditError::Io(format!("{}: {error}", path.display())))?;
     file.write_all(format!("{}\n", record.render_compact()).as_bytes())
         .map_err(|error| EditError::Io(format!("{}: {error}", path.display())))
+}
+
+/// Seconds since the Unix epoch, or zero on a clock before it. The log is
+/// append-only human evidence, so a wall-clock stamp is the point rather than a
+/// determinism hazard.
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// The agent session that produced the edit, when the caller named one.
+///
+/// `YASHY_SESSION_ID` is the compiler's own name; `OPENCODE_SESSION_ID` is read
+/// too because that is what an OpenCode shell exports. Neither is required: a
+/// human running `yashyc fix` has no session and the field is `null`.
+fn session_id() -> Json {
+    for key in ["YASHY_SESSION_ID", "OPENCODE_SESSION_ID"] {
+        match std::env::var(key) {
+            Ok(value) if !value.is_empty() => return Json::string(value),
+            _ => {}
+        }
+    }
+    Json::null()
 }
 
 /// The provenance text, oldest patch first. A workspace with no applied patch

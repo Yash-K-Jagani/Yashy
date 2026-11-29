@@ -2156,6 +2156,76 @@ fn mutate_cmd(args: &[String]) -> ExitCode {
     usage_error("`mutate` takes `--list` or `--json`")
 }
 
+fn trace_edits_cmd(root: &Path, json: bool) -> ExitCode {
+    use yashy_common::json_rpc::{self, Value};
+
+    let text = match yashy_driver::edit::read_provenance(root) {
+        Ok(text) => text,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return exit_code(EXIT_USAGE);
+        }
+    };
+    let mut records: Vec<Value> = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        match json_rpc::parse(line) {
+            Ok(value) => records.push(value),
+            Err(message) => {
+                eprintln!(
+                    "error: {}:{}: {message}",
+                    yashy_driver::edit::provenance_path(root).display(),
+                    number + 1
+                );
+                return exit_code(EXIT_INTERNAL);
+            }
+        }
+    }
+    if json {
+        let mut out = Json::object();
+        out.set("schema_version", Json::number(1));
+        out.set("tool", Json::string("yashyc trace --edits"));
+        out.set(
+            "records",
+            Json::array(records.iter().map(json_rpc::to_json).collect()),
+        );
+        println!("{}", out.render());
+        return exit_code(EXIT_OK);
+    }
+    for record in &records {
+        // Schema 1 records carry only an edit count; schema 2 carries the
+        // per-edit spans, so both shapes render from one place.
+        let count = record
+            .get("edit_count")
+            .and_then(Value::as_i64)
+            .or_else(|| record.get("edits").and_then(Value::as_i64))
+            .unwrap_or(0);
+        let session = record.get("session").and_then(Value::as_str).unwrap_or("-");
+        let tree = record
+            .get("tree_hash")
+            .and_then(Value::as_str)
+            .unwrap_or("-");
+        println!("patch: {count} edit(s), session {session}, tree {tree}");
+        for edit in record.get("edits").and_then(Value::as_array).unwrap_or(&[]) {
+            let file = edit.get("file").and_then(Value::as_str).unwrap_or("?");
+            let start = edit
+                .get_path(&["span", "start"])
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let end = edit
+                .get_path(&["span", "end"])
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let rationale = edit.get("rationale").and_then(Value::as_str).unwrap_or("");
+            println!("  {file} {start}..{end}  {rationale}");
+        }
+    }
+    exit_code(EXIT_OK)
+}
+
 fn trace_cmd(args: &[String]) -> ExitCode {
     use yashy_driver::trace;
 
@@ -2163,6 +2233,7 @@ fn trace_cmd(args: &[String]) -> ExitCode {
     let mut markdown = false;
     let mut fail_orphans = false;
     let mut events = false;
+    let mut edits = false;
     let mut program_args: Vec<String> = Vec::new();
     let mut after_separator = false;
     let mut root: Option<PathBuf> = None;
@@ -2176,6 +2247,7 @@ fn trace_cmd(args: &[String]) -> ExitCode {
             "--markdown" => markdown = true,
             "--fail-orphans" => fail_orphans = true,
             "--events" => events = true,
+            "--edits" => edits = true,
             "--" => after_separator = true,
             other if other.starts_with('-') => {
                 return usage_error(&format!("unknown option `{other}` for `trace`"));
@@ -2187,6 +2259,13 @@ fn trace_cmd(args: &[String]) -> ExitCode {
                 root = Some(PathBuf::from(other));
             }
         }
+    }
+    if edits {
+        if events {
+            return usage_error("`trace --edits` and `trace --events` are different logs");
+        }
+        let root = root.unwrap_or_else(|| PathBuf::from("."));
+        return trace_edits_cmd(&root, json);
     }
     if events {
         let Some(source) = root else {
