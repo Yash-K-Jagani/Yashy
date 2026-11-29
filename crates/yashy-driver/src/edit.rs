@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
+use yashy_common::json_rpc::{self, Value};
 use yashy_common::{Json, Span};
 use yashy_manifest::sha256_hex;
 
@@ -341,6 +342,37 @@ pub fn read_provenance(root: &Path) -> Result<String, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(error) => Err(format!("{}: {error}", path.display())),
     }
+}
+
+/// Parse every applied patch in the provenance log, oldest first.
+///
+/// A malformed line is an error naming its line number: a reader that skipped
+/// it would claim less than the log says. Both the CLI's `trace --edits` and
+/// the SDK call this, so they cannot disagree about what the log contains.
+pub fn parse_provenance(text: &str) -> Result<Vec<Value>, String> {
+    let mut records = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        records.push(
+            json_rpc::parse(line).map_err(|error| format!("line {}: {error}", number + 1))?,
+        );
+    }
+    Ok(records)
+}
+
+/// The schema-v1 envelope `yashyc trace --edits --json` prints.
+pub fn trace_edits_json(records: &[Value]) -> Json {
+    let mut out = Json::object();
+    out.set("schema_version", Json::number(1));
+    out.set("tool", Json::string("yashyc trace --edits"));
+    out.set(
+        "records",
+        Json::array(records.iter().map(json_rpc::to_json).collect()),
+    );
+    out
 }
 
 /// A commit message annotation derived from the provenance log.

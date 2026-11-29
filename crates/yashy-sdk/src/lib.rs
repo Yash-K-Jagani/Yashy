@@ -143,6 +143,13 @@ pub fn pack(root: &Path, request: yashy_driver::pack::PackRequest) -> Result<Jso
     yashy_driver::pack::context_pack(root, &request).map(|pack| pack.to_json())
 }
 
+/// The parsed edit log as `yashyc trace --edits --json` prints it.
+pub fn trace_edits(root: &Path) -> Result<Json, String> {
+    let text = yashy_driver::edit::read_provenance(root)?;
+    let records = yashy_driver::edit::parse_provenance(&text)?;
+    Ok(yashy_driver::edit::trace_edits_json(&records))
+}
+
 /// The commit annotation derived from a workspace's edit provenance, as
 /// `yashyc annotate --json` prints it. Rendering only: no git call is made.
 pub fn annotate(root: &Path) -> Result<Json, String> {
@@ -162,8 +169,8 @@ pub fn doc(root: &Path, private: bool) -> Result<Json, String> {
 
 /// The verbs whose JSON is produced by exactly the same function in the CLI
 /// and in this crate. A client can use either without drifting from the other.
-pub const PARITY_VERBS: [&str; 6] = [
-    "explain", "index", "context", "annotate", "graph", "doc",
+pub const PARITY_VERBS: [&str; 7] = [
+    "explain", "index", "context", "annotate", "trace --edits", "graph", "doc",
 ];
 
 /// The workspace root for a path: the nearest ancestor with `yashy.toml`.

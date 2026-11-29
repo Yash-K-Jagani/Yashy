@@ -2158,7 +2158,7 @@ fn mutate_cmd(args: &[String]) -> ExitCode {
 }
 
 fn trace_edits_cmd(root: &Path, json: bool) -> ExitCode {
-    use yashy_common::json_rpc::{self, Value};
+    use yashy_common::json_rpc::Value;
 
     let text = match yashy_driver::edit::read_provenance(root) {
         Ok(text) => text,
@@ -2167,33 +2167,18 @@ fn trace_edits_cmd(root: &Path, json: bool) -> ExitCode {
             return exit_code(EXIT_USAGE);
         }
     };
-    let mut records: Vec<Value> = Vec::new();
-    for (number, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
+    let records = match yashy_driver::edit::parse_provenance(&text) {
+        Ok(records) => records,
+        Err(message) => {
+            eprintln!(
+                "error: {}: {message}",
+                yashy_driver::edit::provenance_path(root).display()
+            );
+            return exit_code(EXIT_INTERNAL);
         }
-        match json_rpc::parse(line) {
-            Ok(value) => records.push(value),
-            Err(message) => {
-                eprintln!(
-                    "error: {}:{}: {message}",
-                    yashy_driver::edit::provenance_path(root).display(),
-                    number + 1
-                );
-                return exit_code(EXIT_INTERNAL);
-            }
-        }
-    }
+    };
     if json {
-        let mut out = Json::object();
-        out.set("schema_version", Json::number(1));
-        out.set("tool", Json::string("yashyc trace --edits"));
-        out.set(
-            "records",
-            Json::array(records.iter().map(json_rpc::to_json).collect()),
-        );
-        println!("{}", out.render());
+        println!("{}", yashy_driver::edit::trace_edits_json(&records).render());
         return exit_code(EXIT_OK);
     }
     for record in &records {

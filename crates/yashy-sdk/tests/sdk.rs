@@ -205,5 +205,10 @@ fn the_cli_and_sdk_render_the_same_index_explain_and_pack_answers() {
         ),
         "a doc page is one model whatever the caller"
     );
-    assert_eq!(yashy_sdk::PARITY_VERBS.len(), 6);
+    assert_eq!(
+        cli_json(&dir, &["trace", "--edits", "--json", root]),
+        parsed(&yashy_sdk::trace_edits(&dir).expect("a trace").render()),
+        "an edit trace is one model whatever the caller"
+    );
+    assert_eq!(yashy_sdk::PARITY_VERBS.len(), 7);
 }
