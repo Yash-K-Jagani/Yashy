@@ -10,6 +10,7 @@
 pub mod addr;
 pub mod affected;
 pub mod advisory;
+pub mod alloc_audit;
 pub mod agent;
 pub mod agent_bench;
 pub mod agents_md;

@@ -1629,7 +1629,7 @@ tree is unpacked into the store.
 ### `audit`, `publish` and a local registry
 
 ```text
-yashyc audit [dir] [--json] [--capabilities] [--feed <feed.json>]
+yashyc audit [dir] [--json] [--capabilities] [--alloc] [--feed <feed.json>]
 yashyc publish [dir] --registry <absolute-path-or-file-url>
 yashyc add <name>@<version> --registry <dir>
 ```
@@ -1644,6 +1644,13 @@ signed advisory feed to the audit: every resolved package, the root included,
 is matched against the ranges in that feed with its manifest version, and an
 affected package becomes an [E1804](errors/E1804.md) finding naming the
 advisory, the range and the fixed version. A missing feed file is a usage error.
+
+`--alloc` is a different audit: it scans the C runtime's sources and lists each
+direct `malloc`/`calloc`/`realloc`/`free` site with its file and line, naming the
+ones that also go through `yashy_alloc`/`yashy_free`. `--json` reports the same
+inventory with a summary. This is an inventory, not a proof that every runtime
+allocation is routed through the allocator interface; the remaining direct-libc
+sites are the outstanding work that the inventory makes explicit.
 
 `[audit]` in `yashy.toml` tightens the policy: `allowed-licenses` and
 `allowed-packages` are allowlists ([E1807](errors/E1807.md)), and

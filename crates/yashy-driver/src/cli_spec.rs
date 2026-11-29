@@ -473,8 +473,8 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "audit",
         summary: "audit dependencies for advisories",
-        usage: "yashyc audit [--json] [--capabilities] [--feed <file.json>] [path]",
-        flags: &["--json", "--capabilities", "--feed"],
+        usage: "yashyc audit [--json] [--capabilities] [--alloc] [--feed <file.json>] [path]",
+        flags: &["--json", "--capabilities", "--alloc", "--feed"],
         takes_path: false,
     },
     CommandSpec {

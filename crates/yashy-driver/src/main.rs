@@ -10699,6 +10699,7 @@ fn tarball_tree_hash(bytes: &[u8]) -> Result<String, String> {
 fn audit_cmd(args: &[String]) -> ExitCode {
     let mut json = false;
     let mut capabilities = false;
+    let mut alloc = false;
     let mut feed_path: Option<String> = None;
     let mut arguments: Vec<String> = Vec::new();
     let mut index = 0;
@@ -10706,6 +10707,7 @@ fn audit_cmd(args: &[String]) -> ExitCode {
         match args[index].as_str() {
             "--json" => json = true,
             "--capabilities" => capabilities = true,
+            "--alloc" => alloc = true,
             "--feed" => {
                 if index + 1 >= args.len() {
                     return usage_error("`--feed` needs an advisory feed file");
@@ -10716,6 +10718,27 @@ fn audit_cmd(args: &[String]) -> ExitCode {
             other => arguments.push(other.to_string()),
         }
         index += 1;
+    }
+    if alloc {
+        let sites = yashy_driver::alloc_audit::scan(&yashy_driver::alloc_audit::runtime_root());
+        if json {
+            println!("{}", yashy_driver::alloc_audit::to_json(&sites).render());
+        } else {
+            for site in &sites {
+                println!(
+                    "{}:{} {} {}",
+                    site.file,
+                    site.line,
+                    site.call,
+                    if site.through_interface {
+                        "allocator"
+                    } else {
+                        "direct-libc"
+                    }
+                );
+            }
+        }
+        return exit_code(EXIT_OK);
     }
     let project = match project_args(&arguments, "audit") {
         Ok(project) => project,

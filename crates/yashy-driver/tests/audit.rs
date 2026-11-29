@@ -112,6 +112,31 @@ fn an_unknown_builder_is_a_provenance_finding() {
 }
 
 #[test]
+#[test]
+fn audit_alloc_invents_the_runtimes_direct_allocation_sites() {
+    let dir = work_dir("audit-alloc");
+    let output = cli(&dir, &["audit", "--alloc", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    for field in [
+        "\"schema_version\": 1",
+        "\"tool\": \"yashyc audit --alloc\"",
+        "\"sites\"",
+        "\"through_interface\"",
+        "\"direct_libc\"",
+    ] {
+        assert!(text.contains(field), "the {field} field:\n{text}");
+    }
+    // The inventory is real: it names at least one direct libc site in the C
+    // shim. Routing those sites is the follow-up change, not a claim here.
+    assert!(text.contains("\"call\": \"free\""), "{text}");
+
+    let human = cli(&dir, &["audit", "--alloc"]);
+    assert!(human.status.success(), "{human:?}");
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("direct-libc"), "{text}");
+}
+
 fn a_signed_advisory_is_matched_against_the_resolved_project() {
     use yashy_driver::advisory::{sign_feed, Advisory};
 
