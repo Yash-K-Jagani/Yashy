@@ -945,6 +945,19 @@ run or the stdlib is missing, and prints a final `next:` line with the fix. The
     "hint": null
   },
   "cross": null,
+  "sandbox": {
+    "limits": [
+      { "limit": "time", "enforced_by": "driver" },
+      { "limit": "output", "enforced_by": "driver" },
+      { "limit": "fs-read", "enforced_by": "runtime" },
+      { "limit": "fs-write", "enforced_by": "runtime" },
+      { "limit": "net", "enforced_by": "runtime" },
+      { "limit": "spawn", "enforced_by": "runtime" },
+      { "limit": "memory", "enforced_by": "rlimit" },
+      { "limit": "processes", "enforced_by": "rlimit" }
+    ],
+    "note": null
+  },
   "next": null
 }
 ```
@@ -957,6 +970,13 @@ failure has `"ok": false`, an `error` on the failing section, and a non-null
 and adds a `cross` section saying whether the target's C toolchain can link
 for it. `null` means the question was not asked, which is different from
 `{"ok": false, ...}` — the toolchain is missing.
+
+The `sandbox` section is a fact about the running build, not a promise: it
+names every limit `run --sandbox` enforces and what enforces it (`driver`,
+`runtime`, `job-object` on Windows or `rlimit` on POSIX), so a platform that
+cannot enforce a limit says so instead of pretending. `note` names a limit a
+platform accepts without enforcing the way the others do; on macOS that is
+`RLIMIT_AS`, whose portable bound is the runtime's live-allocation cap.
 
 ## `yashyc playground [--port <n>] [--host <address>]`
 
@@ -1209,7 +1229,7 @@ under `<root>/.yashy/` and the requested output. The mutating verbs apply
 hash-checked, all-or-nothing patches and re-check the tree before committing;
 see [MCP](mcp.md) and [Agent policy](agent-policy.md).
 
-## `yashyc agent <audit|policy|plan|approve> [--verify] [--json] [--root <dir>]`
+## `yashyc agent <audit|policy|plan|approve|docs> [--verify] [--json] [--root <dir>]`
 
 `agent audit --verify` recomputes the hash chain of
 `.yashy/audit/session.jsonl` (and its rotated segments) and names the first
@@ -1232,7 +1252,17 @@ by `yashy.toml`, and the verb set. `agent approve --patch <file> [--tree <hash>]
 under `.yashy/approvals/` bound to the tree, the canonical patch, the verbs and
 the expiry; an MCP session spends it once. See [Agent policy](agent-policy.md).
 
-## `yashyc run --sandbox [--allow-read <path>] [--allow-write <path>] [--time <ms>] [--memory <mb>]`
+`agent docs [path] [--out <dir>] [--check]` writes `AGENTS.md` and `llms.txt`
+for the workspace. Both are rendered from the same index `index --json` and
+`context` read: `AGENTS.md` carries the commands, the module map with each
+public item's signature, the language's identity rules and the codes an agent
+meets first; `llms.txt` is the one-line-per-module index. Files and symbols are
+sorted and no host path or timestamp is written, so two runs are byte-identical
+and a checked-in copy can be diffed. `--check` renders in memory and exits 1
+naming each stale file instead of writing; `--json` reports `path`, `written`
+and `current` per file.
+
+## `yashyc run --sandbox [--allow-read <path>] [--allow-write <path>] [--time <ms>] [--memory <mb>] [--output-cap <bytes>] [--json]`
 
 Runs the program with a default-deny capability set: the named paths, and
 nothing else. A read or write outside the allowlist is `E1900` naming the
@@ -1240,6 +1270,37 @@ capability; a time, memory or output breach is `E1901` naming the limit.
 Windows enforces with a Job Object (memory, process count, kill-on-close);
 Linux with rlimits in the child. `test --sandbox` applies the same set to
 every test program.
+
+The output cap (1 MiB by default) is enforced by the driver, not requested
+from the program: both streams are read through a bounded reader, the child is
+killed the moment there is one byte past the cap, and the prefix is followed by
+`[sandbox] output truncated at <n> bytes`. The time cap kills the child and
+reports `time (<n> ms)`; the memory cap is the OS primitive's.
+
+`--json` describes the run as one schema v1 envelope: the exit code, the
+limits, which one fired, and the captured output. It requires `--sandbox`,
+because an ordinary run has no limits to report. The process still exits with
+the program's own code, so a script can read either the envelope or `$?`.
+
+```json
+{
+  "schema_version": 1,
+  "tool": "run",
+  "success": false,
+  "exit_code": 137,
+  "sandbox": {
+    "time_ms": 5000,
+    "memory_mb": 256,
+    "output_bytes": 1048576,
+    "limit_breached": "output",
+    "output_truncated": true
+  },
+  "stdout": "…the first 1048576 bytes…",
+  "stderr": ""
+}
+```
+
+`limit_breached` is `null` for a run inside every limit.
 
 ## `yashyc run --deterministic`
 

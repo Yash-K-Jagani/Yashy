@@ -672,6 +672,7 @@ Tests:
 
 - `crates/yashy-driver/tests/playground.rs`
 - `crates/yashy-driver/tests/sandbox_escape.rs`
+- `crates/yashy-driver/tests/sandbox_limits.rs`
 
 ## `THREAD-1`
 

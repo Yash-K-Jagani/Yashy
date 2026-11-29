@@ -1,0 +1,11 @@
+// Prints far more than any output cap: the sandbox must stop it.
+//
+// Each line is sixteen bytes, so a cap of 64 bytes is four lines. The program
+// never ends on its own, so a working cap is the only thing that stops it.
+fn main() {
+    let index = 0;
+    while true {
+        print("0123456789abcdef");
+        index = index + 1;
+    }
+}

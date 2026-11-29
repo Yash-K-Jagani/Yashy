@@ -16,6 +16,7 @@
 - [Async](docs/tutorial/17-async.md): `async fn`, `Task[T]`, `.await`, `spawn`, `scope`, the one executor, and `yashyc run --debug` / `yashyc tasks`.
 - [Debugging](docs/tutorial/18-debugging.md): `run --debug`, `yashyc tasks`, and `yashyc profile`.
 - [Tooling](docs/tutorial/19-tooling.md): `index`, `context`, `doc`, the sandbox, and deterministic observability.
+- [The sandbox](docs/sandbox.md): the capability set, which layer enforces each limit, and what is not a sandbox.
 - [Strings](docs/tutorial/08-strings.md): bytes versus grapheme clusters — `len()` keeps counting bytes; `graphemes()`, `char_at()` and `substring()` count and slice by cluster.
 
 ## Reference

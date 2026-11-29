@@ -819,9 +819,14 @@ dropped:
   now carries an ABI version, direction-aware ownership markers and a
   `--header --check` drift gate; `--emit=staticlib` writes a self-contained
   `lib<stem>.a`/`.lib`, and library targets need no `main`.
-- Phase 13: remaining refactor operations, generic graph, sandbox limits,
-  agent benchmark, commit annotation on top of the edit provenance log, BPE
-  policy and the SDK-as-single-surface half.
+- Phase 13: remaining refactor operations, generic graph, a `seccomp`-class
+  syscall filter for the sandbox, agent benchmark, commit annotation on top of
+  the edit provenance log, BPE policy and the SDK-as-single-surface half. The
+  driver enforces the output cap and the wall clock itself; the OS primitives
+  enforce memory and process count, and `doctor` names every limit and its
+  enforcer. `yashyc agent docs` renders `AGENTS.md` and `llms.txt` from the
+  workspace index and `--check` fails a stale copy; ownership facts and unsafe
+  sites are still on `graph --json` rather than on a symbol doc page.
   Scored pack ranking now ships with the 50k-line fixture; see below.
   `yashyc review` and `yashyc impact` ship semantic classification and
   re-run fan-out from an index snapshot or a git revision; `--baseline HEAD~1`

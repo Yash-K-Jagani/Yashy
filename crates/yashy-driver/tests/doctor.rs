@@ -94,6 +94,71 @@ fn doctor_json_reports_the_same_facts() {
 }
 
 #[test]
+fn doctor_names_every_sandbox_limit_and_its_enforcer() {
+    let output = Command::new(yashyc())
+        .arg("doctor")
+        .arg("--json")
+        .output()
+        .expect("the yashyc CLI must be runnable");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    assert!(
+        output.status.success(),
+        "doctor --json must succeed on a working development machine:\n{}\n{}",
+        stdout,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // The section is a fact about this build: every limit `run --sandbox`
+    // enforces is named, with what enforces it, so a platform that cannot
+    // enforce one says so instead of pretending.
+    for limit in [
+        "time", "output", "fs-read", "fs-write", "net", "spawn", "memory", "processes",
+    ] {
+        assert!(
+            stdout.contains(&format!("{{ \"limit\": \"{limit}\", \"enforced_by\": ")),
+            "the sandbox section must name the `{limit}` limit:\n{stdout}"
+        );
+    }
+    assert!(
+        stdout.contains("\"enforced_by\": \"driver\""),
+        "the driver must own time and output:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("\"enforced_by\": \"job-object\"")
+            || stdout.contains("\"enforced_by\": \"rlimit\""),
+        "memory and processes must name the OS primitive:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("\"sandbox\": {"),
+        "the report must carry a sandbox section:\n{stdout}"
+    );
+}
+
+#[test]
+fn doctor_human_output_names_the_sandbox_limits() {
+    let output = Command::new(yashyc())
+        .arg("doctor")
+        .output()
+        .expect("the yashyc CLI must be runnable");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    assert!(
+        output.status.success(),
+        "doctor must succeed on a working development machine:\n{}\n{}",
+        stdout,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains("sandbox: "),
+        "the human report must print the sandbox line:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("time (driver)"),
+        "the human report must name the enforcer:\n{stdout}"
+    );
+}
+
+#[test]
 fn doctor_json_reports_failures_without_human_output() {
     let dir = std::env::temp_dir().join(format!("yashy-doctor-json-fail-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

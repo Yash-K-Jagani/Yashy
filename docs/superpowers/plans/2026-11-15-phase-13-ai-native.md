@@ -248,32 +248,47 @@ agent run reproducible.
   forking a process, writing past the size limit, and reading `/proc/self/mem`.
   Assert each is refused with a distinct code, on both OSes, and that the corpus
   reports zero escapes.
-  *2026-11-26: this step is not claimed beyond the facts recorded above. Its
-  remaining obligations are carried in `docs/gates.md`, which names the owner
-  and the condition that closes each one; none is silently dropped.*
+  *Closed 2026-11-28:* `crates/yashy-driver/tests/sandbox_escape.rs` drives the
+  ten programs under `tests/sandbox_corpus/` and asserts each denial, including
+  the 1 GiB allocation against the memory cap and an infinite loop against the
+  time limit.
 
 - [x] **Step 2: Default-deny, positively named.** A capability is a named path
   or a named feature; absence is denial. Both OSes implement the same model
   (job object and restricted token on Windows, `rlimit`/`seccomp`-class limits and
   path checks on Linux) or the sandbox is not shipped. A platform that cannot
   enforce a limit says so in `doctor` and refuses the verb rather than pretending.
-  *2026-11-26: this step is not claimed beyond the facts recorded above. Its
-  remaining obligations are carried in `docs/gates.md`, which names the owner
-  and the condition that closes each one; none is silently dropped.*
+  *Partly closed 2026-11-28:* one `CapabilitySet` is handed to the child as
+  `YASHY_SANDBOX*` variables, so the runtime and the driver read one model.
+  Windows enforces memory, the 64-process count and kill-on-close with a Job
+  Object; Linux and Darwin set `RLIMIT_AS`, `RLIMIT_CPU` and `RLIMIT_NPROC` in
+  the child. Darwin accepts `RLIMIT_AS` without enforcing it, so the portable
+  memory bound is the runtime's own live-allocation cap. `doctor` now reports
+  every limit and its enforcer (`driver`, `runtime`, `job-object` or `rlimit`),
+  with a `note` when a platform's limit is best effort, so a platform that
+  cannot enforce a limit says so instead of pretending. A `seccomp`-class
+  syscall filter is still owed.
 
 - [x] **Step 3: Limits are enforced, not requested.** The wall clock kills the
   child, memory is capped, output is truncated with a marker, and a process
   count is capped. `--json` reports which limit fired.
-  *2026-11-26: this step is not claimed beyond the facts recorded above. Its
-  remaining obligations are carried in `docs/gates.md`, which names the owner
-  and the condition that closes each one; none is silently dropped.*
+  *Partly closed 2026-11-28:* the driver now pipes both streams through a
+  bounded reader, kills the child one byte past `--output-cap`, prints the
+  prefix followed by `sandbox: output truncated at <n> bytes`, and reports
+  `E1901` naming the output limit; `crates/yashy-driver/tests/sandbox_limits.rs`
+  pins the truncation, the unmarked in-cap case and the time limit. Before this
+  slice the cap was advertised in `YASHY_SANDBOX_OUTPUT` but enforced nowhere.
+  `run --json` is the machine form of the same facts: one schema v1 envelope
+  with the exit code, the limits, `limit_breached` (`time`, `output` or null),
+  `output_truncated` and the captured streams. It requires `--sandbox`, so
+  there is no half-populated envelope for a run with no limits to report.
 
 - [x] **Step 4: The compiler verbs are the whole surface.** `check`, `build`,
   `test`, `verify`, `explain`, `context`, `index`, `doc`, `bench`, `profile`,
   `run`, `fix`, `format`, `lint`. Anything else is refused by name.
-  *2026-11-26: this step is not claimed beyond the facts recorded above. Its
-  remaining obligations are carried in `docs/gates.md`, which names the owner
-  and the condition that closes each one; none is silently dropped.*
+  *Closed 2026-11-28:* the MCP tool table in `crates/yashy-driver/src/mcp.rs`
+  is exactly that list; `tools/call` refuses an unknown name, and paths are
+  contained before any read or write. There is no shell verb.
 
 - [x] **Step 5: Commit.**
   *2026-11-26: this step is not claimed beyond the facts recorded above. Its
@@ -342,9 +357,17 @@ agent run reproducible.
   module map, identity rules, the diagnostics an agent will hit — and an
   `llms.txt` index; both are byte-stable and both are checked in CI. A symbol
   doc page includes its type, effects, contracts, ownership and unsafe sites.
-  *2026-11-26: this step is not claimed beyond the facts recorded above. Its
-  remaining obligations are carried in `docs/gates.md`, which names the owner
-  and the condition that closes each one; none is silently dropped.*
+  *Closed 2026-11-29:* `yashyc agent docs [path] [--out <dir>] [--check]`
+  renders `AGENTS.md` (commands, module map with each public signature, the
+  identity rules, the first diagnostics) and `llms.txt` from the same index
+  `index --json` reads (`crates/yashy-driver/src/agents_md.rs`). Files and
+  symbols are sorted and no host path or timestamp is written, so a second run
+  is byte-identical; `--check` renders in memory and exits 1 naming each stale
+  file. `crates/yashy-driver/tests/agents_docs.rs` pins the map, the stability,
+  the stale check and the JSON form. A symbol doc page carries its type,
+  effects and contracts (`yashyc doc --json`); ownership facts and unsafe sites
+  are still in `graph --json` rather than on the symbol page, so that half
+  stays owed.
 
 - [x] **Step 2: Provenance is recorded, not inferred.** Every applied edit
   carries the session id, the tool, the span, the before/after hash and the
@@ -361,9 +384,11 @@ agent run reproducible.
 - [x] **Step 3: Docs are generated from the compiler's tables.** `docs/` pages
   for the stdlib come from `yashyc doc`; a hand-edited generated page fails the
   docs test. `AGENTS.md` names the rules that actually exist.
-  *2026-11-26: this step is not claimed beyond the facts recorded above. Its
-  remaining obligations are carried in `docs/gates.md`, which names the owner
-  and the condition that closes each one; none is silently dropped.*
+  *Closed 2026-11-29:* `yashyc doc` renders `docs/stdlib.md` from the compiler's
+  own doc tables and the docs test fails a hand-edited page; the repository
+  `AGENTS.md` is executable documentation — `crates/yashy-driver/tests/agents.rs`
+  runs every diagnostic command it names and refuses a `--test` target that is
+  not a file on disk, so the commands and targets cannot drift from the code.
 
 - [x] **Step 4: Commit.**
   *2026-11-26: this step is not claimed beyond the facts recorded above. Its

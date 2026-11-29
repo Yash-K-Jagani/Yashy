@@ -48,10 +48,11 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "run",
         summary: "build and run a program",
-        usage: "yashyc run <file.ya> [--debug] [--sandbox] [-- <args>...]",
+        usage: "yashyc run <file.ya> [--debug] [--sandbox] [--json] [-- <args>...]",
         flags: &[
             "--debug",
             "--sandbox",
+            "--json",
             "--timings",
             "--debug-info",
             "--jobs",
@@ -415,7 +416,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "agent",
         summary: "read the agent policy and verify the audit chain",
-        usage: "yashyc agent <audit|policy|plan|approve> [--verify] [--json] [--root <dir>] [--tree <hash>] [--patch <file>] [--verbs <a,b>] [--ttl <seconds>] [--nonce <text>] [--key <hex-public-key>] [--key-id <id>]",
+        usage: "yashyc agent <audit|policy|plan|approve|docs> [--verify] [--json] [--root <dir>] [--out <dir>] [--check] [--tree <hash>] [--patch <file>] [--verbs <a,b>] [--ttl <seconds>] [--nonce <text>] [--key <hex-public-key>] [--key-id <id>]",
         flags: &[
             "--verify",
             "--json",

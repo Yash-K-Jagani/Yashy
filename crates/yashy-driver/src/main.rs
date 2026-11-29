@@ -64,7 +64,7 @@ const OPTIONS: VerifyOptions = VerifyOptions {
 const USAGE: &str = "\
 usage:
   yashyc build <file.ya> [-o <out>] [-O0|-O1|-O2|-O3] [--cpu <tier>] [--fast-math] [--release] [--no-lto] [--pgo] [--emit-ir] [--opt-report[=json]] [--timings] [--jobs <n>] [--no-opt=<pass>] [--opt-list] [--no-verify] [--stdlib-source] [--target <triple>] [--reproducible]
-  yashyc run <file.ya> [-O0|-O1|-O2|-O3] [--cpu <tier>] [--fast-math] [--release] [--no-lto] [--timings] [--jobs <n>] [--no-opt=<pass>] [--no-verify] [--stdlib-source] [--target <triple>] [--reproducible] [--debug] [--sandbox] [--allow-read <path>] [--allow-write <path>] [--time <ms>] [--memory <mb>] [-- <args>...]
+  yashyc run <file.ya> [-O0|-O1|-O2|-O3] [--cpu <tier>] [--fast-math] [--release] [--no-lto] [--timings] [--jobs <n>] [--no-opt=<pass>] [--no-verify] [--stdlib-source] [--target <triple>] [--reproducible] [--debug] [--sandbox] [--json] [--allow-read <path>] [--allow-write <path>] [--time <ms>] [--memory <mb>] [--output-cap <bytes>] [-- <args>...]
   yashyc tasks <file.ya> [-- <args>...]
   yashyc check <file.ya> [--json] [--timings] [--jobs <n>]
   yashyc lint <file.ya> [--json] [--list] [--group <g>] [--deny warnings] [--allow warnings] [--print-cfg] [--target <triple>]
@@ -2651,6 +2651,7 @@ fn run_as(args: &[String], mode: RunMode) -> ExitCode {
     let mut debug = false;
     let mut deterministic = false;
     let mut sandbox = false;
+    let mut json = false;
     let mut allow_read: Vec<PathBuf> = Vec::new();
     let mut allow_write: Vec<PathBuf> = Vec::new();
     let mut sandbox_time: u64 = 5000;
@@ -2683,6 +2684,7 @@ fn run_as(args: &[String], mode: RunMode) -> ExitCode {
             }
             "--deterministic" => deterministic = true,
             "--sandbox" => sandbox = true,
+            "--json" => json = true,
             "--allow-read" | "--allow-write" => {
                 let Some(value) = iter.next() else {
                     return usage_error(&format!("`{argument}` needs a value"));
@@ -2784,6 +2786,13 @@ fn run_as(args: &[String], mode: RunMode) -> ExitCode {
         }
     }
 
+    // `--json` describes a sandboxed run: the envelope carries the limits and
+    // which one fired, which an ordinary run has nothing to say about. Keeping
+    // the two together means there is no second, half-populated envelope.
+    if json && !sandbox {
+        return usage_error("`run --json` describes a sandboxed run; add `--sandbox`");
+    }
+
     let dir = temp_run_dir();
     if let Err(error) = fs::create_dir_all(&dir) {
         eprintln!("error: cannot create {}: {error}", dir.display());
@@ -2874,11 +2883,22 @@ fn run_as(args: &[String], mode: RunMode) -> ExitCode {
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect();
-        let status =
-            status_with_sandbox(&output, &program_args, &child_env_refs, &capabilities, job);
+        let outcome = status_with_sandbox(
+            &output,
+            &program_args,
+            &child_env_refs,
+            &capabilities,
+            job,
+            json,
+        );
         let _ = fs::remove_dir_all(&dir);
-        return match status {
-            Ok(status) => std::process::exit(exit_status_code(status)),
+        return match outcome {
+            Ok(outcome) => {
+                if json {
+                    print_run_json(&outcome, &capabilities);
+                }
+                std::process::exit(exit_status_code(outcome.status))
+            }
             Err(error) => {
                 eprintln!("error: cannot run {}: {error}", output.display());
                 exit_code(EXIT_COMPILE_ERROR)
@@ -2912,6 +2932,80 @@ fn temp_run_dir() -> PathBuf {
     std::env::temp_dir().join(format!("yashy-run-{}-{stamp}", std::process::id()))
 }
 
+/// Render one sandboxed run as schema v1 JSON.
+///
+/// The envelope is one value, so a reader learns the exit code, the limits the
+/// run had, the bytes it produced and — when one fired — which limit ended it.
+/// `limit_breached` is `null` for a run inside every limit; `output_truncated`
+/// is the same fact as `limit_breached == "output"` spelled for a caller that
+/// only wants to know whether the text is complete.
+fn print_run_json(outcome: &SandboxOutcome, capabilities: &yashy_driver::sandbox::CapabilitySet) {
+    // `exit_status_code` re-raises the child's signal, which would kill this
+    // process before the envelope reaches the pipe. JSON only names the code;
+    // the caller re-raises after the flush in `run_as`.
+    let exit_code = exit_status_number(outcome.status);
+    let mut out = String::new();
+    out.push_str("{\n");
+    out.push_str("  \"schema_version\": 1,\n");
+    out.push_str("  \"tool\": \"run\",\n");
+    writeln!(out, "  \"success\": {},", exit_code == 0).expect("writing to a String cannot fail");
+    writeln!(out, "  \"exit_code\": {exit_code},").expect("writing to a String cannot fail");
+    out.push_str("  \"sandbox\": {\n");
+    writeln!(out, "    \"time_ms\": {},", capabilities.time_ms)
+        .expect("writing to a String cannot fail");
+    writeln!(out, "    \"memory_mb\": {},", capabilities.memory_mb)
+        .expect("writing to a String cannot fail");
+    writeln!(out, "    \"output_bytes\": {},", capabilities.output_bytes)
+        .expect("writing to a String cannot fail");
+    writeln!(
+        out,
+        "    \"limit_breached\": {},",
+        json_opt_string(outcome.limit_breached)
+    )
+    .expect("writing to a String cannot fail");
+    writeln!(
+        out,
+        "    \"output_truncated\": {}",
+        outcome.output_truncated
+    )
+    .expect("writing to a String cannot fail");
+    out.push_str("  },\n");
+    writeln!(
+        out,
+        "  \"stdout\": {},",
+        json_string(&String::from_utf8_lossy(&outcome.stdout))
+    )
+    .expect("writing to a String cannot fail");
+    writeln!(
+        out,
+        "  \"stderr\": {}",
+        json_string(&String::from_utf8_lossy(&outcome.stderr))
+    )
+    .expect("writing to a String cannot fail");
+    out.push_str("}\n");
+    print!("{out}");
+    // `run` exits with the program's own code via `std::process::exit`, which
+    // skips the destructors that would flush a buffered pipe. Flush here so a
+    // piped `run --json` still gets its envelope.
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+}
+
+/// The number a shell sees for one child status, without changing this
+/// process. A signal is `128 + N`, which is what `run --json` reports.
+fn exit_status_number(status: ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            return 128 + sig;
+        }
+    }
+    EXIT_COMPILE_ERROR
+}
+
 fn exit_status_code(status: ExitStatus) -> i32 {
     if let Some(code) = status.code() {
         return code;
@@ -2940,15 +3034,34 @@ fn exit_status_code(status: ExitStatus) -> i32 {
     EXIT_COMPILE_ERROR
 }
 
+/// What one sandboxed run produced.
+struct SandboxOutcome {
+    status: ExitStatus,
+    /// The child's stdout, up to the cap. Empty when the output was streamed.
+    stdout: Vec<u8>,
+    /// The child's stderr, up to the cap. Empty when the output was streamed.
+    stderr: Vec<u8>,
+    /// Whether either stream had a byte past the cap.
+    output_truncated: bool,
+    /// The limit that ended the run, if one did.
+    limit_breached: Option<&'static str>,
+}
+
 /// Run the child with the sandbox's resource limits applied: a Job Object
 /// on Windows, rlimits before exec on Linux.
+///
+/// `capture` decides where the child's bytes go. An ordinary `run` streams
+/// them as they arrive, so an interactive program still prints while it waits;
+/// `run --json` captures them so one envelope can carry the exit code, the
+/// output and the limit that fired. Both paths enforce the cap.
 fn status_with_sandbox(
     exe: &Path,
     args: &[String],
     envs: &[(&str, &str)],
     capabilities: &yashy_driver::sandbox::CapabilitySet,
     job: Result<usize, std::io::Error>,
-) -> std::io::Result<ExitStatus> {
+    capture: bool,
+) -> std::io::Result<SandboxOutcome> {
     for attempt in 0..LAUNCH_ATTEMPTS {
         let candidate = launch_candidate(exe, attempt)?;
         let mut command = Command::new(&candidate);
@@ -2959,6 +3072,12 @@ fn status_with_sandbox(
         // rlimits go on the command before spawn; the Job Object is created
         // before spawn and assigned after.
         yashy_driver::sandbox::apply_limits(&mut command, capabilities)?;
+        // The output cap needs the bytes, so both streams are piped and copied
+        // back once the child ends. A reader keeps at most the cap and sets
+        // `exceeded` the moment there is one more byte, which the poll loop
+        // turns into a kill: a program cannot outrun its own output limit.
+        command.stdout(Stdio::piped());
+        command.stderr(Stdio::piped());
         match command.spawn() {
             Ok(mut child) => {
                 #[cfg(target_os = "windows")]
@@ -2967,28 +3086,74 @@ fn status_with_sandbox(
                         yashy_driver::sandbox::assign_child(job, &child)?;
                     }
                 }
-                // The time and output limits are the driver's: poll the
-                // child, kill it past `--time`, and refuse output past the
-                // cap. This is portable, which the OS primitives alone are
-                // not (a child that writes fast needs the cap somewhere).
-                let started = std::time::Instant::now();
-                loop {
+                let cap = capabilities.output_bytes as usize;
+                let exceeded = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let out = child.stdout.take().map(|stream| {
+                    bounded_reader(stream, cap, exceeded.clone(), capture, false)
+                });
+                let err = child.stderr.take().map(|stream| {
+                    bounded_reader(stream, cap, exceeded.clone(), capture, true)
+                });
+                let started = Instant::now();
+                let mut timed_out = false;
+                let status = loop {
+                    if exceeded.load(std::sync::atomic::Ordering::SeqCst) {
+                        let _ = child.kill();
+                        break child.wait()?;
+                    }
                     match child.try_wait()? {
-                        Some(status) => return Ok(status),
+                        Some(status) => break status,
                         None => {
                             if started.elapsed().as_millis() > capabilities.time_ms as u128 {
                                 let _ = child.kill();
-                                let status = child.wait()?;
-                                eprintln!(
-                                    "error[E1901]: sandbox limit breached: time ({} ms)",
-                                    capabilities.time_ms
-                                );
-                                return Ok(status);
+                                timed_out = true;
+                                break child.wait()?;
                             }
                             std::thread::sleep(std::time::Duration::from_millis(10));
                         }
                     }
+                };
+                let (out_bytes, out_truncated) = out
+                    .map(|handle| handle.join().unwrap_or_default())
+                    .unwrap_or_default();
+                let (err_bytes, err_truncated) = err
+                    .map(|handle| handle.join().unwrap_or_default())
+                    .unwrap_or_default();
+                let output_truncated = out_truncated || err_truncated;
+                let limit_breached = if timed_out {
+                    Some("time")
+                } else if output_truncated {
+                    Some("output")
+                } else {
+                    None
+                };
+                if !capture {
+                    let mut stdout = std::io::stdout();
+                    let _ = std::io::Write::write_all(&mut stdout, &out_bytes);
+                    if out_truncated {
+                        let marker = format!("\n[sandbox] output truncated at {cap} bytes\n");
+                        let _ = std::io::Write::write_all(&mut stdout, marker.as_bytes());
+                    }
+                    let _ = std::io::Write::flush(&mut stdout);
+                    let mut stderr = std::io::stderr();
+                    let _ = std::io::Write::write_all(&mut stderr, &err_bytes);
                 }
+                if !capture && timed_out {
+                    eprintln!(
+                        "error[E1901]: sandbox limit breached: time ({} ms)",
+                        capabilities.time_ms
+                    );
+                }
+                if !capture && output_truncated {
+                    eprintln!("error[E1901]: sandbox limit breached: output ({cap} bytes)");
+                }
+                return Ok(SandboxOutcome {
+                    status,
+                    stdout: out_bytes,
+                    stderr: err_bytes,
+                    output_truncated,
+                    limit_breached,
+                });
             }
             Err(error) if blocked_by_policy(&error) => continue,
             Err(error) => return Err(error),
@@ -2998,6 +3163,57 @@ fn status_with_sandbox(
         std::io::ErrorKind::PermissionDenied,
         "the operating system refused to start the compiled program",
     ))
+}
+
+/// Drain one child stream, keeping at most `cap` bytes. The rest is read and
+/// discarded rather than left in the pipe, so a killed child cannot block
+/// writing to a full buffer. With `capture` off, each kept byte is written
+/// through as it arrives, so a sandboxed run still streams; the cap is the
+/// same either way.
+fn bounded_reader(
+    mut stream: impl std::io::Read + Send + 'static,
+    cap: usize,
+    exceeded: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    capture: bool,
+    to_stderr: bool,
+) -> std::thread::JoinHandle<(Vec<u8>, bool)> {
+    std::thread::spawn(move || {
+        let mut kept: Vec<u8> = Vec::new();
+        let mut written = 0usize;
+        let mut truncated = false;
+        let mut buffer = [0u8; 8192];
+        loop {
+            match std::io::Read::read(&mut stream, &mut buffer) {
+                Ok(0) => break,
+                Ok(read) => {
+                    let room = cap.saturating_sub(written);
+                    let take = read.min(room);
+                    if capture {
+                        kept.extend_from_slice(&buffer[..take]);
+                    } else if take > 0 {
+                        if to_stderr {
+                            let mut handle = std::io::stderr();
+                            let _ = std::io::Write::write_all(&mut handle, &buffer[..take]);
+                            let _ = std::io::Write::flush(&mut handle);
+                        } else {
+                            let mut handle = std::io::stdout();
+                            let _ = std::io::Write::write_all(&mut handle, &buffer[..take]);
+                            let _ = std::io::Write::flush(&mut handle);
+                        }
+                    }
+                    written += take;
+                    if read > take {
+                        truncated = true;
+                    }
+                    if truncated {
+                        exceeded.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        (kept, truncated)
+    })
 }
 
 /// Start a freshly linked binary, stepping around an Application Control /
@@ -4996,6 +5212,48 @@ struct DoctorReport {
     /// Whether the C toolchain can link for `target`, when that is not the
     /// host. `None` when no cross target was asked about.
     cross: Option<CrossReport>,
+    /// Which resource limits this platform's sandbox enforces, and by what.
+    sandbox: SandboxReport,
+}
+
+/// The sandbox's limits on this platform.
+///
+/// The list is a fact about the running build, not a promise: `time` and
+/// `output` are the driver's, the capability checks are the runtime's, and the
+/// memory and process bounds are the OS primitive's. `note` names a limit a
+/// platform accepts without enforcing the way the others do.
+struct SandboxReport {
+    limits: Vec<(&'static str, &'static str)>,
+    note: Option<&'static str>,
+}
+
+fn check_sandbox() -> SandboxReport {
+    let mut limits = vec![
+        ("time", "driver"),
+        ("output", "driver"),
+        ("fs-read", "runtime"),
+        ("fs-write", "runtime"),
+        ("net", "runtime"),
+        ("spawn", "runtime"),
+    ];
+    #[cfg(target_os = "windows")]
+    {
+        limits.push(("memory", "job-object"));
+        limits.push(("processes", "job-object"));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        limits.push(("memory", "rlimit"));
+        limits.push(("processes", "rlimit"));
+    }
+    let note = if cfg!(target_os = "macos") {
+        Some(
+            "RLIMIT_AS is best effort on macOS; the runtime's live-allocation cap is the portable bound",
+        )
+    } else {
+        None
+    };
+    SandboxReport { limits, note }
 }
 
 /// Whether the target's C toolchain is installed.
@@ -5122,6 +5380,7 @@ fn collect_doctor_report(target: Option<&'static str>) -> DoctorReport {
         next,
         target,
         cross,
+        sandbox: check_sandbox(),
     }
 }
 
@@ -5346,6 +5605,17 @@ fn print_doctor_human(report: &DoctorReport) {
         None => {}
     }
 
+    let enforced: Vec<String> = report
+        .sandbox
+        .limits
+        .iter()
+        .map(|(limit, by)| format!("{limit} ({by})"))
+        .collect();
+    println!("sandbox: {}", enforced.join(", "));
+    if let Some(note) = report.sandbox.note {
+        println!("  {note}");
+    }
+
     match &report.path.executable {
         Some(executable) if report.path.on_path => println!("path: {}", executable.display()),
         Some(executable) => println!(
@@ -5473,6 +5743,31 @@ fn print_doctor_json(report: &DoctorReport) {
         }
         None => out.push_str("  \"cross\": null,\n"),
     }
+
+    out.push_str("  \"sandbox\": {\n");
+    out.push_str("    \"limits\": [\n");
+    for (index, (limit, enforced_by)) in report.sandbox.limits.iter().enumerate() {
+        let comma = if index + 1 == report.sandbox.limits.len() {
+            ""
+        } else {
+            ","
+        };
+        writeln!(
+            out,
+            "      {{ \"limit\": {}, \"enforced_by\": {} }}{comma}",
+            json_string(limit),
+            json_string(enforced_by)
+        )
+        .expect("writing to a String cannot fail");
+    }
+    out.push_str("    ],\n");
+    writeln!(
+        out,
+        "    \"note\": {}",
+        json_opt_string(report.sandbox.note)
+    )
+    .expect("writing to a String cannot fail");
+    out.push_str("  },\n");
 
     writeln!(
         out,
@@ -7533,7 +7828,9 @@ fn agent_plan(root: &Path, patch_file: &str) -> Result<Json, String> {
 
 fn agent_cmd(args: &[String]) -> ExitCode {
     let Some(subcommand) = args.first() else {
-        return usage_error("`agent` needs a subcommand: `audit`, `policy`, `plan` or `approve`");
+        return usage_error(
+            "`agent` needs a subcommand: `audit`, `policy`, `plan`, `approve` or `docs`",
+        );
     };
     let mut json = false;
     let mut root = PathBuf::from(".");
@@ -7544,13 +7841,19 @@ fn agent_cmd(args: &[String]) -> ExitCode {
     let mut nonce: Option<String> = None;
     let mut key: Option<String> = None;
     let mut key_id: Option<String> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut check = false;
+    // `agent docs [path]` names the workspace positionally; the other
+    // subcommands take `--root` and nothing else.
+    let mut positional: Option<PathBuf> = None;
     let mut index = 1;
     while index < args.len() {
         match args[index].as_str() {
             "--json" => json = true,
+            "--check" => check = true,
             "--verify" => {}
             "--root" | "--tree" | "--patch" | "--verbs" | "--ttl" | "--nonce" | "--key"
-            | "--key-id" => {
+            | "--key-id" | "--out" => {
                 if index + 1 >= args.len() {
                     return usage_error(&format!("`{}` needs a value", args[index]));
                 }
@@ -7567,6 +7870,7 @@ fn agent_cmd(args: &[String]) -> ExitCode {
                     "--nonce" => nonce = Some(value),
                     "--key" => key = Some(value),
                     "--key-id" => key_id = Some(value),
+                    "--out" => out = Some(PathBuf::from(value)),
                     _ => unreachable!(),
                 }
                 index += 1;
@@ -7574,9 +7878,15 @@ fn agent_cmd(args: &[String]) -> ExitCode {
             other if other.starts_with('-') => {
                 return usage_error(&format!("unknown option `{other}` for `agent`"))
             }
+            other if subcommand == "docs" && positional.is_none() => {
+                positional = Some(PathBuf::from(other));
+            }
             other => return usage_error(&format!("unexpected extra argument `{other}`")),
         }
         index += 1;
+    }
+    if let Some(path) = positional {
+        root = path;
     }
     match subcommand.as_str() {
         "audit" => {
@@ -7658,6 +7968,94 @@ fn agent_cmd(args: &[String]) -> ExitCode {
                 exit_code(EXIT_USAGE)
             }
         },
+        "docs" => {
+            // The files are rendered from the same index every other surface
+            // reads, so the agent's map of the project and the compiler's map
+            // cannot disagree. `--check` is the CI form: it renders in memory
+            // and fails when the checked-in copy is not what the code says.
+            let model = match yashy_driver::index::build_index(&root) {
+                Ok(model) => yashy_driver::agents_md::rebase_paths(&model, &root),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return exit_code(EXIT_COMPILE_ERROR);
+                }
+            };
+            let directory = out.clone().unwrap_or_else(|| root.clone());
+            let files = [
+                (
+                    yashy_driver::agents_md::AGENTS_FILE,
+                    yashy_driver::agents_md::render_agents_md(&model),
+                ),
+                (
+                    yashy_driver::agents_md::LLMS_FILE,
+                    yashy_driver::agents_md::render_llms_txt(&model),
+                ),
+            ];
+            if !check {
+                if let Err(error) = std::fs::create_dir_all(&directory) {
+                    eprintln!("error: cannot create {}: {error}", directory.display());
+                    return exit_code(EXIT_COMPILE_ERROR);
+                }
+            }
+            let mut stale: Vec<&str> = Vec::new();
+            let mut rows: Vec<(&str, bool, bool)> = Vec::new();
+            for (name, text) in &files {
+                let name: &'static str = *name;
+                let path = directory.join(name);
+                let current = std::fs::read_to_string(&path).ok();
+                let is_current = current.as_deref() == Some(text.as_str());
+                if !is_current {
+                    stale.push(name);
+                }
+                let written = if check {
+                    false
+                } else {
+                    match std::fs::write(&path, text) {
+                        Ok(()) => true,
+                        Err(error) => {
+                            eprintln!("error: cannot write {}: {error}", path.display());
+                            return exit_code(EXIT_COMPILE_ERROR);
+                        }
+                    }
+                };
+                rows.push((name, written, is_current));
+            }
+            if json {
+                let mut envelope = String::new();
+                envelope.push_str("{\n  \"schema_version\": 1,\n");
+                envelope.push_str("  \"tool\": \"agent docs\",\n");
+                envelope.push_str(&format!("  \"ok\": {},\n", stale.is_empty()));
+                envelope.push_str("  \"files\": [\n");
+                for (index, (name, written, is_current)) in rows.iter().enumerate() {
+                    let comma = if index + 1 == rows.len() { "" } else { "," };
+                    envelope.push_str(&format!(
+                        "    {{ \"path\": {}, \"written\": {written}, \"current\": {is_current} }}{comma}\n",
+                        json_string(name)
+                    ));
+                }
+                envelope.push_str("  ]\n}\n");
+                print!("{envelope}");
+            } else if check {
+                if stale.is_empty() {
+                    println!("agent docs: AGENTS.md and llms.txt are current");
+                } else {
+                    for name in &stale {
+                        eprintln!("error: {name} is stale; run `yashyc agent docs`");
+                    }
+                }
+            } else {
+                println!(
+                    "wrote {} and {}",
+                    yashy_driver::agents_md::AGENTS_FILE,
+                    yashy_driver::agents_md::LLMS_FILE
+                );
+            }
+            if check && !stale.is_empty() {
+                exit_code(EXIT_COMPILE_ERROR)
+            } else {
+                exit_code(EXIT_OK)
+            }
+        }
         "plan" => {
             let Some(patch_file) = patch else {
                 return usage_error("`plan` needs a patch file: `--patch <file>`");
