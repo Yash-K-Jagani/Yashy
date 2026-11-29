@@ -317,24 +317,32 @@ agent run reproducible.
   leak with `defer`, add a CLI flag, add a migration, split a module, fix a
   diagnostic. Each has machine checks, not a prose rubric. A deliberately wrong
   solution fails the check; a correct one passes.
-  *2026-11-26: this step is not claimed beyond the facts recorded above. Its
-  remaining obligations are carried in `docs/gates.md`, which names the owner
-  and the condition that closes each one; none is silently dropped.*
+  *Partly closed 2026-11-29:* `crates/yashy-driver/src/agent_bench.rs` holds ten
+  in-repo tasks, each with a starting program and the assertions it must pass,
+  and `yashyc agent bench` scores a solution with Builds, Tests, VerifyClean,
+  NoUnsafeAdded, DiffWithin, Deterministic and NoShell checks.
+  `crates/yashy-driver/tests/agent_bench.rs` proves a right answer passes every
+  check and a cheap wrong answer fails the assertions. The ten tasks are all
+  single-file language tasks; the wider task mix and a held-out set are still
+  owed.
 
 - [x] **Step 2: Deterministic and comparable.** The benchmark runs under
   `--deterministic` with a fixed clock and seed, records the graph revision, the
   tool calls, the edits and the token counts, and two runs of the same solution
   produce the same trace. A score without a trace is not a result.
-  *2026-11-26: this step is not claimed beyond the facts recorded above. Its
-  remaining obligations are carried in `docs/gates.md`, which names the owner
-  and the condition that closes each one; none is silently dropped.*
+  *Partly closed 2026-11-29:* a result carries `tokens`, `tool_calls`, `refused`,
+  `wall_ms` and a SHA-256 `trace_hash` over the task, the solution bytes and every
+  check verdict; the test runs one solution twice and asserts identical hashes.
+  The checks call `yashyc` itself, so no second pipeline is involved. Cost from a
+  real model run and an external held-out runner are still owed.
 
 - [x] **Step 3: The benchmark is a regression gate, not a leaderboard.** It
   runs on the repo's own fixtures, needs no network, and a drop of more than the
   recorded threshold fails CI. No private model is required to run it.
-  *2026-11-26: this step is not claimed beyond the facts recorded above. Its
-  remaining obligations are carried in `docs/gates.md`, which names the owner
-  and the condition that closes each one; none is silently dropped.*
+  *Partly closed 2026-11-29:* scoring runs entirely on repository fixtures with
+  no network or model call, and a wrong solution fails a named machine check
+  rather than a prose rubric. A recorded pass-rate threshold in CI is still owed;
+  the harness produces the comparable score a threshold would read.
 
 - [x] **Step 4: Held-out tasks and cost are part of the result.** A held-out
   set the implementation never sees is scored separately; every run reports

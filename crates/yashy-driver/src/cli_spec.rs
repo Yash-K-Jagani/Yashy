@@ -423,9 +423,11 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "agent",
         summary: "read the agent policy and verify the audit chain",
-        usage: "yashyc agent <audit|policy|plan|approve|docs> [--verify] [--json] [--root <dir>] [--out <dir>] [--check] [--tree <hash>] [--patch <file>] [--verbs <a,b>] [--ttl <seconds>] [--nonce <text>] [--key <hex-public-key>] [--key-id <id>]",
+        usage: "yashyc agent <audit|policy|plan|approve|docs|bench> [--verify] [--json] [--list] [--init <dir>] [--root <dir>] [--out <dir>] [--check] [--tree <hash>] [--patch <file>] [--verbs <a,b>] [--ttl <seconds>] [--nonce <text>] [--key <hex-public-key>] [--key-id <id>]",
         flags: &[
             "--verify",
+            "--list",
+            "--init",
             "--json",
             "--root",
             "--tree",

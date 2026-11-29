@@ -1122,6 +1122,20 @@ The command prints evidence only: it never calls git, creates a commit or writes
 `.git`. An empty log prints nothing; a malformed line is an internal error naming
 the line.
 
+`yashyc agent bench [--list] [--init <dir>] [--json] [<task> <solution-dir>]`
+scores a solution workspace against one of ten in-repo tasks. `--list` names the
+tasks, their checks and their budgets; `--init <dir> <task>` writes that task's
+starting program so there is a workspace to solve. Scoring runs the same compiler
+verbs the agent uses: `build`, the program's own assertions, `verify --json` twice
+(for determinism), a lexer check that no `unsafe` site was added, a diff-scope
+check that only `main.ya` changed, and a check of `.yashy/audit.jsonl` for shell
+calls or refusals. The result is a schema-v1 object with each check's verdict and
+evidence, the observed token estimate, tool calls, refusals and wall time, and a
+SHA-256 trace hash so two runs of one solution compare exactly. A solution that
+passes only by disabling verification fails the clean-verify check. The command
+needs no network and runs no model: held-out tasks and an external agent runner
+are still a separate, external gate.
+
 ## `yashyc index [path] [--json]`
 
 Walks a directory (or one file) and prints the symbol index: every top-level

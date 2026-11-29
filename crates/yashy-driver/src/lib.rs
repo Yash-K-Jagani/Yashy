@@ -11,6 +11,7 @@ pub mod addr;
 pub mod affected;
 pub mod advisory;
 pub mod agent;
+pub mod agent_bench;
 pub mod agents_md;
 pub mod audit;
 pub mod approval;

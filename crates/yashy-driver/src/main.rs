@@ -7856,12 +7856,113 @@ fn agent_plan(root: &Path, patch_file: &str) -> Result<Json, String> {
     Ok(plan)
 }
 
+/// `yashyc agent bench [--list] [--init <dir>] [--json] [<task> <solution-dir>]`.
+///
+/// The benchmark scores a solution workspace with the same compiler verbs an
+/// agent uses. `--list` prints the catalog; `--init` writes a task's starting
+/// program so a caller has a workspace to solve. No network, no model call and
+/// no shell are involved here.
+fn agent_bench_cmd(args: &[String]) -> ExitCode {
+    let mut json = false;
+    let mut list = false;
+    let mut init: Option<PathBuf> = None;
+    let mut positional: Vec<&str> = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--json" => json = true,
+            "--list" => list = true,
+            "--init" => {
+                if index + 1 >= args.len() {
+                    return usage_error("`--init` needs a directory");
+                }
+                init = Some(PathBuf::from(&args[index + 1]));
+                index += 1;
+            }
+            other if other.starts_with('-') => {
+                return usage_error(&format!("unknown option `{other}` for `agent bench`"))
+            }
+            other => positional.push(other),
+        }
+        index += 1;
+    }
+    if list {
+        if !positional.is_empty() || init.is_some() {
+            return usage_error("`--list` takes no task or solution directory");
+        }
+        if json {
+            println!("{}", yashy_driver::agent_bench::catalog_json().render());
+        } else {
+            for task in yashy_driver::agent_bench::tasks() {
+                println!("{}: {}", task.id, task.prompt);
+            }
+        }
+        return exit_code(EXIT_OK);
+    }
+    if init.is_some() && positional.len() != 1 {
+        return usage_error("`agent bench --init <dir>` needs a task id");
+    }
+    if init.is_none() && positional.len() != 2 {
+        return usage_error("`agent bench` needs a task id and a solution directory");
+    }
+    let Some(task) = yashy_driver::agent_bench::find(positional[0]) else {
+        return usage_error(&format!("unknown benchmark task `{}`", positional[0]));
+    };
+    let root = init.clone().unwrap_or_else(|| PathBuf::from(positional[1]));
+    if let Some(directory) = init {
+        if let Err(message) = yashy_driver::agent_bench::prepare(&task, &directory) {
+            eprintln!("error: {message}");
+            return exit_code(EXIT_USAGE);
+        }
+        println!("prepared {} in {}", task.id, directory.display());
+        return exit_code(EXIT_OK);
+    }
+    let cli = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("error: cannot find the running yashyc: {error}");
+            return exit_code(EXIT_INTERNAL);
+        }
+    };
+    let result = yashy_driver::agent_bench::score(&task, &root, &cli);
+    if json {
+        println!("{}", result.to_json().render());
+    } else {
+        for check in &result.checks {
+            println!(
+                "{}: {} ({})",
+                check.name,
+                if check.passed { "pass" } else { "FAIL" },
+                check.detail
+            );
+        }
+        println!(
+            "task {} {}: {} tokens, {} tool calls, {} refused, {} ms, trace {}",
+            result.task,
+            if result.passed { "passed" } else { "failed" },
+            result.tokens,
+            result.tool_calls,
+            result.refused,
+            result.wall_ms,
+            result.trace_hash
+        );
+    }
+    if result.passed {
+        exit_code(EXIT_OK)
+    } else {
+        exit_code(EXIT_COMPILE_ERROR)
+    }
+}
+
 fn agent_cmd(args: &[String]) -> ExitCode {
     let Some(subcommand) = args.first() else {
         return usage_error(
-            "`agent` needs a subcommand: `audit`, `policy`, `plan`, `approve` or `docs`",
+            "`agent` needs a subcommand: `audit`, `policy`, `plan`, `approve`, `docs` or `bench`",
         );
     };
+    if subcommand == "bench" {
+        return agent_bench_cmd(&args[1..]);
+    }
     let mut json = false;
     let mut root = PathBuf::from(".");
     let mut tree: Option<String> = None;
