@@ -41,7 +41,9 @@ pub const SLOT_NONE: i64 = 0;
 /// size the backend knows exactly.
 pub fn capture_size(kind: &TypeKind) -> u64 {
     match kind {
-        TypeKind::I64 | TypeKind::F64 | TypeKind::Bool | TypeKind::Str => 8,
+        TypeKind::I64 | TypeKind::F64 | TypeKind::Bool => 8,
+        // A `string` is now the 56-byte by-value header, not a pointer.
+        TypeKind::Str => 56,
         // A type the checker never lets a closure capture. The size is the
         // harmless one; the checker has already refused the program.
         _ => 8,

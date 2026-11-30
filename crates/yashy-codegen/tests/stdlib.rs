@@ -110,7 +110,7 @@ fn a_substring_is_owned_not_retained() {
          fn main() { take(\"hello\"); }",
     );
     assert!(
-        ir.contains("call i8* @yashy_str_slice(i8* "),
+        ir.contains("call void @yashy_str_slice_into(ptr "),
         "one runtime call builds the substring:\n{ir}"
     );
     assert!(
@@ -132,7 +132,7 @@ fn a_temporary_argument_to_a_user_function_is_released_after_the_call() {
         .find("call void @yashy_fn_show(")
         .unwrap_or_else(|| panic!("the user call is emitted:\n{ir}"));
     let release_at = ir
-        .find("call void @yashy_str_release(i8* ")
+        .find("call void @yashy_str_release_value(ptr ")
         .unwrap_or_else(|| panic!("the temporary is released:\n{ir}"));
     assert!(
         release_at > call_at,

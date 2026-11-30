@@ -226,7 +226,7 @@ fn a_captured_string_is_retained_by_the_environment() {
          return || -> string { return greeting; }; }",
     );
     assert!(
-        ir_text.contains("call i8* @yashy_str_retain(i8* %"),
+        ir_text.contains("call i8* @yashy_str_retain(ptr %"),
         "the environment retains the string it captured:\n{ir_text}"
     );
     assert!(

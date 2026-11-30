@@ -47,9 +47,9 @@ fn a_string_never_shared_across_threads_uses_the_plain_retain() {
     // Binding a literal retains it (a no-op for the static string, but the
     // call is the shape under test), and the scope exit releases it.
     let ir = emit("fn main() { let string s = \"a\"; print(s); }");
-    assert!(ir.contains("call i8* @yashy_str_retain(i8*"), "{ir}");
+    assert!(ir.contains("call i8* @yashy_str_retain(ptr"), "{ir}");
     assert!(!ir.contains("call i8* @yashy_str_retain_atomic("), "{ir}");
-    assert!(ir.contains("call void @yashy_str_release(i8*"), "{ir}");
+    assert!(ir.contains("call void @yashy_str_release_value(ptr"), "{ir}");
     assert!(!ir.contains("call void @yashy_str_release_atomic("), "{ir}");
 }
 
@@ -65,7 +65,7 @@ fn a_string_passed_to_spawn_uses_the_atomic_retain() {
            thread_join(h); \
          }",
     );
-    assert!(ir.contains("call i8* @yashy_str_retain_atomic(i8*"), "{ir}");
+    assert!(ir.contains("call i8* @yashy_str_retain_atomic(ptr"), "{ir}");
     assert!(!ir.contains("call i8* @yashy_str_retain("), "{ir}");
 }
 
@@ -83,8 +83,8 @@ fn a_program_with_a_spawn_uses_atomic_refcounts_everywhere() {
            print(s); \
          }",
     );
-    assert!(ir.contains("call i8* @yashy_str_retain_atomic(i8*"), "{ir}");
-    assert!(ir.contains("call void @yashy_str_release_atomic(i8*"), "{ir}");
+    assert!(ir.contains("call i8* @yashy_str_retain_atomic(ptr"), "{ir}");
+    assert!(ir.contains("call void @yashy_str_release_value_atomic(ptr"), "{ir}");
     assert!(!ir.contains("call i8* @yashy_str_retain("), "{ir}");
     assert!(!ir.contains("call void @yashy_str_release("), "{ir}");
 }
@@ -96,5 +96,5 @@ fn the_thread_entry_releases_its_argument_atomically() {
          fn main() { let string s = \"a\"; let int h = thread_spawn(work, s); thread_join(h); }",
     );
     // The synthesized entry drops the thread's own reference after the body.
-    assert!(ir.contains("call void @yashy_str_release_atomic(i8* %arg0_v)"), "{ir}");
+    assert!(ir.contains("call void @yashy_str_release_value_atomic(ptr "), "{ir}");
 }

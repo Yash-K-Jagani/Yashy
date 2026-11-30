@@ -295,9 +295,10 @@ fn emit_literal_test(ctx: &mut FnCtx<'_>, literal: &Literal, subject: &GenValue)
     let value = gen_literal(ctx, literal, &subject.ty);
     let is_match = ctx.tmp();
     if matches!(subject.ty, TypeKind::Str) {
+        let subject_slot = crate::strings::stage_str(ctx, &subject.value);
+        let value_slot = crate::strings::stage_str(ctx, &value.value);
         ctx.push(format!(
-            "{is_match} = call i1 @yashy_str_eq(i8* {}, i8* {})",
-            subject.value, value.value
+            "{is_match} = call i1 @yashy_str_eq(ptr {subject_slot}, ptr {value_slot})"
         ));
     } else if matches!(subject.ty, TypeKind::F64) {
         ctx.push(format!(

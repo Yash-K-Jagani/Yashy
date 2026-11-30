@@ -249,6 +249,15 @@ sites, stack slots, bytes per value, and cold-start milliseconds.
   baseline (9 samples, 1 warmup, 0 discarded). Both print `1288890`. The row is
   `benchmarks/baselines/sso-linux.bench` and the full host/flag record is in
   `docs/gates.md`; this is a wall-clock row, not an allocation-count claim.
+  *Closed for the by-value constructors 2026-11-30:* a `string` is now a
+  by-value `%yashy_str`; `from_i64`, `from_bool`, `from_char`, `concat`,
+  `append` and `slice` have `*_into` entry points that build short results in
+  the caller's stack slot with no allocation, pinned by a runtime test on the
+  header-allocation counter. The interleaved row
+  `benchmarks/baselines/sso-byvalue-linux.bench` measures 33.949 ms against
+  49.339 ms for the one-allocation layout (9 samples, 1 warmup, 0 discarded).
+  The remaining constructors, boxed map keys and `map[string]string`
+  values stay on the pointer path and are named exceptions in `docs/gates.md`.
 
 - [x] **Step 2: The layout is the optimisation.** Small-string inline storage,
   a map with one probe sequence and a documented load factor, and array growth

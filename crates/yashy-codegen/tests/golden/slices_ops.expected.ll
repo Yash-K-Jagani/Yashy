@@ -122,6 +122,17 @@ declare i8* @yashy_str_retain(i8*)
 declare void @yashy_str_release(i8*)
 declare i8* @yashy_str_retain_atomic(i8*)
 declare void @yashy_str_release_atomic(i8*)
+declare void @yashy_str_release_value(i8*)
+declare void @yashy_str_release_value_atomic(i8*)
+declare i8* @yashy_str_box(ptr)
+declare void @yashy_str_take(i8*, ptr)
+declare void @yashy_str_from_i64_into(ptr, i64)
+declare void @yashy_str_from_bool_into(ptr, i64)
+declare void @yashy_str_from_char_into(ptr, i8)
+declare void @yashy_str_concat_into(ptr, i8*, i8*)
+declare void @yashy_str_append_into(ptr, i8*, i8*)
+declare void @yashy_str_slice_into(ptr, i8*, i64, i64)
+declare i64 @yashy_str_header_allocations_now()
 declare i8* @yashy_env_new(i64, i64, i64)
 declare i8* @yashy_env_retain(i8*)
 declare void @yashy_env_release(i8*)
@@ -175,7 +186,11 @@ entry:
 %slot7 = alloca i64
 %slot8 = alloca i64
 %slot9 = alloca i64
-%slot10 = alloca { i8*, i64, i64 }
+%slot10 = alloca %yashy_str
+%slot11 = alloca %yashy_str
+%slot12 = alloca %yashy_str
+%slot13 = alloca %yashy_str
+%slot14 = alloca { i8*, i64, i64 }
 call void @yashy_runtime_init()
 call void @yashy_args_init(i32 %argc, i8** %argv)
 %t0 = mul i64 3, 8
@@ -253,13 +268,18 @@ bb6_fault:
 call void @yashy_panic_overflow(i8* @.str.0, i64 %t37, i64 %t38, i8* @.str.1, i64 10, i64 11)
 unreachable
 bb7_ok:
-%t42 = call i8* @yashy_str_from_i64(i64 %t40)
-call void @yashy_print_line_str(i8* %t42)
-call void @yashy_str_release(i8* %t42)
-call void @yashy_print_line_str(i8* @.str.2)
-%t43 = load { i8*, i64, i64 }, ptr %slot0
-store { i8*, i64, i64 } %t43, ptr %slot10
-call void @yashy_slice_free(ptr %slot10)
+call void @yashy_str_from_i64_into(ptr %slot10, i64 %t40)
+%t42 = load %yashy_str, ptr %slot10
+store %yashy_str %t42, ptr %slot11
+call void @yashy_print_line_str(ptr %slot11)
+store %yashy_str %t42, ptr %slot12
+call void @yashy_str_release_value(ptr %slot12)
+%t43 = load %yashy_str, ptr @.str.2
+store %yashy_str %t43, ptr %slot13
+call void @yashy_print_line_str(ptr %slot13)
+%t44 = load { i8*, i64, i64 }, ptr %slot0
+store { i8*, i64, i64 } %t44, ptr %slot14
+call void @yashy_slice_free(ptr %slot14)
 store { i8*, i64, i64 } zeroinitializer, ptr %slot0
 ret i32 0
 }

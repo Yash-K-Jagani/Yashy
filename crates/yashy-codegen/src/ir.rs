@@ -123,7 +123,7 @@ pub fn llvm_type_string(t: &TypeKind) -> String {
 /// the declarations, so the body only ever names them.
 pub fn repr_type(t: &TypeKind) -> String {
     match t {
-        TypeKind::Str => "i8*".to_string(),
+        TypeKind::Str => "%yashy_str".to_string(),
         TypeKind::Option(inner) => format!("{{ i8, {} }}", field_repr(&inner.kind)),
         TypeKind::Result(ok, err) => {
             format!(
@@ -214,13 +214,14 @@ pub fn size_of(kind: &TypeKind) -> u64 {
         | TypeKind::F64
         | TypeKind::CSize
         | TypeKind::CFloat(_)
-        | TypeKind::Str
         | TypeKind::Ptr(_)
         | TypeKind::CPtr(_)
         | TypeKind::Map(_, _)
         | TypeKind::Mutex
         | TypeKind::Task(_)
         | TypeKind::Channel(_) => 8,
+        // A `string` is the 56-byte header by value in slices and structs.
+        TypeKind::Str => 56,
         TypeKind::Slice(_) => 24,
         // The elements are laid out end to end and each is a whole number of
         // its own alignment, so the size is length times element size. The

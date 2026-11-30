@@ -480,6 +480,39 @@ fn the_inline_boundary_is_twenty_three_bytes() {
     }
 }
 
+/// A by-value `string` is built in the caller's storage. The `_into` entry
+/// point writes a short string without allocating a header, which is the last
+/// allocation the pointer ABI could not remove.
+#[test]
+fn a_short_string_builds_in_caller_storage_without_a_header_allocation() {
+    extern "C" {
+        fn yashy_str_from_i64_into(out: *mut YashyStr, value: i64);
+        fn yashy_str_header_allocations_here() -> i64;
+        fn yashy_str_release_value(s: *mut YashyStr);
+    }
+    unsafe {
+        let before = yashy_str_header_allocations_here();
+        let mut slot = std::mem::MaybeUninit::<YashyStr>::uninit();
+        let ptr = slot.as_mut_ptr();
+        yashy_str_from_i64_into(ptr, 12345);
+        assert_eq!(
+            yashy_str_header_allocations_here(),
+            before,
+            "a short string must not allocate a header"
+        );
+        let value = &*ptr;
+        assert_eq!(value.cap, yashy_runtime::YASHY_STR_INLINE);
+        assert_eq!(value.bytes(), value.inline_bytes.as_ptr());
+        assert_eq!(
+            CStr::from_ptr(value.bytes())
+                .to_str()
+                .expect("valid UTF-8"),
+            "12345"
+        );
+        yashy_str_release_value(ptr);
+    }
+}
+
 /// Growing an inline string past the boundary moves the bytes into a block of
 /// their own; the inline bytes cannot be reallocated in place.
 #[test]

@@ -122,6 +122,17 @@ declare i8* @yashy_str_retain(i8*)
 declare void @yashy_str_release(i8*)
 declare i8* @yashy_str_retain_atomic(i8*)
 declare void @yashy_str_release_atomic(i8*)
+declare void @yashy_str_release_value(i8*)
+declare void @yashy_str_release_value_atomic(i8*)
+declare i8* @yashy_str_box(ptr)
+declare void @yashy_str_take(i8*, ptr)
+declare void @yashy_str_from_i64_into(ptr, i64)
+declare void @yashy_str_from_bool_into(ptr, i64)
+declare void @yashy_str_from_char_into(ptr, i8)
+declare void @yashy_str_concat_into(ptr, i8*, i8*)
+declare void @yashy_str_append_into(ptr, i8*, i8*)
+declare void @yashy_str_slice_into(ptr, i8*, i64, i64)
+declare i64 @yashy_str_header_allocations_now()
 declare i8* @yashy_env_new(i64, i64, i64)
 declare i8* @yashy_env_retain(i8*)
 declare void @yashy_env_release(i8*)
@@ -173,17 +184,19 @@ store i64 %arg0, ptr %slot0
 %t1 = icmp slt i64 %t0, 0
 br i1 %t1, label %bb0_then, label %bb1_else
 bb0_then:
+%t2 = load %yashy_str, ptr @.str.0
+%t3 = load %yashy_str, ptr @.str.1
 br label %bb3_fault
 bb3_fault:
-call void @yashy_panic(i8* @.str.0, i8* @.str.1, i64 12, i64 9)
+call void @yashy_panic(%yashy_str %t2, %yashy_str %t3, i64 12, i64 9)
 unreachable
 bb4_after_panic:
 br label %bb2_merge
 bb1_else:
 br label %bb2_merge
 bb2_merge:
-%t2 = load i64, ptr %slot0
-ret i64 %t2
+%t4 = load i64, ptr %slot0
+ret i64 %t4
 }
 define i64 @yashy_fn_pick({ i8, i64 } %arg0) {
 entry:
@@ -191,54 +204,70 @@ entry:
 %slot1 = alloca i64
 %slot2 = alloca i64
 store { i8, i64 } %arg0, ptr %slot0
-%t3 = load { i8, i64 }, ptr %slot0
-%t4 = extractvalue { i8, i64 } %t3, 0
-%t5 = icmp eq i8 %t4, 0
-br i1 %t5, label %bb1_arm, label %bb4_test
+%t5 = load { i8, i64 }, ptr %slot0
+%t6 = extractvalue { i8, i64 } %t5, 0
+%t7 = icmp eq i8 %t6, 0
+br i1 %t7, label %bb1_arm, label %bb4_test
 bb4_test:
-%t6 = extractvalue { i8, i64 } %t3, 0
-%t7 = icmp eq i8 %t6, 1
-br i1 %t7, label %bb2_arm, label %bb0_result
+%t8 = extractvalue { i8, i64 } %t5, 0
+%t9 = icmp eq i8 %t8, 1
+br i1 %t9, label %bb2_arm, label %bb0_result
 bb1_arm:
+%t10 = load %yashy_str, ptr @.str.2
+%t11 = load %yashy_str, ptr @.str.1
 br label %bb5_fault
 bb5_fault:
-call void @yashy_panic(i8* @.str.2, i8* @.str.1, i64 19, i64 21)
+call void @yashy_panic(%yashy_str %t10, %yashy_str %t11, i64 19, i64 21)
 unreachable
 bb6_after_panic:
 store i64 undef, ptr %slot1
 br label %bb0_result
 bb2_arm:
-%t8 = extractvalue { i8, i64 } %t3, 1
-store i64 %t8, ptr %slot2
-%t9 = load i64, ptr %slot2
-store i64 %t9, ptr %slot1
+%t12 = extractvalue { i8, i64 } %t5, 1
+store i64 %t12, ptr %slot2
+%t13 = load i64, ptr %slot2
+store i64 %t13, ptr %slot1
 br label %bb0_result
 bb0_result:
-%t10 = load i64, ptr %slot1
-ret i64 %t10
+%t14 = load i64, ptr %slot1
+ret i64 %t14
 }
 define i64 @yashy_fn_always() {
 entry:
+%t15 = load %yashy_str, ptr @.str.3
+%t16 = load %yashy_str, ptr @.str.1
 br label %bb0_fault
 bb0_fault:
-call void @yashy_panic(i8* @.str.3, i8* @.str.1, i64 27, i64 5)
+call void @yashy_panic(%yashy_str %t15, %yashy_str %t16, i64 27, i64 5)
 unreachable
 bb1_after_panic:
 ret i64 0
 }
 define i32 @main(i32 %argc, i8** %argv) {
 entry:
+%slot0 = alloca %yashy_str
+%slot1 = alloca %yashy_str
+%slot2 = alloca %yashy_str
+%slot3 = alloca %yashy_str
+%slot4 = alloca %yashy_str
+%slot5 = alloca %yashy_str
 call void @yashy_runtime_init()
 call void @yashy_args_init(i32 %argc, i8** %argv)
-%t11 = call i64 @yashy_fn_checked(i64 3)
-%t12 = call i8* @yashy_str_from_i64(i64 %t11)
-call void @yashy_print_line_str(i8* %t12)
-call void @yashy_str_release(i8* %t12)
-%t13 = insertvalue { i8, i64 } undef, i8 1, 0
-%t14 = insertvalue { i8, i64 } %t13, i64 4, 1
-%t15 = call i64 @yashy_fn_pick({ i8, i64 } %t14)
-%t16 = call i8* @yashy_str_from_i64(i64 %t15)
-call void @yashy_print_line_str(i8* %t16)
-call void @yashy_str_release(i8* %t16)
+%t17 = call i64 @yashy_fn_checked(i64 3)
+call void @yashy_str_from_i64_into(ptr %slot0, i64 %t17)
+%t18 = load %yashy_str, ptr %slot0
+store %yashy_str %t18, ptr %slot1
+call void @yashy_print_line_str(ptr %slot1)
+store %yashy_str %t18, ptr %slot2
+call void @yashy_str_release_value(ptr %slot2)
+%t19 = insertvalue { i8, i64 } undef, i8 1, 0
+%t20 = insertvalue { i8, i64 } %t19, i64 4, 1
+%t21 = call i64 @yashy_fn_pick({ i8, i64 } %t20)
+call void @yashy_str_from_i64_into(ptr %slot3, i64 %t21)
+%t22 = load %yashy_str, ptr %slot3
+store %yashy_str %t22, ptr %slot4
+call void @yashy_print_line_str(ptr %slot4)
+store %yashy_str %t22, ptr %slot5
+call void @yashy_str_release_value(ptr %slot5)
 ret i32 0
 }

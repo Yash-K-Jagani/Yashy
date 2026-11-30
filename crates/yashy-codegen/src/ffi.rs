@@ -64,19 +64,14 @@ pub fn gen_ffi_call(
             Some(TypeKind::CPtr(_))
         ) || (decl.variadic && index >= decl.params.len());
         if matches!(arg.ty, TypeKind::Str) && is_c_string_parameter {
+            let slot = crate::strings::stage_str(ctx, &arg.value);
             let data = ctx.tmp();
             if unsafe_call {
                 // Lend, do not copy. C may keep this pointer, so the string
                 // that owns it is deliberately not released below.
-                ctx.push(format!(
-                    "{data} = call i8* @yashy_str_ptr(i8* {})",
-                    arg.value
-                ));
+                ctx.push(format!("{data} = call i8* @yashy_str_ptr(ptr {slot})"));
             } else {
-                ctx.push(format!(
-                    "{data} = call i8* @yashy_str_cstr(i8* {})",
-                    arg.value
-                ));
+                ctx.push(format!("{data} = call i8* @yashy_str_cstr(ptr {slot})"));
                 copies.push(data.clone());
                 consumed.push(arg.value.clone());
             }

@@ -811,9 +811,27 @@ claimed green here.
   `yashyc 1.0.0`, target `x86_64-unknown-linux-gnu`, host clang 18.1.8 on an
   Intel i5-13420H, 1 warmup and 9 timed iterations. That is a ~42% drop in
   wall-clock on this host, from removing the byte buffer for short strings; the
-  header itself is still allocated, so this is **not** a zero-allocation claim.
-  `--json` and the saved baseline both carry `compare_median_ms`. A Windows row
-  and the zero-allocation value ABI remain owed.
+  header itself is still allocated, so that row is **not** a zero-allocation
+  claim. `--json` and the saved baseline both carry `compare_median_ms`.
+  A Windows row remains external.
+
+- **By-value short strings** — **measured 2026-11-30 (Linux only).** A string is
+  now a `%yashy_str` value; short results are built directly in the caller's
+  entry-block slot by the `*_into` constructors, so they allocate nothing at
+  all. The runtime keeps its C pointer API: generated calls stage a value in a
+  slot, and heap strings share their count in the eight bytes before the data
+  so a by-value copy cannot double free. `benchmarks/baselines/sso-byvalue-linux.bench`
+  records the interleaved A/B against commit `ebf89a6` (one-allocation inline
+  layout): candidate median **33.949 ms**, p95 34.893 ms, 9 samples, 0
+  discarded; baseline median **49.339 ms**, same host/flags as the row above,
+  both binaries print `1288890`. That is a ~31% drop on this host. Runtime tests
+  prove a short `from_i64` does not move the header-allocation counter and that
+  a long copied string is freed once; the full runtime suite, examples 4/4,
+  tutorial 2/2, codegen goldens and a real `build` + `run` of `examples/hello`
+  and `examples/json-report` pass. Exceptions, not omissions: `from_f64` and
+  the normalization/pad/replace constructors still allocate a header; captured
+  string keys passed to a map are boxed per call; `map[string]string` values stay pointer-shaped.
+  Windows and the 1M-key map row stay external.
 
 - **Remaining Phase 11A tasks** — **owed as of 2026-11-26**, tracked in
   `docs/superpowers/plans/2026-11-15-phase-11a-representation.md`: a used niche
@@ -823,10 +841,10 @@ claimed green here.
   untracked `yashy_os_*` half of the interface owns C-local buffers while the
   tracked `yashy_alloc`/`yashy_free` owns program blocks; the trait, size
   classes and the stack-promoted view ship (Task 4),
-  the zero-allocation small-string *value* representation and the 1M-key map
-  row (Task 5: the header now carries 24 bytes of inline storage, so a string
-  of 23 bytes or fewer is one allocation instead of two; removing the last
-  allocation needs the by-value `string` ABI, which is still owed),
+  the 1M-key map row (Task 5: the header carries 24 bytes of inline storage and
+  a `string` is now a by-value `%yashy_str`, so a short string built by an
+  `*_into` constructor allocates nothing; the 1M-key map row and the remaining
+  constructors still need their own slices),
   and the two-OS startup gate (Task 6). What shipped is recorded in the plan's
   closing notes and the dated rows above; no owed item is silently dropped.
 
@@ -836,12 +854,13 @@ Every checkbox in the active plans now has a closing note naming its condition.
 The following groups remain unimplemented and are tracked in those plans, not
 dropped:
 
-- Phase 11A: the by-value inline-string ABI (a short string's bytes now live in
-  its 56-byte header, so it is one allocation instead of two; it still allocates
-  that header), 1M-key map row, three-feature re-measurement,
-  two-OS startup gate, and real runtime size classes (the report's `size_class`
-  is a display bucket, not the allocator's own). Recursion-depth accounting now
-  ships as `E1202`, and the allocator-interface audit closed 2026-11-29.
+- Phase 11A: the remaining by-value constructors (`from_f64`, normalization,
+  pad/replace), boxed closure captures and `map[string]string` values, the
+  1M-key map row, three-feature re-measurement, two-OS startup gate, and real
+  runtime size classes (the report's `size_class` is a display bucket, not the
+  allocator's own). Short strings built by `*_into` constructors now allocate
+  nothing; recursion-depth accounting ships as `E1202`, and the
+  allocator-interface audit closed 2026-11-29.
 - Phase 11B: LLVM pass-level vector IR assertions, loop-check hoisting,
   interleaved two-OS benchmark rows, bounds/SROA/GVN/loop passes, PGO profile,
   ThinLTO/BOLT, per-module incremental link, distributed cache, opt-report v2.

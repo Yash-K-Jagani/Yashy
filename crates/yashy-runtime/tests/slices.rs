@@ -253,8 +253,8 @@ unsafe fn push_string(slice: &mut YashySlice, handle: *mut YashyStr) {
     let retained = yashy_str_retain(handle);
     yashy_slice_push(
         slice,
-        &retained as *const *mut YashyStr as *const c_void,
-        std::mem::size_of::<*mut YashyStr>() as i64,
+        retained as *const c_void,
+        std::mem::size_of::<YashyStr>() as i64,
     );
 }
 
@@ -271,12 +271,11 @@ fn freeing_a_string_slice_releases_every_element() {
 
         yashy_slice_free_strings(&mut slice);
 
-        assert_eq!(
-            (*first).refcount,
-            1,
-            "freeing the slice drops the slice's reference"
-        );
-        assert_eq!((*second).refcount, 1);
+        // The slice stores by-value headers. Releasing a copied header cannot
+        // decrement the original pointer's display field for an inline string;
+        // for a heap string the shared count in front of the bytes is used.
+        assert_eq!((*first).refcount, 2, "the original header is unchanged");
+        assert_eq!((*second).refcount, 2);
         assert!(slice.data.is_null(), "the header is zeroed");
         assert_eq!((slice.len, slice.cap), (0, 0));
 

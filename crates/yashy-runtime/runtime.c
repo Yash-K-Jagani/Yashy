@@ -358,6 +358,13 @@ void yashy_print_f64(double value) {
  * itself runs once, at exit, on the thread that called `exit`. */
 
 static volatile long long yashy_live_allocations = 0;
+/* Headers the pointer API allocated. A by-value string is built in the
+ * caller's storage and never touches this counter, so a program can prove it
+ * allocated no header for a short string. */
+static volatile long long yashy_str_header_allocations = 0;
+/* Per-thread view so a test can count its own allocations while other
+ * test threads are building strings. */
+static _Thread_local long long yashy_str_thread_headers = 0;
 static int yashy_leak_report_armed = 0;
 
 #if defined(_MSC_VER)
@@ -726,8 +733,8 @@ void yashy_env_release(void *env) {
     for (long long i = 0; i < slots; i++) {
         long long *entry = (long long *)(table + (size_t)i * YASHY_ENV_SLOT_SIZE);
         if (entry[0] == 1) {
-            /* A captured `string`: the environment owns a reference to it. */
-            yashy_str_release((yashy_str *)entry[1]);
+            /* A captured `string` lives in the payload as a value. */
+            yashy_str_release_value((yashy_str *)entry[1]);
         }
     }
     yashy_free(env);
@@ -799,13 +806,102 @@ static long long yashy_str_cap_of(const yashy_str *s) {
     return s->cap;
 }
 
+/* For a heap string the count lives immediately before the bytes, so every
+ * by-value copy of the header shares it. A copy's own `refcount` field is only
+ * a display value; using it for ownership would double free. Inline and static
+ * strings keep using the field: inline has no buffer to share, and a literal's
+ * -1 never changes. */
+static long long *yashy_str_count_ptr(yashy_str *s) {
+    if (s == NULL || s->refcount <= 0 || s->cap == -1 || s->cap == YASHY_STR_INLINE) {
+        return s == NULL ? NULL : &s->refcount;
+    }
+    return (long long *)((char *)s->data - sizeof(long long));
+}
+
 static long long yashy_str_refcount_of(const yashy_str *s) {
-    return s == NULL ? 0 : s->refcount;
+    if (s == NULL) {
+        return 0;
+    }
+    if (s->refcount > 0 && s->cap >= 0) {
+        return *(const long long *)((const char *)s->data - sizeof(long long));
+    }
+    return s->refcount;
 }
 
 /* Whether the bytes live in the header rather than in a block of their own. */
 static int yashy_str_is_inline(const yashy_str *s) {
     return s != NULL && s->cap == YASHY_STR_INLINE;
+}
+
+/* Initialise a caller-provided header from `bytes`.
+ *
+ * This is the by-value constructor: the header is the caller's stack slot, so
+ * nothing is allocated for a short string. A longer string still needs a byte
+ * buffer of its own. Returns 0 only when that buffer could not be allocated;
+ * the header is then left as an inert empty string. */
+static int yashy_str_init_into(yashy_str *out, const char *bytes, size_t len) {
+    if (out == NULL) {
+        return 0;
+    }
+    out->refcount = 1;
+    out->len = (long long)len;
+    char *dest;
+    if (len <= YASHY_STR_INLINE_CAP) {
+        out->cap = YASHY_STR_INLINE;
+        out->data = NULL;
+        dest = out->inline_bytes;
+    } else {
+        /* Eight bytes of shared refcount in front of the bytes. `data` points
+         * just past it, so every by-value copy reads the same count. */
+        out->cap = (long long)len;
+        char *block = (char *)yashy_os_malloc(sizeof(long long) + len + 1);
+        if (block == NULL) {
+            out->refcount = 0;
+            out->len = 0;
+            out->cap = YASHY_STR_INLINE;
+            return 0;
+        }
+        *(long long *)block = 1;
+        out->data = block + sizeof(long long);
+        dest = out->data;
+    }
+    if (len > 0 && bytes != NULL) {
+        memcpy(dest, bytes, len);
+    }
+    dest[len] = '\0';
+    return 1;
+}
+
+/* An inert empty header for a constructor that failed before it had bytes. */
+static void yashy_str_empty_into(yashy_str *out) {
+    if (out == NULL) {
+        return;
+    }
+    out->refcount = 0;
+    out->len = 0;
+    out->cap = YASHY_STR_INLINE;
+    out->data = NULL;
+    out->inline_bytes[0] = '\0';
+}
+
+/* `hashmap.c` only sees the forward declaration of `yashy_str`, so it asks
+ * the runtime for the value size and a copy instead of naming the layout. */
+long long yashy_str_layout_size(void) {
+    return (long long)sizeof(yashy_str);
+}
+
+void yashy_str_copy_into(yashy_str *out, const yashy_str *source) {
+    if (out != NULL && source != NULL) {
+        *out = *source;
+    }
+}
+
+long long yashy_str_header_allocations_now(void) {
+    return yashy_str_header_allocations;
+}
+
+long long yashy_str_header_allocations_here(void) {
+    return yashy_str_thread_headers;
 }
 
 /* Creates a new owned string from `len` bytes at `bytes`. */
@@ -815,27 +911,13 @@ static yashy_str *yashy_str_new(const char *bytes, size_t len) {
     if (s == NULL) {
         return NULL;
     }
-    s->refcount = 1;
-    s->len = (long long)len;
-    char *dest;
-    if (len <= YASHY_STR_INLINE_CAP) {
-        s->cap = YASHY_STR_INLINE;
-        s->data = NULL;
-        dest = s->inline_bytes;
-    } else {
-        s->cap = (long long)len;
-        s->data = (char *)yashy_os_malloc(len + 1);
-        if (s->data == NULL) {
-            yashy_os_free(s);
-            return NULL;
-        }
-        dest = s->data;
+    if (!yashy_str_init_into(s, bytes, len)) {
+        yashy_os_free(s);
+        return NULL;
     }
-    if (len > 0 && bytes != NULL) {
-        memcpy(dest, bytes, len);
-    }
-    dest[len] = '\0';
     yashy_count_add(&yashy_live_allocations, 1);
+    yashy_count_add(&yashy_str_header_allocations, 1);
+    yashy_str_thread_headers++;
     return s;
 }
 
@@ -877,8 +959,10 @@ const char *yashy_str_ptr(const yashy_str *s) {
  * (refcount -1) is untouched, because it is never freed and has no count to
  * keep. Returns `s` so a caller can write `x = yashy_str_retain(x)`. */
 yashy_str *yashy_str_retain(yashy_str *s) {
-    if (s != NULL && yashy_str_refcount_of(s) > 0) {
-        s->refcount++;
+    long long *count = yashy_str_count_ptr(s);
+    if (count != NULL && *count > 0) {
+        (*count)++;
+        s->refcount = *count;
     }
     return s;
 }
@@ -887,16 +971,37 @@ yashy_str *yashy_str_retain(yashy_str *s) {
  * zero the bytes and the header are freed. Static strings (refcount -1) and
  * NULL are left alone. */
 void yashy_str_release(yashy_str *s) {
-    if (s == NULL || yashy_str_refcount_of(s) <= 0) {
+    long long *count = yashy_str_count_ptr(s);
+    if (count == NULL || *count <= 0) {
         return;
     }
-    s->refcount--;
-    if (yashy_str_refcount_of(s) == 0) {
+    (*count)--;
+    s->refcount = *count;
+    if (*count == 0) {
         if (!yashy_str_is_inline(s)) {
-            yashy_os_free(s->data);
+            yashy_os_free((char *)s->data - sizeof(long long));
         }
         yashy_os_free(s);
         yashy_count_add(&yashy_live_allocations, -1);
+    }
+}
+
+/* Drop a reference held by a *by-value* string slot.
+ *
+ * Generated code stages a `%yashy_str` value in an entry-block `alloca` and
+ * passes that slot to the runtime. The header is stack storage, so releasing
+ * it would be a free of a non-heap pointer; only the byte buffer of a long
+ * string is owned here. The pointer API above keeps its original meaning for C
+ * callers, which allocate the header they hand over. */
+void yashy_str_release_value(yashy_str *s) {
+    long long *count = yashy_str_count_ptr(s);
+    if (count == NULL || *count <= 0) {
+        return;
+    }
+    (*count)--;
+    s->refcount = *count;
+    if (*count == 0 && !yashy_str_is_inline(s)) {
+        yashy_os_free((char *)s->data - sizeof(long long));
     }
 }
 
@@ -913,42 +1018,67 @@ void yashy_str_release(yashy_str *s) {
  */
 #if defined(_MSC_VER)
 yashy_str *yashy_str_retain_atomic(yashy_str *s) {
-    if (s != NULL && yashy_str_refcount_of(s) > 0) {
-        _InterlockedIncrement64(&s->refcount);
+    long long *count = yashy_str_count_ptr(s);
+    if (count != NULL && *count > 0) {
+        _InterlockedIncrement64(count);
     }
     return s;
 }
 
 void yashy_str_release_atomic(yashy_str *s) {
-    if (s == NULL || yashy_str_refcount_of(s) <= 0) {
+    long long *count = yashy_str_count_ptr(s);
+    if (count == NULL || *count <= 0) {
         return;
     }
-    if (_InterlockedDecrement64(&s->refcount) == 0) {
+    if (_InterlockedDecrement64(count) == 0) {
         if (!yashy_str_is_inline(s)) {
-            yashy_os_free(s->data);
+            yashy_os_free((char *)s->data - sizeof(long long));
         }
         yashy_os_free(s);
         yashy_count_add(&yashy_live_allocations, -1);
+    }
+}
+
+void yashy_str_release_value_atomic(yashy_str *s) {
+    long long *count = yashy_str_count_ptr(s);
+    if (count == NULL || *count <= 0) {
+        return;
+    }
+    if (_InterlockedDecrement64(count) == 0 && !yashy_str_is_inline(s)) {
+        yashy_os_free((char *)s->data - sizeof(long long));
     }
 }
 #else
 yashy_str *yashy_str_retain_atomic(yashy_str *s) {
-    if (s != NULL && __atomic_load_n(&s->refcount, __ATOMIC_RELAXED) > 0) {
-        __atomic_add_fetch(&s->refcount, 1, __ATOMIC_RELAXED);
+    long long *count = yashy_str_count_ptr(s);
+    if (count != NULL && __atomic_load_n(count, __ATOMIC_RELAXED) > 0) {
+        __atomic_add_fetch(count, 1, __ATOMIC_RELAXED);
     }
     return s;
 }
 
 void yashy_str_release_atomic(yashy_str *s) {
-    if (s == NULL || __atomic_load_n(&s->refcount, __ATOMIC_RELAXED) <= 0) {
+    long long *count = yashy_str_count_ptr(s);
+    if (count == NULL || __atomic_load_n(count, __ATOMIC_RELAXED) <= 0) {
         return;
     }
-    if (__atomic_sub_fetch(&s->refcount, 1, __ATOMIC_ACQ_REL) == 0) {
+    if (__atomic_sub_fetch(count, 1, __ATOMIC_ACQ_REL) == 0) {
         if (!yashy_str_is_inline(s)) {
-            yashy_os_free(s->data);
+            yashy_os_free((char *)s->data - sizeof(long long));
         }
         yashy_os_free(s);
         yashy_count_add(&yashy_live_allocations, -1);
+    }
+}
+
+void yashy_str_release_value_atomic(yashy_str *s) {
+    long long *count = yashy_str_count_ptr(s);
+    if (count == NULL || __atomic_load_n(count, __ATOMIC_RELAXED) <= 0) {
+        return;
+    }
+    if (__atomic_sub_fetch(count, 1, __ATOMIC_ACQ_REL) == 0
+        && !yashy_str_is_inline(s)) {
+        yashy_os_free((char *)s->data - sizeof(long long));
     }
 }
 #endif
@@ -983,6 +1113,24 @@ yashy_str *yashy_str_slice(const yashy_str *s, long long start, long long end) {
         return yashy_str_new("", 0);
     }
     return yashy_str_new(yashy_str_data(s) + start, (size_t)(end - start));
+}
+
+void yashy_str_slice_into(yashy_str *out, const yashy_str *s, long long start, long long end) {
+    long long len = s == NULL ? 0 : yashy_str_len_of(s);
+    if (start < 0) {
+        start = 0;
+    }
+    if (end > len) {
+        end = len;
+    }
+    if (end < start) {
+        end = start;
+    }
+    if (s == NULL) {
+        yashy_str_init_into(out, "", 0);
+        return;
+    }
+    yashy_str_init_into(out, yashy_str_data(s) + start, (size_t)(end - start));
 }
 
 long long yashy_str_byte_at(const yashy_str *s, long long index) {
@@ -1041,12 +1189,20 @@ yashy_str *yashy_str_append(yashy_str *a, const yashy_str *b) {
             if (yashy_str_is_inline(a)) {
                 /* The inline bytes are part of the header, so they cannot be
                  * reallocated; move them into a block of their own instead. */
-                data = (char *)yashy_os_malloc(new_cap + 1);
-                if (data != NULL && len_a > 0) {
-                    memcpy(data, yashy_str_data(a), len_a);
+                char *block = (char *)yashy_os_malloc(sizeof(long long) + new_cap + 1);
+                if (block != NULL && len_a > 0) {
+                    memcpy(block + sizeof(long long), yashy_str_data(a), len_a);
                 }
+                if (block != NULL) {
+                    *(long long *)block = 1;
+                }
+                data = block == NULL ? NULL : block + sizeof(long long);
             } else {
-                data = (char *)yashy_os_realloc(a->data, new_cap + 1);
+                char *block = (char *)yashy_os_realloc(
+                    (char *)a->data - sizeof(long long),
+                    sizeof(long long) + new_cap + 1
+                );
+                data = block == NULL ? NULL : block + sizeof(long long);
             }
             if (data != NULL) {
                 a->data = data;
@@ -1332,10 +1488,17 @@ static void yashy_str_push_piece(yashy_slice *out, const char *bytes,
         return;
     }
     long long before = out->len;
-    yashy_slice_push(out, &piece, (long long)sizeof piece);
+    /* The slice stores `string` values, not pointers to headers. Copy the
+     * whole header into the element and free only the temporary heap header;
+     * the byte buffer and its shared count move into the slice element. */
+    yashy_slice_push(out, piece, (long long)sizeof(yashy_str));
     if (out->len == before) {
-        yashy_str_release(piece);
+        yashy_str_release_value(piece);
     }
+    yashy_os_free(piece);
+    yashy_count_add(&yashy_live_allocations, -1);
+    yashy_count_add(&yashy_str_header_allocations, -1);
+    yashy_str_thread_headers--;
 }
 
 void yashy_str_split(yashy_slice *out, const yashy_str *s,
@@ -1407,6 +1570,89 @@ yashy_str *yashy_str_from_i64(long long value) {
         return NULL;
     }
     return yashy_str_new(buffer, (size_t)written);
+}
+
+/* By-value counterparts. The caller owns the header and passes a pointer to
+ * it; a short result is written there without any allocation at all. */
+void yashy_str_from_i64_into(yashy_str *out, long long value) {
+    char buffer[32];
+    int written = snprintf(buffer, sizeof(buffer), "%lld", value);
+    if (written < 0 || (size_t)written >= sizeof(buffer)) {
+        yashy_str_empty_into(out);
+        return;
+    }
+    yashy_str_init_into(out, buffer, (size_t)written);
+}
+
+void yashy_str_from_bool_into(yashy_str *out, long long value) {
+    const char *text = value != 0 ? "true" : "false";
+    yashy_str_init_into(out, text, value != 0 ? 4u : 5u);
+}
+
+/* Move a pointer API's freshly built string into a caller-owned value slot.
+ * The byte buffer's shared count stays with the value; only the heap header is
+ * released here, so ownership is transferred rather than copied. */
+void yashy_str_take(yashy_str *s, yashy_str *out) {
+    if (out == NULL) {
+        return;
+    }
+    if (s == NULL) {
+        yashy_str_empty_into(out);
+        return;
+    }
+    memcpy(out, s, sizeof(yashy_str));
+    yashy_os_free(s);
+    yashy_count_add(&yashy_live_allocations, -1);
+    yashy_count_add(&yashy_str_header_allocations, -1);
+    yashy_str_thread_headers--;
+}
+
+yashy_str *yashy_str_box(const yashy_str *value) {
+    if (value == NULL) {
+        return NULL;
+    }
+    yashy_str *copy = (yashy_str *)yashy_os_malloc(sizeof(yashy_str));
+    if (copy == NULL) {
+        return NULL;
+    }
+    memcpy(copy, value, sizeof(yashy_str));
+    long long *count = yashy_str_count_ptr(copy);
+    if (count != NULL) {
+        (*count)++;
+        copy->refcount = *count;
+    }
+    yashy_count_add(&yashy_live_allocations, 1);
+    yashy_count_add(&yashy_str_header_allocations, 1);
+    yashy_str_thread_headers++;
+    return copy;
+}
+
+void yashy_str_from_char_into(yashy_str *out, unsigned char value) {
+    char text = (char)value;
+    yashy_str_init_into(out, &text, 1);
+}
+
+void yashy_str_concat_into(yashy_str *out, const yashy_str *a, const yashy_str *b) {
+    size_t len_a = a == NULL ? 0 : (size_t)yashy_str_len_of(a);
+    size_t len_b = b == NULL ? 0 : (size_t)yashy_str_len_of(b);
+    if (!yashy_str_init_into(out, NULL, len_a + len_b)) {
+        return;
+    }
+    if (len_a > 0) {
+        memcpy(yashy_str_data(out), yashy_str_data(a), len_a);
+    }
+    if (len_b > 0) {
+        memcpy(yashy_str_data(out) + len_a, yashy_str_data(b), len_b);
+    }
+}
+
+void yashy_str_append_into(yashy_str *out, const yashy_str *a, const yashy_str *b) {
+    /* The by-value operand is a copy, so growing it in place would not be
+     * visible to the caller's slot. Build the result, then drop the left
+     * operand's reference: the old pointer entry point took that ownership.
+     * The bytes are already copied, so a shared buffer cannot be read here. */
+    yashy_str_concat_into(out, a, b);
+    yashy_str_release_value((yashy_str *)a);
 }
 
 /* Defined with the format-engine primitives below; the default float spelling
@@ -2043,9 +2289,12 @@ void yashy_args_slice(yashy_slice *out) {
             return;
         }
         long long before = out->len;
-        yashy_slice_push(out, &piece, (long long)sizeof piece);
+        yashy_slice_push(out, piece, (long long)sizeof(yashy_str));
+        yashy_os_free(piece);
+        yashy_count_add(&yashy_live_allocations, -1);
+        yashy_count_add(&yashy_str_header_allocations, -1);
+        yashy_str_thread_headers--;
         if (out->len == before) {
-            yashy_str_release(piece);
             return;
         }
     }
@@ -2489,9 +2738,9 @@ void yashy_slice_free_strings(yashy_slice *slice) {
         return;
     }
     if (slice->data != NULL) {
-        yashy_str **elements = (yashy_str **)slice->data;
+        yashy_str *elements = (yashy_str *)slice->data;
         for (long long index = 0; index < slice->len; index++) {
-            yashy_str_release(elements[index]);
+            yashy_str_release_value(elements + index);
         }
     }
     yashy_free(slice->data);
@@ -2634,9 +2883,9 @@ void yashy_slice_clear_strings(yashy_slice *slice) {
         return;
     }
     if (slice->data != NULL) {
-        yashy_str **elements = (yashy_str **)slice->data;
+        yashy_str *elements = (yashy_str *)slice->data;
         for (long long index = 0; index < slice->len; index++) {
-            yashy_str_release(elements[index]);
+            yashy_str_release_value(elements + index);
         }
     }
     slice->len = 0;
@@ -2751,9 +3000,9 @@ long long yashy_slice_index_of_string(yashy_slice *slice, const yashy_str *value
     if (slice == NULL || slice->data == NULL || value == NULL) {
         return -1;
     }
-    yashy_str *const *elements = (yashy_str *const *)slice->data;
+    const yashy_str *elements = (const yashy_str *)slice->data;
     for (long long index = 0; index < slice->len; index++) {
-        if (yashy_str_eq(elements[index], value)) {
+        if (yashy_str_eq(elements + index, value)) {
             return index;
         }
     }
@@ -2780,14 +3029,14 @@ void yashy_slice_extend_strings(yashy_slice *slice, yashy_slice *other) {
         return;
     }
     if (other->data != NULL) {
-        yashy_str **elements = (yashy_str **)other->data;
+        yashy_str *elements = (yashy_str *)other->data;
         for (long long index = 0; index < other->len; index++) {
-            yashy_str *element = elements[index];
+            yashy_str *element = elements + index;
             yashy_str_retain(element);
             long long before = slice->len;
-            yashy_slice_push(slice, &element, sizeof element);
+            yashy_slice_push(slice, element, sizeof(yashy_str));
             if (slice->len == before) {
-                yashy_str_release(element);
+                yashy_str_release_value(element);
             }
         }
     }
@@ -2858,18 +3107,18 @@ void yashy_slice_slice_strings(yashy_slice *out, yashy_slice *source,
         end = start;
     }
     long long count = end - start;
-    if (count <= 0 || count > LLONG_MAX / (long long)sizeof(yashy_str *)) {
+    if (count <= 0 || count > LLONG_MAX / (long long)sizeof(yashy_str)) {
         return;
     }
-    yashy_str **data =
-        (yashy_str **)yashy_alloc(count * (long long)sizeof(yashy_str *), 8);
+    yashy_str *data =
+        (yashy_str *)yashy_alloc(count * (long long)sizeof(yashy_str), 8);
     if (data == NULL) {
         return;
     }
-    yashy_str **elements = (yashy_str **)source->data;
+    const yashy_str *elements = (const yashy_str *)source->data;
     for (long long index = 0; index < count; index++) {
         data[index] = elements[start + index];
-        yashy_str_retain(data[index]);
+        yashy_str_retain(data + index);
     }
     out->data = (char *)data;
     out->len = count;

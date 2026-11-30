@@ -122,6 +122,17 @@ declare i8* @yashy_str_retain(i8*)
 declare void @yashy_str_release(i8*)
 declare i8* @yashy_str_retain_atomic(i8*)
 declare void @yashy_str_release_atomic(i8*)
+declare void @yashy_str_release_value(i8*)
+declare void @yashy_str_release_value_atomic(i8*)
+declare i8* @yashy_str_box(ptr)
+declare void @yashy_str_take(i8*, ptr)
+declare void @yashy_str_from_i64_into(ptr, i64)
+declare void @yashy_str_from_bool_into(ptr, i64)
+declare void @yashy_str_from_char_into(ptr, i8)
+declare void @yashy_str_concat_into(ptr, i8*, i8*)
+declare void @yashy_str_append_into(ptr, i8*, i8*)
+declare void @yashy_str_slice_into(ptr, i8*, i64, i64)
+declare i64 @yashy_str_header_allocations_now()
 declare i8* @yashy_env_new(i64, i64, i64)
 declare i8* @yashy_env_retain(i8*)
 declare void @yashy_env_release(i8*)
@@ -164,6 +175,8 @@ declare void @yashy_capability_init(i8*)
 entry:
 %slot0 = alloca i8
 %slot1 = alloca i8
+%slot2 = alloca %yashy_str
+%slot3 = alloca %yashy_str
 store i8 0, ptr %slot0
 store i8 255, ptr %slot1
 %t0 = load i8, ptr %slot0
@@ -171,16 +184,20 @@ store i8 255, ptr %slot1
 %t2 = icmp ult i8 %t0, %t1
 br i1 %t2, label %bb0_then, label %bb1_else
 bb0_then:
-call void @yashy_print_line_str(i8* @.str.0)
+%t3 = load %yashy_str, ptr @.str.0
+store %yashy_str %t3, ptr %slot2
+call void @yashy_print_line_str(ptr %slot2)
 br label %bb2_merge
 bb1_else:
 br label %bb2_merge
 bb2_merge:
-%t3 = load i8, ptr %slot1
-%t4 = icmp ugt i8 %t3, 65
-br i1 %t4, label %bb3_then, label %bb4_else
+%t4 = load i8, ptr %slot1
+%t5 = icmp ugt i8 %t4, 65
+br i1 %t5, label %bb3_then, label %bb4_else
 bb3_then:
-call void @yashy_print_line_str(i8* @.str.1)
+%t6 = load %yashy_str, ptr @.str.1
+store %yashy_str %t6, ptr %slot3
+call void @yashy_print_line_str(ptr %slot3)
 br label %bb5_merge
 bb4_else:
 br label %bb5_merge

@@ -122,6 +122,17 @@ declare i8* @yashy_str_retain(i8*)
 declare void @yashy_str_release(i8*)
 declare i8* @yashy_str_retain_atomic(i8*)
 declare void @yashy_str_release_atomic(i8*)
+declare void @yashy_str_release_value(i8*)
+declare void @yashy_str_release_value_atomic(i8*)
+declare i8* @yashy_str_box(ptr)
+declare void @yashy_str_take(i8*, ptr)
+declare void @yashy_str_from_i64_into(ptr, i64)
+declare void @yashy_str_from_bool_into(ptr, i64)
+declare void @yashy_str_from_char_into(ptr, i8)
+declare void @yashy_str_concat_into(ptr, i8*, i8*)
+declare void @yashy_str_append_into(ptr, i8*, i8*)
+declare void @yashy_str_slice_into(ptr, i8*, i64, i64)
+declare i64 @yashy_str_header_allocations_now()
 declare i8* @yashy_env_new(i64, i64, i64)
 declare i8* @yashy_env_retain(i8*)
 declare void @yashy_env_release(i8*)
@@ -166,56 +177,85 @@ declare void @yashy_capability_init(i8*)
 define i32 @main(i32 %argc, i8** %argv) {
 entry:
 %slot0 = alloca i8*
-%slot1 = alloca i8*
-%slot2 = alloca i64
-%slot3 = alloca i8*
-%slot4 = alloca i64
+%slot1 = alloca %yashy_str
+%slot2 = alloca i8*
+%slot3 = alloca i64
+%slot4 = alloca %yashy_str
 %slot5 = alloca i8*
 %slot6 = alloca i64
-%slot7 = alloca { i8, i64 }
+%slot7 = alloca %yashy_str
 %slot8 = alloca i8*
 %slot9 = alloca i64
 %slot10 = alloca { i8, i64 }
-%slot11 = alloca i64
+%slot11 = alloca %yashy_str
+%slot12 = alloca i8*
+%slot13 = alloca i64
+%slot14 = alloca { i8, i64 }
+%slot15 = alloca i64
+%slot16 = alloca %yashy_str
+%slot17 = alloca %yashy_str
+%slot18 = alloca %yashy_str
+%slot19 = alloca %yashy_str
 call void @yashy_runtime_init()
 call void @yashy_args_init(i32 %argc, i8** %argv)
 %t0 = call i8* @yashy_map_new(i64 2, i64 8, i64 8)
 store i8* %t0, ptr %slot0
 %t1 = load i8*, ptr %slot0
-store i8* @.str.0, ptr %slot1
-store i64 1, ptr %slot2
-call void @yashy_map_insert(i8* %t1, ptr %slot1, ptr %slot2)
-%t2 = load i8*, ptr %slot0
-store i8* @.str.1, ptr %slot3
-store i64 2, ptr %slot4
-call void @yashy_map_insert(i8* %t2, ptr %slot3, ptr %slot4)
-%t3 = load i8*, ptr %slot0
-store i8* @.str.0, ptr %slot5
-store i64 zeroinitializer, ptr %slot6
-%t4 = call i64 @yashy_map_get(i8* %t3, ptr %slot5, ptr %slot6)
-%t5 = trunc i64 %t4 to i8
-%t6 = insertvalue { i8, i64 } undef, i8 %t5, 0
-%t7 = load i64, ptr %slot6
-%t8 = insertvalue { i8, i64 } %t6, i64 %t7, 1
-store { i8, i64 } %t8, ptr %slot7
-%t9 = load i8*, ptr %slot0
-store i8* @.str.1, ptr %slot8
+%t2 = load %yashy_str, ptr @.str.0
+store %yashy_str %t2, ptr %slot1
+%t3 = call i8* @yashy_str_box(ptr %slot1)
+store i8* %t3, ptr %slot2
+store i64 1, ptr %slot3
+call void @yashy_map_insert(i8* %t1, ptr %slot2, ptr %slot3)
+call void @yashy_str_release(i8* %t3)
+%t4 = load i8*, ptr %slot0
+%t5 = load %yashy_str, ptr @.str.1
+store %yashy_str %t5, ptr %slot4
+%t6 = call i8* @yashy_str_box(ptr %slot4)
+store i8* %t6, ptr %slot5
+store i64 2, ptr %slot6
+call void @yashy_map_insert(i8* %t4, ptr %slot5, ptr %slot6)
+call void @yashy_str_release(i8* %t6)
+%t7 = load i8*, ptr %slot0
+%t8 = load %yashy_str, ptr @.str.0
+store %yashy_str %t8, ptr %slot7
+%t9 = call i8* @yashy_str_box(ptr %slot7)
+store i8* %t9, ptr %slot8
 store i64 zeroinitializer, ptr %slot9
-%t10 = call i64 @yashy_map_remove(i8* %t9, ptr %slot8, ptr %slot9)
+%t10 = call i64 @yashy_map_get(i8* %t7, ptr %slot8, ptr %slot9)
+call void @yashy_str_release(i8* %t9)
 %t11 = trunc i64 %t10 to i8
 %t12 = insertvalue { i8, i64 } undef, i8 %t11, 0
 %t13 = load i64, ptr %slot9
 %t14 = insertvalue { i8, i64 } %t12, i64 %t13, 1
 store { i8, i64 } %t14, ptr %slot10
 %t15 = load i8*, ptr %slot0
-%t16 = call i64 @yashy_map_len(i8* %t15)
-store i64 %t16, ptr %slot11
-%t17 = load i64, ptr %slot11
-%t18 = call i8* @yashy_str_from_i64(i64 %t17)
-call void @yashy_print_line_str(i8* %t18)
-call void @yashy_str_release(i8* %t18)
-call void @yashy_print_line_str(i8* @.str.2)
-%t19 = load i8*, ptr %slot0
-call void @yashy_map_free(i8* %t19)
+%t16 = load %yashy_str, ptr @.str.1
+store %yashy_str %t16, ptr %slot11
+%t17 = call i8* @yashy_str_box(ptr %slot11)
+store i8* %t17, ptr %slot12
+store i64 zeroinitializer, ptr %slot13
+%t18 = call i64 @yashy_map_remove(i8* %t15, ptr %slot12, ptr %slot13)
+call void @yashy_str_release(i8* %t17)
+%t19 = trunc i64 %t18 to i8
+%t20 = insertvalue { i8, i64 } undef, i8 %t19, 0
+%t21 = load i64, ptr %slot13
+%t22 = insertvalue { i8, i64 } %t20, i64 %t21, 1
+store { i8, i64 } %t22, ptr %slot14
+%t23 = load i8*, ptr %slot0
+%t24 = call i64 @yashy_map_len(i8* %t23)
+store i64 %t24, ptr %slot15
+%t25 = load i64, ptr %slot15
+call void @yashy_str_from_i64_into(ptr %slot16, i64 %t25)
+%t26 = load %yashy_str, ptr %slot16
+store %yashy_str %t26, ptr %slot17
+call void @yashy_print_line_str(ptr %slot17)
+store %yashy_str %t26, ptr %slot18
+call void @yashy_str_release_value(ptr %slot18)
+%t27 = load %yashy_str, ptr @.str.2
+store %yashy_str %t27, ptr %slot19
+call void @yashy_print_line_str(ptr %slot19)
+%t28 = load i8*, ptr %slot0
+call void @yashy_map_free(i8* %t28)
 ret i32 0
 }

@@ -122,6 +122,17 @@ declare i8* @yashy_str_retain(i8*)
 declare void @yashy_str_release(i8*)
 declare i8* @yashy_str_retain_atomic(i8*)
 declare void @yashy_str_release_atomic(i8*)
+declare void @yashy_str_release_value(i8*)
+declare void @yashy_str_release_value_atomic(i8*)
+declare i8* @yashy_str_box(ptr)
+declare void @yashy_str_take(i8*, ptr)
+declare void @yashy_str_from_i64_into(ptr, i64)
+declare void @yashy_str_from_bool_into(ptr, i64)
+declare void @yashy_str_from_char_into(ptr, i8)
+declare void @yashy_str_concat_into(ptr, i8*, i8*)
+declare void @yashy_str_append_into(ptr, i8*, i8*)
+declare void @yashy_str_slice_into(ptr, i8*, i64, i64)
+declare i64 @yashy_str_header_allocations_now()
 declare i8* @yashy_env_new(i64, i64, i64)
 declare i8* @yashy_env_retain(i8*)
 declare void @yashy_env_release(i8*)
@@ -162,10 +173,13 @@ declare void @yashy_capability_init(i8*)
 declare i32 @puts(i8*)
 define i32 @main(i32 %argc, i8** %argv) {
 entry:
+%slot0 = alloca %yashy_str
 call void @yashy_runtime_init()
 call void @yashy_args_init(i32 %argc, i8** %argv)
-%t0 = call i8* @yashy_str_cstr(i8* @.str.0)
-%t1 = call i32 @puts(i8* %t0)
-call void @yashy_free(i8* %t0)
+%t0 = load %yashy_str, ptr @.str.0
+store %yashy_str %t0, ptr %slot0
+%t1 = call i8* @yashy_str_cstr(ptr %slot0)
+%t2 = call i32 @puts(i8* %t1)
+call void @yashy_free(i8* %t1)
 ret i32 0
 }

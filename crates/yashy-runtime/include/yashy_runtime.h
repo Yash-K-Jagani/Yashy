@@ -384,6 +384,29 @@ yashy_str *yashy_str_from_bytes(const uint8_t *bytes, long long len);
 /* The one-byte string the byte spells: `'\xFF'` is a length-1 string holding
  * 0xFF, with no encoding applied. */
 yashy_str *yashy_str_from_char(unsigned char value);
+
+/* By-value constructors. `out` is the caller's header (an entry-block slot in
+ * generated IR), not an allocation the runtime owns. A result of at most 23
+ * bytes is written into `out` with no allocation; a longer one allocates only
+ * its byte buffer. `*_release_value` is the matching release: it frees that
+ * buffer but never the caller's header, so it is safe on a stack slot. */
+/* Box a by-value string into a heap header. Closure environments and other
+ * pointer-based consumers keep their existing ownership contract this way. */
+yashy_str *yashy_str_box(const yashy_str *value);
+/* Transfer a pointer API result into a by-value slot, freeing only its header. */
+void yashy_str_take(yashy_str *s, yashy_str *out);
+void yashy_str_from_i64_into(yashy_str *out, long long value);
+void yashy_str_from_bool_into(yashy_str *out, long long value);
+void yashy_str_from_char_into(yashy_str *out, unsigned char value);
+void yashy_str_concat_into(yashy_str *out, const yashy_str *a, const yashy_str *b);
+void yashy_str_append_into(yashy_str *out, const yashy_str *a, const yashy_str *b);
+void yashy_str_slice_into(yashy_str *out, const yashy_str *s, long long start, long long end);
+void yashy_str_release_value(yashy_str *s);
+void yashy_str_release_value_atomic(yashy_str *s);
+/* Headers the pointer API allocated. A by-value slot never moves this count. */
+long long yashy_str_header_allocations_now(void);
+long long yashy_str_layout_size(void);
+void yashy_str_copy_into(yashy_str *out, const yashy_str *source);
 /* The byte an `int` names, or a failure status and a message when it is outside
  * 0..=255. Truncating instead would turn a mistake into a plausible character. */
 unsigned char yashy_char_from_int(long long value);

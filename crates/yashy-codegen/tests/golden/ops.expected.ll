@@ -122,6 +122,17 @@ declare i8* @yashy_str_retain(i8*)
 declare void @yashy_str_release(i8*)
 declare i8* @yashy_str_retain_atomic(i8*)
 declare void @yashy_str_release_atomic(i8*)
+declare void @yashy_str_release_value(i8*)
+declare void @yashy_str_release_value_atomic(i8*)
+declare i8* @yashy_str_box(ptr)
+declare void @yashy_str_take(i8*, ptr)
+declare void @yashy_str_from_i64_into(ptr, i64)
+declare void @yashy_str_from_bool_into(ptr, i64)
+declare void @yashy_str_from_char_into(ptr, i8)
+declare void @yashy_str_concat_into(ptr, i8*, i8*)
+declare void @yashy_str_append_into(ptr, i8*, i8*)
+declare void @yashy_str_slice_into(ptr, i8*, i64, i64)
+declare i64 @yashy_str_header_allocations_now()
 declare i8* @yashy_env_new(i64, i64, i64)
 declare i8* @yashy_env_retain(i8*)
 declare void @yashy_env_release(i8*)
@@ -194,6 +205,12 @@ entry:
 %slot19 = alloca i1
 %slot20 = alloca i1
 %slot21 = alloca i1
+%slot22 = alloca %yashy_str
+%slot23 = alloca %yashy_str
+%slot24 = alloca %yashy_str
+%slot25 = alloca %yashy_str
+%slot26 = alloca %yashy_str
+%slot27 = alloca %yashy_str
 %t0 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 1, i64 2)
 %t1 = extractvalue { i64, i1 } %t0, 0
 %t2 = extractvalue { i64, i1 } %t0, 1
@@ -291,10 +308,18 @@ br label %bb15_end
 bb15_end:
 %t35 = load i1, ptr %slot20
 store i1 %t35, ptr %slot21
-call void @yashy_print_line_str(i8* @.str.6)
-%t36 = call i8* @yashy_str_from_i64(i64 1)
-call void @yashy_print_line_str(i8* %t36)
-call void @yashy_str_release(i8* %t36)
-%t37 = call i8* @yashy_str_from_f64(double 1.0)
-call void @yashy_print_line_str(i8* %t37)
-call void @yashy_str_release(i8* %t37)
+%t36 = load %yashy_str, ptr @.str.6
+store %yashy_str %t36, ptr %slot22
+call void @yashy_print_line_str(ptr %slot22)
+call void @yashy_str_from_i64_into(ptr %slot23, i64 1)
+%t37 = load %yashy_str, ptr %slot23
+store %yashy_str %t37, ptr %slot24
+call void @yashy_print_line_str(ptr %slot24)
+store %yashy_str %t37, ptr %slot25
+call void @yashy_str_release_value(ptr %slot25)
+%t38 = call i8* @yashy_str_from_f64(double 1.0)
+%t39 = load %yashy_str, ptr %t38
+store %yashy_str %t39, ptr %slot26
+call void @yashy_print_line_str(ptr %slot26)
+store %yashy_str %t39, ptr %slot27
+call void @yashy_str_release_value(ptr %slot27)

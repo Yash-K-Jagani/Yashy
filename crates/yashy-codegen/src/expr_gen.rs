@@ -305,10 +305,13 @@ impl<'a> FnCtx<'a> {
     /// The release symbol this function calls; the other half of
     /// [`FnCtx::string_retain_symbol`].
     pub(crate) fn string_release_symbol(&self) -> &'static str {
+        // A generated string is a value in a caller-owned slot. The ordinary
+        // pointer release would free that stack header; `_release_value` frees
+        // only the byte buffer of a long string.
         if self.atomic_strings {
-            "yashy_str_release_atomic"
+            "yashy_str_release_value_atomic"
         } else {
-            "yashy_str_release"
+            "yashy_str_release_value"
         }
     }
 
@@ -316,20 +319,25 @@ impl<'a> FnCtx<'a> {
     /// result nowhere: the caller's own reference count is what changed.
     pub(crate) fn push_str_retain(&mut self, value: &str) {
         let symbol = self.string_retain_symbol();
-        self.push(format!("call i8* @{symbol}(i8* {value})"));
+        let slot = crate::strings::stage_str(self, value);
+        self.push(format!("call i8* @{symbol}(ptr {slot})"));
     }
 
     /// Emit `yashy_str_release` (or its atomic form) for `value`.
     pub(crate) fn push_str_release(&mut self, value: &str) {
         let symbol = self.string_release_symbol();
-        self.push(format!("call void @{symbol}(i8* {value})"));
+        let slot = crate::strings::stage_str(self, value);
+        self.push(format!("call void @{symbol}(ptr {slot})"));
     }
 
     /// Emit a retain whose result is bound to `dest`, for the places that keep
     /// the retained pointer rather than only bumping the count.
     pub(crate) fn push_str_retain_into(&mut self, dest: &str, value: &str) {
         let symbol = self.string_retain_symbol();
-        self.push(format!("{dest} = call i8* @{symbol}(i8* {value})"));
+        let slot = crate::strings::stage_str(self, value);
+        let retained = self.tmp();
+        self.push(format!("{retained} = call i8* @{symbol}(ptr {slot})"));
+        self.push(format!("{dest} = load %yashy_str, ptr {retained}"));
     }
 
     /// Record that `name` holds an owned reference, so a consumer owes it a
@@ -361,7 +369,8 @@ impl<'a> FnCtx<'a> {
         match owned.kind {
             RefKind::Str => {
                 let symbol = self.string_release_symbol();
-                self.push(format!("call void @{symbol}(i8* {name})"));
+                let slot = crate::strings::stage_str(self, name);
+                self.push(format!("call void @{symbol}(ptr {slot})"));
             }
             RefKind::Env => {
                 // The value is a `{ i8* code, i8* env }` pair: the environment
@@ -451,7 +460,7 @@ impl<'a> FnCtx<'a> {
         match kind {
             RefKind::Str => {
                 let loaded = self.tmp();
-                self.push(format!("{loaded} = load i8*, ptr {slot}"));
+                self.push(format!("{loaded} = load %yashy_str, ptr {slot}"));
                 self.push_str_release(&loaded);
             }
             RefKind::Env => {
@@ -1304,6 +1313,12 @@ pub fn gen_expr_to_slot(ctx: &mut FnCtx<'_>, expr: &HirExpr) -> String {
 /// `undef`. No instruction is emitted, so a fallback can never produce
 /// invalid IR.
 fn zero_of(ty: &TypeKind, _ctx: &mut FnCtx<'_>) -> GenValue {
+    if matches!(ty, TypeKind::Str) {
+        return GenValue {
+            value: "%yashy_str zeroinitializer".to_string(),
+            ty: ty.clone(),
+        };
+    }
     let repr = repr_type(ty);
     let value = match repr.as_str() {
         "void" => String::new(),
@@ -1344,10 +1359,11 @@ pub(crate) fn gen_literal(ctx: &mut FnCtx<'_>, lit: &Literal, ty: &TypeKind) -> 
             value: byte.to_string(),
             ty: ty.clone(),
         },
-        Literal::Str(s) => GenValue {
-            value: ctx.module.intern_bytes_ptr(&s.bytes),
-            ty: ty.clone(),
-        },
+        Literal::Str(s) => {
+            let global = ctx.module.intern_bytes_ptr(&s.bytes);
+            let value = crate::strings::unpack_str(ctx, &global);
+            GenValue { value, ty: ty.clone() }
+        }
     }
 }
 
@@ -1673,12 +1689,14 @@ fn gen_env(ctx: &mut FnCtx<'_>, f: &HirFn) -> String {
             crate::env::slot_offset(index)
         ));
         if crate::env::is_string(capture) {
-            // The environment owns a reference to the string it captured.
-            ctx.push_str_retain(&value);
+            // The environment stores the string value itself, so its table
+            // entry points at that payload slot and releases it by value.
             ctx.push(format!("store i64 {}, ptr {slot}", crate::env::SLOT_STRING));
             let pointer = ctx.tmp();
             ctx.push(format!("{pointer} = getelementptr i8, ptr {slot}, i64 8"));
-            ctx.push(format!("store i8* {value}, ptr {pointer}"));
+            ctx.push(format!("store ptr {address}, ptr {pointer}"));
+            let retained = crate::strings::stage_str(ctx, &value);
+            ctx.push(format!("call i8* @yashy_str_retain(ptr {retained})"));
         } else {
             ctx.push(format!("store i64 {}, ptr {slot}", crate::env::SLOT_NONE));
         }
@@ -2129,10 +2147,9 @@ fn gen_call(
             } else {
                 value.value
             };
-            let converted = ctx.tmp();
-            ctx.push(format!(
-                "{converted} = call i8* @yashy_str_from_bool(i64 {as_i64})"
-            ));
+            let converted = crate::strings::call_str_into(
+                ctx, "yashy_str_from_bool", &[&format!("i64 {as_i64}")],
+            );
             // A conversion builds the string, so the result is owned.
             ctx.mark_owned(&converted, RefKind::Str);
             GenValue {
@@ -2144,7 +2161,13 @@ fn gen_call(
             let lowered: Vec<GenValue> = args.iter().map(|a| gen_expr(ctx, a)).collect();
             let arg_list: Vec<String> = lowered
                 .iter()
-                .map(|v| format!("{} {}", repr_type(&v.ty), v.value))
+                .map(|v| {
+                    if matches!(v.ty, TypeKind::Str) {
+                        format!("ptr {}", crate::strings::stage_str(ctx, &v.value))
+                    } else {
+                        format!("{} {}", repr_type(&v.ty), v.value)
+                    }
+                })
                 .collect();
             ctx.push(format!(
                 "call void @yashy_print_{suffix}({args})",
@@ -2174,7 +2197,7 @@ fn gen_call(
             for field in string_payload_fields(ty) {
                 let next = ctx.tmp();
                 ctx.push(format!(
-                    "{next} = insertvalue {repr} {acc}, i8* null, {field}"
+                    "{next} = insertvalue {repr} {acc}, %yashy_str zeroinitializer, {field}"
                 ));
                 acc = next;
             }
@@ -2222,7 +2245,7 @@ fn gen_call(
                 }
                 let next = ctx.tmp();
                 ctx.push(format!(
-                    "{next} = insertvalue {repr} {acc}, i8* null, {absent}"
+                    "{next} = insertvalue {repr} {acc}, %yashy_str zeroinitializer, {absent}"
                 ));
                 acc = next;
             }
@@ -2490,11 +2513,9 @@ fn compared(ctx: &mut FnCtx<'_>, inverted: bool, left: &GenValue, right: &GenVal
         // The runtime answers "equal" whichever name was written, so the `ne`
         // case negates its answer rather than asking a second question.
         TypeKind::Str => {
-            let same = ctx.tmp();
-            ctx.push(format!(
-                "{same} = call i1 @yashy_str_eq(i8* {}, i8* {})",
-                left.value, right.value
-            ));
+            let same = crate::strings::call_str2(
+                ctx, "i1", "yashy_str_eq", &left.value, &right.value
+            );
             if equal {
                 return same;
             }
@@ -2543,11 +2564,7 @@ fn comparison_message(
 /// rather than being reclaimed. The operands come from the failure path too,
 /// and the pass path releases them where it is created.
 fn concat(ctx: &mut FnCtx<'_>, left: &str, right: &str) -> String {
-    let joined = ctx.tmp();
-    ctx.push(format!(
-        "{joined} = call i8* @yashy_str_concat(i8* {left}, i8* {right})"
-    ));
-    joined
+    crate::strings::call_str2(ctx, "i8*", "yashy_str_concat", left, right)
 }
 
 /// A value as the string a message prints: the runtime's conversion for the
@@ -2558,20 +2575,10 @@ fn concat(ctx: &mut FnCtx<'_>, left: &str, right: &str) -> String {
 fn value_as_string(ctx: &mut FnCtx<'_>, value: &GenValue) -> String {
     match &value.ty {
         TypeKind::I64 => {
-            let text = ctx.tmp();
-            ctx.push(format!(
-                "{text} = call i8* @yashy_str_from_i64(i64 {})",
-                value.value
-            ));
-            text
+            crate::strings::call_str_into(ctx, "yashy_str_from_i64", &[&format!("i64 {}", value.value)])
         }
         TypeKind::F64 => {
-            let text = ctx.tmp();
-            ctx.push(format!(
-                "{text} = call i8* @yashy_str_from_f64(double {})",
-                value.value
-            ));
-            text
+            crate::strings::call_raw_str(ctx, "i8*", "yashy_str_from_f64", &[&format!("double {}", value.value)])
         }
         // C has no one-bit type, so `yashy_str_from_bool` takes an `i64` and the
         // `i1` is zero-extended to meet it -- the same widening `str_from_bool`
@@ -2579,11 +2586,7 @@ fn value_as_string(ctx: &mut FnCtx<'_>, value: &GenValue) -> String {
         TypeKind::Bool => {
             let widened = ctx.tmp();
             ctx.push(format!("{widened} = zext i1 {} to i64", value.value));
-            let text = ctx.tmp();
-            ctx.push(format!(
-                "{text} = call i8* @yashy_str_from_bool(i64 {widened})"
-            ));
-            text
+            crate::strings::call_str_into(ctx, "yashy_str_from_bool", &[&format!("i64 {widened}")])
         }
         // `string` is already a pointer to bytes, and anything else the checker
         // lets through reads the same way.
@@ -2665,11 +2668,40 @@ fn gen_lowered_call(
             ty: ty.clone(),
         };
     }
+    // Runtime `yashy_str_*` entry points keep their C pointer ABI. Stage a
+    // generated string value in a slot at the boundary and load the struct
+    // back out when the result is a string. Program functions take the value
+    // directly, so nothing changes for them.
+    let runtime_str = symbol.starts_with("yashy_str_");
     let arg_list: Vec<String> = lowered
         .iter()
-        .map(|v| format!("{} {}", repr_type(&v.ty), v.value))
+        .map(|v| {
+            if runtime_str && matches!(v.ty, TypeKind::Str) {
+                format!("ptr {}", crate::strings::stage_str(ctx, &v.value))
+            } else {
+                format!("{} {}", repr_type(&v.ty), v.value)
+            }
+        })
         .collect();
-    let ret_repr = repr_type(ty);
+    let str_result = runtime_str && matches!(ty, TypeKind::Str);
+    if str_result {
+        if let Some(into) = crate::strings::into_symbol(symbol) {
+            let out = ctx.alloc_slot();
+            ctx.push_alloca(format!("{out} = alloca %yashy_str"));
+            let mut operands = vec![format!("ptr {out}")];
+            operands.extend(arg_list.iter().cloned());
+            ctx.push(format!("call void @{into}({})", operands.join(", ")));
+            return GenValue {
+                value: crate::strings::unpack_str(ctx, &out),
+                ty: ty.clone(),
+            };
+        }
+    }
+    let ret_repr = if str_result {
+        "i8*".to_string()
+    } else {
+        repr_type(ty)
+    };
     if ret_repr == "void" {
         ctx.push(format!("call void @{symbol}({})", arg_list.join(", ")));
         return GenValue {
@@ -2682,8 +2714,13 @@ fn gen_lowered_call(
         "{tmp} = call {ret_repr} @{symbol}({})",
         arg_list.join(", ")
     ));
+    let value = if str_result {
+        crate::strings::unpack_str(ctx, &tmp)
+    } else {
+        tmp
+    };
     GenValue {
-        value: tmp,
+        value,
         ty: ty.clone(),
     }
 }
@@ -2893,7 +2930,7 @@ fn gen_try(ctx: &mut FnCtx<'_>, expr: &HirExpr, result_ty: &TypeKind) -> GenValu
             }
             let next = ctx.tmp();
             ctx.push(format!(
-                "{next} = insertvalue {ret_repr} {built}, i8* null, {field}"
+                "{next} = insertvalue {ret_repr} {built}, %yashy_str zeroinitializer, {field}"
             ));
             built = next;
         }
@@ -2928,7 +2965,7 @@ fn gen_try(ctx: &mut FnCtx<'_>, expr: &HirExpr, result_ty: &TypeKind) -> GenValu
         for field in absent {
             let next = ctx.tmp();
             ctx.push(format!(
-                "{next} = insertvalue {ret_repr} {built}, i8* null, {field}"
+                "{next} = insertvalue {ret_repr} {built}, %yashy_str zeroinitializer, {field}"
             ));
             built = next;
         }

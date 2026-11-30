@@ -1130,6 +1130,21 @@ impl Module {
         // which the spec promises stays free of locks.
         out.push_str("declare i8* @yashy_str_retain_atomic(i8*)\n");
         out.push_str("declare void @yashy_str_release_atomic(i8*)\n");
+        // A by-value string lives in an entry-block slot. `_release_value`
+        // drops the byte buffer but never frees that caller-owned header.
+        out.push_str("declare void @yashy_str_release_value(i8*)\n");
+        out.push_str("declare void @yashy_str_release_value_atomic(i8*)\n");
+        // Constructors that write a short string straight into the value's
+        // slot; the pointer forms above stay for the C and FFI boundary.
+        out.push_str("declare i8* @yashy_str_box(ptr)\n");
+        out.push_str("declare void @yashy_str_take(i8*, ptr)\n");
+        out.push_str("declare void @yashy_str_from_i64_into(ptr, i64)\n");
+        out.push_str("declare void @yashy_str_from_bool_into(ptr, i64)\n");
+        out.push_str("declare void @yashy_str_from_char_into(ptr, i8)\n");
+        out.push_str("declare void @yashy_str_concat_into(ptr, i8*, i8*)\n");
+        out.push_str("declare void @yashy_str_append_into(ptr, i8*, i8*)\n");
+        out.push_str("declare void @yashy_str_slice_into(ptr, i8*, i64, i64)\n");
+        out.push_str("declare i64 @yashy_str_header_allocations_now()\n");
         // The closure environment (M13 Task 9): a reference-counted block
         // holding the values a closure captured.
         out.push_str("declare i8* @yashy_env_new(i64, i64, i64)\n");

@@ -118,6 +118,23 @@ fn string_global_is_nul_terminated_and_escaped() {
 }
 
 #[test]
+fn a_string_value_is_staged_for_a_runtime_call() {
+    assert_eq!(
+        yashy_codegen::repr_type(&TypeKind::Str),
+        "%yashy_str",
+        "a string local is the struct itself, not a pointer to a header"
+    );
+    let ir = ir_of("fn main() -> int { let string s = \"abc\"; return s.len(); }");
+    assert!(ir.contains("alloca %yashy_str"), "{ir}");
+    assert!(ir.contains("store %yashy_str"), "{ir}");
+    assert!(
+        ir.contains("call i64 @yashy_str_len(ptr %slot"),
+        "the runtime still takes the header by pointer:\n{ir}"
+    );
+    assert!(ir.contains("load %yashy_str, ptr %slot"), "{ir}");
+}
+
+#[test]
 fn missing_main_is_a_diagnostic_not_a_link_failure() {
     let program = check_source("fn helper() -> int { return 1; }");
     assert!(find_main(&program.items).is_none());
@@ -289,11 +306,11 @@ fn input_calls_use_the_runtime_symbols() {
         "a no-argument call to the runtime reader:\n{ir_text}"
     );
     assert!(
-        ir_text.contains("call i64 @yashy_parse_i64(i8* ") && ir_text.contains(", ptr "),
+        ir_text.contains("call i64 @yashy_parse_i64(ptr ") && ir_text.contains(", ptr "),
         "the text is passed through and the number comes back in an out slot:\n{ir_text}"
     );
     assert!(
-        ir_text.contains("call i64 @yashy_parse_f64(i8* ") && ir_text.contains(", ptr "),
+        ir_text.contains("call i64 @yashy_parse_f64(ptr ") && ir_text.contains(", ptr "),
         "and the floating-point parser is the same shape:\n{ir_text}"
     );
     assert!(
@@ -445,8 +462,8 @@ fn the_number_to_string_conversions_call_the_runtime() {
          }",
     );
     assert!(
-        ir_text.contains("call i8* @yashy_str_from_i64(i64 "),
-        "the integer conversion is a direct call:\n{ir_text}"
+        ir_text.contains("call void @yashy_str_from_i64_into(ptr "),
+        "the integer conversion builds the value in its own slot:\n{ir_text}"
     );
     assert!(
         ir_text.contains("call i8* @yashy_str_from_f64(double "),
@@ -460,7 +477,7 @@ fn the_number_to_string_conversions_call_the_runtime() {
         "the bool is widened:\n{ir_text}"
     );
     assert!(
-        ir_text.contains("call i8* @yashy_str_from_bool(i64 "),
+        ir_text.contains("call void @yashy_str_from_bool_into(ptr "),
         "and the call passes the widened value:\n{ir_text}"
     );
     assert!(
@@ -482,11 +499,11 @@ fn a_debug_form_becomes_a_printer_function() {
          \x20 }",
     );
     assert!(
-        ir_text.contains("define i8* @__debug."),
-        "the printer is a function in the module:\n{ir_text}"
+        ir_text.contains("define %yashy_str @__debug."),
+        "the printer returns the string value type:\n{ir_text}"
     );
     assert!(
-        ir_text.contains("call i8* @__debug."),
+        ir_text.contains("call %yashy_str @__debug."),
         "and the interpolation calls it:\n{ir_text}"
     );
 }
@@ -497,8 +514,8 @@ fn the_debug_form_of_a_string_calls_the_runtime() {
     // so it is the runtime's entry point rather than a synthesized printer.
     let ir_text = ir_of("fn main() { const s = \"a\"; print(\"${s:?}\"); }");
     assert!(
-        ir_text.contains("call i8* @yashy_str_debug(i8* "),
-        "the quoted form is a runtime call:\n{ir_text}"
+        ir_text.contains("call i8* @yashy_str_debug(ptr "),
+        "the quoted form is a runtime call on a staged value:\n{ir_text}"
     );
 }
 

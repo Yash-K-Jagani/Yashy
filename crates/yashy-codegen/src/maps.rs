@@ -31,6 +31,19 @@ fn key_kind(kind: &TypeKind) -> Option<i64> {
     }
 }
 
+/// The stride `hashmap.c` uses for a map element.
+///
+/// The table stores string keys as `yashy_str *` handles: generated code boxes
+/// a value string for the call, so the map's stride stays a pointer even though
+/// `size_of(Str)` is now the 56-byte value layout used by slices and structs.
+fn map_elem_size(kind: &TypeKind) -> u64 {
+    if matches!(kind, TypeKind::Str) {
+        8
+    } else {
+        size_of(kind)
+    }
+}
+
 fn unit() -> GenValue {
     GenValue {
         value: String::new(),
@@ -53,12 +66,40 @@ pub fn gen_new(ctx: &mut FnCtx<'_>, ty: &TypeKind) -> GenValue {
     let table = ctx.tmp();
     ctx.push(format!(
         "{table} = call i8* @yashy_map_new(i64 {kind}, i64 {}, i64 {})",
-        size_of(&key.kind),
-        size_of(&value.kind)
+        map_elem_size(&key.kind),
+        map_elem_size(&value.kind)
     ));
     GenValue {
         value: table,
         ty: ty.clone(),
+    }
+}
+
+/// Stage a map key in the shape `hashmap.c` expects.
+///
+/// The runtime's string-key table stores a `yashy_str *` and retains it. A
+/// generated string is now a value, so it is boxed once for the call; the
+/// caller drops that temporary box reference afterwards. Returns the slot to
+/// pass to the runtime and the box, if there was one.
+fn key_slot(ctx: &mut FnCtx<'_>, expr: &yashy_sema::HirExpr) -> (String, Option<String>) {
+    let value = gen_expr(ctx, expr);
+    if !matches!(value.ty, TypeKind::Str) {
+        let slot = crate::expr_gen::gen_expr_to_slot(ctx, expr);
+        return (slot, None);
+    }
+    let staged = crate::strings::stage_str(ctx, &value.value);
+    let boxed = ctx.tmp();
+    ctx.push(format!("{boxed} = call i8* @yashy_str_box(ptr {staged})"));
+    let slot = ctx.alloc_slot();
+    ctx.push_alloca(format!("{slot} = alloca i8*"));
+    ctx.push(format!("store i8* {boxed}, ptr {slot}"));
+    (slot, Some(boxed))
+}
+
+/// Drop the temporary box a string key needed for a map call.
+fn drop_key_box(ctx: &mut FnCtx<'_>, boxed: &Option<String>) {
+    if let Some(pointer) = boxed {
+        ctx.push(format!("call void @yashy_str_release(i8* {pointer})"));
     }
 }
 
@@ -74,15 +115,16 @@ pub fn gen_insert(ctx: &mut FnCtx<'_>, args: &[HirExpr]) -> GenValue {
         return unit();
     };
     let table = gen_expr(ctx, map);
-    let key_slot = gen_expr_to_slot(ctx, key);
+    let (key, boxed) = key_slot(ctx, key);
     let value_slot = gen_expr_to_slot(ctx, value);
-    if key_slot.is_empty() || value_slot.is_empty() {
+    if key.is_empty() || value_slot.is_empty() {
         return unit();
     }
     ctx.push(format!(
-        "call void @yashy_map_insert(i8* {}, ptr {key_slot}, ptr {value_slot})",
+        "call void @yashy_map_insert(i8* {}, ptr {key}, ptr {value_slot})",
         table.value
     ));
+    drop_key_box(ctx, &boxed);
     unit()
 }
 
@@ -107,8 +149,8 @@ fn gen_lookup(
         return unit();
     };
     let table = gen_expr(ctx, map);
-    let key_slot = gen_expr_to_slot(ctx, key);
-    if key_slot.is_empty() {
+    let (key, boxed) = key_slot(ctx, key);
+    if key.is_empty() {
         return unit();
     }
     let value_repr = repr_type(&value.kind);
@@ -119,9 +161,10 @@ fn gen_lookup(
     ));
     let flag = ctx.tmp();
     ctx.push(format!(
-        "{flag} = call i64 @{function}(i8* {}, ptr {key_slot}, ptr {out_slot})",
+        "{flag} = call i64 @{function}(i8* {}, ptr {key}, ptr {out_slot})",
         table.value
     ));
+    drop_key_box(ctx, &boxed);
     option_from_flag(ctx, &flag, &out_slot, &value.kind, option_ty)
 }
 

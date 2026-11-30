@@ -37,10 +37,10 @@ fn args_excludes_the_program_name_and_owns_every_element() {
         yashy_args_slice(&mut slice);
 
         assert_eq!(slice.len, 2, "the executable path is not a user argument");
-        let elements = std::slice::from_raw_parts(slice.data as *const *mut YashyStr, 2);
-        assert_eq!(text(elements[0]), "one");
-        assert_eq!(text(elements[1]), "two");
-        assert_eq!((*elements[0]).refcount, 1, "the slice owns its strings");
+        let elements = slice.data as *mut YashyStr;
+        assert_eq!(text(elements.add(0)), "one");
+        assert_eq!(text(elements.add(1)), "two");
+        assert_eq!((*elements).refcount, 1, "the slice owns its strings");
 
         yashy_slice_free_strings(&mut slice);
         assert!(slice.data.is_null(), "freeing zeroes the header");

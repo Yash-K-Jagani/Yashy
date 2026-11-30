@@ -381,14 +381,14 @@ pub fn gen_stmt(ctx: &mut FnCtx<'_>, stmt: &HirStmt) -> Flow {
                 // call's result) -- never both, so the reference is counted once.
                 let value = gen_expr(ctx, init);
                 let slot = ctx.alloc_slot();
-                ctx.push_alloca(format!("{slot} = alloca i8*"));
+                ctx.push_alloca(format!("{slot} = alloca %yashy_str"));
                 if !value.value.is_empty() {
                     if ctx.is_owned(&value.value) {
                         ctx.forget_owned(&value.value);
                     } else {
                         ctx.push_str_retain(&value.value);
                     }
-                    ctx.push(format!("store i8* {}, ptr {slot}", value.value));
+                    ctx.push(format!("store %yashy_str {}, ptr {slot}", value.value));
                     ctx.track_ref_slot(&slot, RefKind::Str);
                 }
                 slot
@@ -503,15 +503,13 @@ pub fn gen_stmt(ctx: &mut FnCtx<'_>, stmt: &HirStmt) -> Flow {
                             if let HirExpr::Ident(path, _, _) = &**lhs {
                                 if path.last().map(String::as_str) == Some(name.as_str()) {
                                     let old = ctx.tmp();
-                                    ctx.push(format!("{old} = load i8*, ptr {slot}"));
+                                    ctx.push(format!("{old} = load %yashy_str, ptr {slot}"));
                                     let piece = gen_expr(ctx, rhs);
-                                    let appended = ctx.tmp();
-                                    ctx.push(format!(
-                                        "{appended} = call i8* @yashy_str_append(i8* {old}, i8* {})",
-                                        piece.value
-                                    ));
+                                    let appended = crate::strings::call_str_into2(
+                                        ctx, "yashy_str_append", &old, &piece.value,
+                                    );
                                     ctx.release_owned(&piece.value);
-                                    ctx.push(format!("store i8* {appended}, ptr {slot}"));
+                                    ctx.push(format!("store %yashy_str {appended}, ptr {slot}"));
                                     return Flow::Fallthrough;
                                 }
                             }
@@ -561,7 +559,7 @@ pub fn gen_stmt(ctx: &mut FnCtx<'_>, stmt: &HirStmt) -> Flow {
                 if let Some(slot) = &slot {
                     if ctx.is_tracked_ref_slot(slot) {
                         let old = ctx.tmp();
-                        ctx.push(format!("{old} = load i8*, ptr {slot}"));
+                        ctx.push(format!("{old} = load %yashy_str, ptr {slot}"));
                         ctx.push_str_release(&old);
                     }
                 }

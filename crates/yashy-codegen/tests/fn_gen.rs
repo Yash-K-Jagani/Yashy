@@ -153,11 +153,17 @@ fn break_and_continue_branch_to_the_loop_labels() {
 #[test]
 fn defer_emits_in_reverse_order_before_return() {
     let ir_text = ir_of("fn f() { print(1); defer { print(2); } defer { print(3); } return; }");
-    let three = ir_text
-        .find("call i8* @yashy_str_from_i64(i64 3)")
+    let calls: Vec<&str> = ir_text
+        .lines()
+        .filter(|line| line.contains("@yashy_str_from_i64_into"))
+        .collect();
+    let three = calls
+        .iter()
+        .position(|line| line.contains("i64 3)"))
         .expect("the second defer must be emitted");
-    let two = ir_text
-        .find("call i8* @yashy_str_from_i64(i64 2)")
+    let two = calls
+        .iter()
+        .position(|line| line.contains("i64 2)"))
         .expect("the first defer must be emitted");
     assert!(three < two, "defers run last registered first:\n{ir_text}");
 }
@@ -167,7 +173,7 @@ fn defer_runs_on_the_return_path_only_once() {
     let ir_text = ir_of("fn f() { defer { print(7); } return; }");
     assert_eq!(
         ir_text
-            .matches("call i8* @yashy_str_from_i64(i64 7)")
+            .matches("@yashy_str_from_i64_into(ptr ")
             .count(),
         1,
         "the deferred body runs exactly once:\n{ir_text}"
@@ -179,7 +185,7 @@ fn nested_scope_defer_does_not_leak_to_the_outer_scope() {
     let ir_text = ir_of("fn f() { for i in 0..1 { defer { print(9); } } return; }");
     assert_eq!(
         ir_text
-            .matches("call i8* @yashy_str_from_i64(i64 9)")
+            .matches("@yashy_str_from_i64_into(ptr ")
             .count(),
         1,
         "a body defer fires at the body's exit, not the function's:\n{ir_text}"

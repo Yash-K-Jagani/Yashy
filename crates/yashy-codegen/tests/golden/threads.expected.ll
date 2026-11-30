@@ -122,6 +122,17 @@ declare i8* @yashy_str_retain(i8*)
 declare void @yashy_str_release(i8*)
 declare i8* @yashy_str_retain_atomic(i8*)
 declare void @yashy_str_release_atomic(i8*)
+declare void @yashy_str_release_value(i8*)
+declare void @yashy_str_release_value_atomic(i8*)
+declare i8* @yashy_str_box(ptr)
+declare void @yashy_str_take(i8*, ptr)
+declare void @yashy_str_from_i64_into(ptr, i64)
+declare void @yashy_str_from_bool_into(ptr, i64)
+declare void @yashy_str_from_char_into(ptr, i8)
+declare void @yashy_str_concat_into(ptr, i8*, i8*)
+declare void @yashy_str_append_into(ptr, i8*, i8*)
+declare void @yashy_str_slice_into(ptr, i8*, i64, i64)
+declare i64 @yashy_str_header_allocations_now()
 declare i8* @yashy_env_new(i64, i64, i64)
 declare i8* @yashy_env_retain(i8*)
 declare void @yashy_env_release(i8*)
@@ -160,11 +171,17 @@ declare void @yashy_capability_init(i8*)
 define void @yashy_fn_work(i64 %arg0) {
 entry:
 %slot0 = alloca i64
+%slot1 = alloca %yashy_str
+%slot2 = alloca %yashy_str
+%slot3 = alloca %yashy_str
 store i64 %arg0, ptr %slot0
 %t0 = load i64, ptr %slot0
-%t1 = call i8* @yashy_str_from_i64(i64 %t0)
-call void @yashy_print_line_str(i8* %t1)
-call void @yashy_str_release_atomic(i8* %t1)
+call void @yashy_str_from_i64_into(ptr %slot1, i64 %t0)
+%t1 = load %yashy_str, ptr %slot1
+store %yashy_str %t1, ptr %slot2
+call void @yashy_print_line_str(ptr %slot2)
+store %yashy_str %t1, ptr %slot3
+call void @yashy_str_release_value_atomic(ptr %slot3)
 ret void
 }
 define i32 @main(i32 %argc, i8** %argv) {
@@ -172,10 +189,19 @@ entry:
 %slot0 = alloca i8*
 %slot1 = alloca i8*
 %slot2 = alloca i64
-%slot3 = alloca i64
-%slot4 = alloca i64
-%slot5 = alloca { i64 }
+%slot3 = alloca %yashy_str
+%slot4 = alloca %yashy_str
+%slot5 = alloca %yashy_str
 %slot6 = alloca i64
+%slot7 = alloca i64
+%slot8 = alloca %yashy_str
+%slot9 = alloca %yashy_str
+%slot10 = alloca %yashy_str
+%slot11 = alloca %yashy_str
+%slot12 = alloca %yashy_str
+%slot13 = alloca %yashy_str
+%slot14 = alloca { i64 }
+%slot15 = alloca i64
 call void @yashy_runtime_init()
 call void @yashy_args_init(i32 %argc, i8** %argv)
 %t2 = call i8* @yashy_mutex_new()
@@ -196,22 +222,25 @@ store i64 1, ptr %slot2
 %t11 = icmp ne i8 %t10, 0
 br i1 %t11, label %bb0_then, label %bb1_else
 bb0_then:
-%t12 = call i8* @yashy_str_from_i64(i64 1)
-call void @yashy_print_line_str(i8* %t12)
-call void @yashy_str_release_atomic(i8* %t12)
+call void @yashy_str_from_i64_into(ptr %slot3, i64 1)
+%t12 = load %yashy_str, ptr %slot3
+store %yashy_str %t12, ptr %slot4
+call void @yashy_print_line_str(ptr %slot4)
+store %yashy_str %t12, ptr %slot5
+call void @yashy_str_release_value_atomic(ptr %slot5)
 br label %bb2_merge
 bb1_else:
 br label %bb2_merge
 bb2_merge:
 %t13 = load i8*, ptr %slot1
-store i64 zeroinitializer, ptr %slot3
+store i64 zeroinitializer, ptr %slot6
 %t14 = getelementptr i64, ptr null, i32 1
 %t15 = ptrtoint ptr %t14 to i64
-%t16 = call i8 @yashy_chan_recv(i8* %t13, ptr %slot3, i64 %t15)
+%t16 = call i8 @yashy_chan_recv(i8* %t13, ptr %slot6, i64 %t15)
 %t17 = zext i8 %t16 to i64
 %t18 = trunc i64 %t17 to i8
 %t19 = insertvalue { i8, i64 } undef, i8 %t18, 0
-%t20 = load i64, ptr %slot3
+%t20 = load i64, ptr %slot6
 %t21 = insertvalue { i8, i64 } %t19, i64 %t20, 1
 %t22 = extractvalue { i8, i64 } %t21, 0
 %t23 = icmp eq i8 %t22, 1
@@ -222,30 +251,36 @@ bb7_test:
 br i1 %t25, label %bb5_arm, label %bb3_result
 bb4_arm:
 %t26 = extractvalue { i8, i64 } %t21, 1
-store i64 %t26, ptr %slot4
-%t27 = load i64, ptr %slot4
-%t28 = call i8* @yashy_str_from_i64(i64 %t27)
-call void @yashy_print_line_str(i8* %t28)
-call void @yashy_str_release_atomic(i8* %t28)
+store i64 %t26, ptr %slot7
+%t27 = load i64, ptr %slot7
+call void @yashy_str_from_i64_into(ptr %slot8, i64 %t27)
+%t28 = load %yashy_str, ptr %slot8
+store %yashy_str %t28, ptr %slot9
+call void @yashy_print_line_str(ptr %slot9)
+store %yashy_str %t28, ptr %slot10
+call void @yashy_str_release_value_atomic(ptr %slot10)
 br label %bb3_result
 bb5_arm:
-%t29 = call i8* @yashy_str_from_i64(i64 0)
-call void @yashy_print_line_str(i8* %t29)
-call void @yashy_str_release_atomic(i8* %t29)
+call void @yashy_str_from_i64_into(ptr %slot11, i64 0)
+%t29 = load %yashy_str, ptr %slot11
+store %yashy_str %t29, ptr %slot12
+call void @yashy_print_line_str(ptr %slot12)
+store %yashy_str %t29, ptr %slot13
+call void @yashy_str_release_value_atomic(ptr %slot13)
 br label %bb3_result
 bb3_result:
 %t30 = load i8*, ptr %slot1
 call void @yashy_chan_close(i8* %t30)
 %t31 = load i8*, ptr %slot1
 call void @yashy_chan_free(i8* %t31)
-%t32 = getelementptr inbounds { i64 }, ptr %slot5, i32 0, i32 0
+%t32 = getelementptr inbounds { i64 }, ptr %slot14, i32 0, i32 0
 store i64 7, ptr %t32
 %t33 = getelementptr { i64 }, ptr null, i32 1
 %t34 = ptrtoint ptr %t33 to i64
-%t35 = call i32 @yashy_thread_spawn(i8* @yashy_thread_entry_0, i8* %slot5, i64 %t34)
+%t35 = call i32 @yashy_thread_spawn(i8* @yashy_thread_entry_0, i8* %slot14, i64 %t34)
 %t36 = sext i32 %t35 to i64
-store i64 %t36, ptr %slot6
-%t37 = load i64, ptr %slot6
+store i64 %t36, ptr %slot15
+%t37 = load i64, ptr %slot15
 %t38 = trunc i64 %t37 to i32
 %t39 = call i32 @yashy_thread_join(i32 %t38)
 ret i32 0

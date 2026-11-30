@@ -49,7 +49,7 @@ fn concat_is_one_call_and_does_not_touch_its_operands() {
         "one concat, one call:\n{ir_text}"
     );
     assert!(
-        ir_text.contains("call i8* @yashy_str_concat(i8* @.str."),
+        ir_text.contains("call void @yashy_str_concat_into(ptr "),
         "a literal operand is addressed by its global:\n{ir_text}"
     );
     assert_eq!(
@@ -72,7 +72,7 @@ fn a_temporary_an_operation_built_is_released_when_consumed() {
         "the conversion and the concatenation are both released:\n{ir_text}"
     );
     assert!(
-        ir_text.contains("call void @yashy_str_release(i8* "),
+        ir_text.contains("call void @yashy_str_release_value(ptr "),
         "the release is a call into the runtime:\n{ir_text}"
     );
 }
@@ -94,7 +94,7 @@ fn a_bound_string_is_released_at_scope_exit_not_by_the_read() {
         "one release, at scope exit:\n{ir_text}"
     );
     let release = ir_text
-        .find("call void @yashy_str_release")
+        .find("call void @yashy_str_release_value")
         .expect("a scope-exit release");
     let last_read = ir_text
         .find("call void @yashy_print_line_str")
@@ -129,10 +129,10 @@ fn reassignment_appends_to_the_bound_string_in_place() {
         "no fresh string is built for the append:\n{ir_text}"
     );
     let append = ir_text
-        .find("call i8* @yashy_str_append")
+        .find("call void @yashy_str_append_into")
         .expect("the replacement is appended");
     let release = ir_text
-        .find("call void @yashy_str_release")
+        .find("call void @yashy_str_release_value")
         .expect("the binding is released at scope exit");
     assert!(
         append < release,
@@ -157,10 +157,10 @@ fn chained_concat_builds_once_then_extends() {
         "the second operator extends the first result:\n{ir_text}"
     );
     let concat = ir_text
-        .find("call i8* @yashy_str_concat")
+        .find("call void @yashy_str_concat_into")
         .expect("the first pair is concatenated");
     let append = ir_text
-        .find("call i8* @yashy_str_append")
+        .find("call void @yashy_str_append_into")
         .expect("the second operator appends");
     assert!(
         concat < append,
@@ -195,7 +195,7 @@ fn len_is_a_runtime_call_and_yields_i64() {
     let ir_text = ir("fn main() { let hello = \"hello\"; print(hello.len()); }");
     assert_eq!(call_count(&ir_text, "@yashy_str_len"), 1, "{ir_text}");
     assert!(
-        ir_text.contains("call i64 @yashy_str_len(i8* "),
+        ir_text.contains("call i64 @yashy_str_len(ptr "),
         "the length is an `i64`:\n{ir_text}"
     );
 }
@@ -209,7 +209,7 @@ fn byte_at_is_a_runtime_call_and_yields_i64() {
     let ir_text = ir("fn main() { let abc = \"abc\"; print(abc.byte_at(1)); }");
     assert_eq!(call_count(&ir_text, "@yashy_str_byte_at"), 1, "{ir_text}");
     assert!(
-        ir_text.contains("call i8 @yashy_str_byte_at(i8* ") && ir_text.contains(", i64 1)"),
+        ir_text.contains("call i8 @yashy_str_byte_at(ptr ") && ir_text.contains(", i64 1)"),
         "the byte is an `i8` and the index is passed through:\n{ir_text}"
     );
 }
@@ -232,7 +232,7 @@ fn a_string_operation_result_can_be_bound_and_reassigned() {
         "the reassignment appends to the bound string:\n{ir_text}"
     );
     assert!(
-        ir_text.contains("store i8* ") && ir_text.contains("load i8*, ptr"),
+        ir_text.contains("store %yashy_str ") && ir_text.contains("load %yashy_str, ptr"),
         "string values live in slots like any other value:\n{ir_text}"
     );
 }

@@ -95,11 +95,11 @@ fn a_result_question_mark_rebuilds_a_different_ok_payload() {
         "the failure path must build a value, not give up:\n{ir}"
     );
     assert!(
-        ir.contains("insertvalue { i8, i8*, i8* } undef, i8 1, 0"),
+        ir.contains("insertvalue { i8, %yashy_str, %yashy_str } undef, i8 1, 0"),
         "the failure must be tag 1 (`Err`) in the return type:\n{ir}"
     );
     assert!(
-        ir.contains("extractvalue { i8, i64, i8* }") && ir.contains("insertvalue { i8, i8*, i8* }"),
+        ir.contains("extractvalue { i8, i64, %yashy_str }") && ir.contains("insertvalue { i8, %yashy_str, %yashy_str }"),
         "the error payload must be carried from the subject's shape into the \
          return shape:\n{ir}"
     );
@@ -118,7 +118,7 @@ fn an_option_question_mark_rebuilds_a_different_payload() {
         "the failure path must build a value, not give up:\n{ir}"
     );
     assert!(
-        ir.contains("insertvalue { i8, i8* } undef, i8 0, 0"),
+        ir.contains("insertvalue { i8, %yashy_str } undef, i8 0, 0"),
         "`None` is tag 0 with no payload:\n{ir}"
     );
 }

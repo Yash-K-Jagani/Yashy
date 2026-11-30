@@ -12,8 +12,10 @@ Two suites live here:
 `features/string_inline.ya` is measured separately, not by the feature table:
 `yashyc bench --measure benchmarks/features/string_inline.ya --compare <binary>`
 builds it with the current compiler and interleaves it with a binary built by a
-baseline compiler. Its row lives in `baselines/sso-linux.bench`; the human and
-JSON renderings both report the comparison median.
+baseline compiler. Its row lives in `baselines/sso-linux.bench` (inline header,
+one allocation) and `baselines/sso-byvalue-linux.bench` (by-value construction,
+no allocation for a short result); the human and JSON renderings both report
+the comparison median.
 
 Everything is reproducible from the repository root after
 `cargo build --release --workspace`:

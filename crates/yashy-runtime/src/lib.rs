@@ -410,9 +410,30 @@ unsafe extern "C" {
     pub fn yashy_map_values(out: *mut YashySlice, map: *const YashyMap);
 }
 
-// The string half of the contract. A `string` value is a pointer to an
-// `YashyStr` in both the IR and here, so Rust tests can drive the same linked
-// operations the generated code calls.
+// The string half of the contract. Generated code passes `%yashy_str` values;
+// the runtime keeps its pointer API, so tests stage a value the same way the
+// compiler does before calling these entry points.
+
+unsafe extern "C" {
+    /// Headers allocated by the pointer API. A by-value constructor never
+    /// moves this counter, so a short string can be proven allocation-free.
+    pub fn yashy_str_header_allocations_now() -> c_longlong;
+
+    /// The same count for the calling thread, so a test stays stable while
+    /// other test threads build strings.
+    pub fn yashy_str_header_allocations_here() -> c_longlong;
+
+    /// Release a reference held by a caller-owned value slot without freeing
+    /// the header, which may live on the stack.
+    pub fn yashy_str_release_value(s: *mut YashyStr);
+
+
+    /// The atomic half of [`yashy_str_release_value`].
+    pub fn yashy_str_release_value_atomic(s: *mut YashyStr);
+
+    /// Build an integer string directly in `out`.
+    pub fn yashy_str_from_i64_into(out: *mut YashyStr, value: c_longlong);
+}
 
 unsafe extern "C" {
     /// The byte length of `s`, not counting the NUL. Null is length zero.

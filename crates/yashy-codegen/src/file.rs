@@ -55,10 +55,10 @@ pub fn gen_read_bytes(ctx: &mut FnCtx<'_>, args: &[HirExpr], ret: &TypeKind) -> 
     let path = gen_expr(ctx, path_expr);
 
     // Copy the path to a NUL-terminated buffer the C function may keep.
+    let slot = crate::strings::stage_str(ctx, &path.value);
     let path_copy = ctx.tmp();
     ctx.push(format!(
-        "{path_copy} = call i8* @yashy_str_cstr(i8* {})",
-        path.value
+        "{path_copy} = call i8* @yashy_str_cstr(ptr {slot})",
     ));
 
     // The out slot where the runtime writes the slice header.
@@ -147,10 +147,10 @@ pub fn gen_write_bytes(ctx: &mut FnCtx<'_>, args: &[HirExpr]) -> GenValue {
     let path = gen_expr(ctx, path_expr);
     let body = gen_expr(ctx, body_expr);
 
+    let slot = crate::strings::stage_str(ctx, &path.value);
     let path_copy = ctx.tmp();
     ctx.push(format!(
-        "{path_copy} = call i8* @yashy_str_cstr(i8* {})",
-        path.value
+        "{path_copy} = call i8* @yashy_str_cstr(ptr {slot})",
     ));
     ctx.release_owned(&path.value);
 
@@ -222,6 +222,18 @@ pub fn gen_write_bytes(ctx: &mut FnCtx<'_>, args: &[HirExpr]) -> GenValue {
 /// One variant of an `Option`/`Result`: the tag, `null` in every absent
 /// `string` payload field, and the variant's own payload when it has one.
 ///
+/// Transfer a pointer-API string result into a by-value slot.
+///
+/// The runtime frees only the heap header; the shared byte buffer and its
+/// count move with the struct into the caller's slot. A NULL result becomes an
+/// inert empty string, so an absent payload is safe to release.
+fn take_string_value(ctx: &mut FnCtx<'_>, pointer: &str) -> String {
+    let slot = ctx.alloc_slot();
+    ctx.push_alloca(format!("{slot} = alloca %yashy_str"));
+    ctx.push(format!("call void @yashy_str_take(i8* {pointer}, ptr {slot})"));
+    crate::strings::unpack_str(ctx, &slot)
+}
+
 /// `field` is the payload field this variant uses (`None` for `None`), and it
 /// is exactly the field that must *not* be nulled. Writing the absent string
 /// fields as `null` is what makes releasing the aggregate unconditional-safe:
@@ -242,7 +254,7 @@ fn tagged_value(
         }
         let next = ctx.tmp();
         ctx.push(format!(
-            "{next} = insertvalue {repr} {acc}, i8* null, {absent}"
+            "{next} = insertvalue {repr} {acc}, %yashy_str zeroinitializer, {absent}"
         ));
         acc = next;
     }
@@ -368,7 +380,8 @@ pub fn gen_read_line(ctx: &mut FnCtx<'_>, ret: &TypeKind) -> GenValue {
     ctx.push(format!("{line} = call i8* @yashy_read_line()"));
     let present = ctx.tmp();
     ctx.push(format!("{present} = icmp ne i8* {line}, null"));
-    finish_option(ctx, ret, &present, Some(("i8*", &line)), "read_line")
+    let value = take_string_value(ctx, &line);
+    finish_option(ctx, ret, &present, Some(("%yashy_str", &value)), "read_line")
 }
 
 /// Lower `read_file(path: string) -> Result[string, io.Error]`.
@@ -377,10 +390,10 @@ pub fn gen_read_file(ctx: &mut FnCtx<'_>, args: &[HirExpr], ret: &TypeKind) -> G
         return zero_result(ctx, ret);
     };
     let path = gen_expr(ctx, path_expr);
+    let slot = crate::strings::stage_str(ctx, &path.value);
     let path_copy = ctx.tmp();
     ctx.push(format!(
-        "{path_copy} = call i8* @yashy_str_cstr(i8* {})",
-        path.value
+        "{path_copy} = call i8* @yashy_str_cstr(ptr {slot})",
     ));
     let out_slot = ctx.alloc_slot();
     ctx.push_alloca(format!("{out_slot} = alloca i8*"));
@@ -393,7 +406,8 @@ pub fn gen_read_file(ctx: &mut FnCtx<'_>, args: &[HirExpr], ret: &TypeKind) -> G
     ctx.release_owned(&path.value);
     let contents = ctx.tmp();
     ctx.push(format!("{contents} = load i8*, ptr {out_slot}"));
-    finish_result(ctx, ret, &code, Some(("i8*", &contents)), "read_file")
+    let value = take_string_value(ctx, &contents);
+    finish_result(ctx, ret, &code, Some(("%yashy_str", &value)), "read_file")
 }
 
 /// Lower `write_file(path: string, body: string) -> Result[void, io.Error]`.
@@ -407,20 +421,20 @@ pub fn gen_write_file(ctx: &mut FnCtx<'_>, args: &[HirExpr]) -> GenValue {
     };
     let path = gen_expr(ctx, path_expr);
     let body = gen_expr(ctx, body_expr);
+    let slot = crate::strings::stage_str(ctx, &path.value);
     let path_copy = ctx.tmp();
     ctx.push(format!(
-        "{path_copy} = call i8* @yashy_str_cstr(i8* {})",
-        path.value
+        "{path_copy} = call i8* @yashy_str_cstr(ptr {slot})",
     ));
+    let slot = crate::strings::stage_str(ctx, &body.value);
     let bytes = ctx.tmp();
     ctx.push(format!(
-        "{bytes} = call i8* @yashy_str_ptr(i8* {})",
-        body.value
+        "{bytes} = call i8* @yashy_str_ptr(ptr {slot})",
     ));
+    let slot = crate::strings::stage_str(ctx, &body.value);
     let len = ctx.tmp();
     ctx.push(format!(
-        "{len} = call i64 @yashy_str_len(i8* {})",
-        body.value
+        "{len} = call i64 @yashy_str_len(ptr {slot})",
     ));
     let code = ctx.tmp();
     ctx.push(format!(
@@ -439,10 +453,10 @@ pub fn gen_log(ctx: &mut FnCtx<'_>, args: &[HirExpr], level: &str) -> GenValue {
     let value = gen_expr(ctx, &args[0]);
     // `yashy_str_cstr` copies the bytes into a NUL-terminated buffer the sink
     // may read; the copy is released after the call.
+    let slot = crate::strings::stage_str(ctx, &value.value);
     let text = ctx.tmp();
     ctx.push(format!(
-        "{text} = call i8* @yashy_str_cstr(i8* {})",
-        value.value
+        "{text} = call i8* @yashy_str_cstr(ptr {slot})",
     ));
     let level_global = ctx.module.intern_string(level.as_bytes());
     ctx.push(format!(
@@ -460,10 +474,10 @@ pub fn gen_log(ctx: &mut FnCtx<'_>, args: &[HirExpr], level: &str) -> GenValue {
 pub fn gen_metrics(ctx: &mut FnCtx<'_>, args: &[HirExpr], kind: &str) -> GenValue {
     let name = gen_expr(ctx, &args[0]);
     let value = gen_expr(ctx, &args[1]);
+    let slot = crate::strings::stage_str(ctx, &name.value);
     let text = ctx.tmp();
     ctx.push(format!(
-        "{text} = call i8* @yashy_str_cstr(i8* {})",
-        name.value
+        "{text} = call i8* @yashy_str_cstr(ptr {slot})",
     ));
     let kind_global = ctx.module.intern_string(kind.as_bytes());
     ctx.push(format!(
@@ -489,10 +503,10 @@ pub fn gen_getenv(ctx: &mut FnCtx<'_>, args: &[HirExpr], ret: &TypeKind) -> GenV
         return zero_option(ctx, ret);
     };
     let name = gen_expr(ctx, name_expr);
+    let slot = crate::strings::stage_str(ctx, &name.value);
     let name_copy = ctx.tmp();
     ctx.push(format!(
-        "{name_copy} = call i8* @yashy_str_cstr(i8* {})",
-        name.value
+        "{name_copy} = call i8* @yashy_str_cstr(ptr {slot})",
     ));
     let out_slot = ctx.alloc_slot();
     ctx.push_alloca(format!("{out_slot} = alloca i8*"));
@@ -503,11 +517,12 @@ pub fn gen_getenv(ctx: &mut FnCtx<'_>, args: &[HirExpr], ret: &TypeKind) -> GenV
     ));
     ctx.push(format!("call void @yashy_free(i8* {name_copy})"));
     ctx.release_owned(&name.value);
-    let value = ctx.tmp();
-    ctx.push(format!("{value} = load i8*, ptr {out_slot}"));
+    let raw = ctx.tmp();
+    ctx.push(format!("{raw} = load i8*, ptr {out_slot}"));
+    let value = take_string_value(ctx, &raw);
     let present = ctx.tmp();
     ctx.push(format!("{present} = icmp ne i32 {flag}, 0"));
-    finish_option(ctx, ret, &present, Some(("i8*", &value)), "getenv")
+    finish_option(ctx, ret, &present, Some(("%yashy_str", &value)), "getenv")
 }
 
 /// Lower `getcwd() -> Result[string, io.Error]`.
@@ -517,9 +532,10 @@ pub fn gen_getcwd(ctx: &mut FnCtx<'_>, ret: &TypeKind) -> GenValue {
     ctx.push(format!("store i8* null, ptr {out_slot}"));
     let code = ctx.tmp();
     ctx.push(format!("{code} = call i64 @yashy_getcwd(ptr {out_slot})"));
-    let value = ctx.tmp();
-    ctx.push(format!("{value} = load i8*, ptr {out_slot}"));
-    finish_result(ctx, ret, &code, Some(("i8*", &value)), "getcwd")
+    let raw = ctx.tmp();
+    ctx.push(format!("{raw} = load i8*, ptr {out_slot}"));
+    let value = take_string_value(ctx, &raw);
+    finish_result(ctx, ret, &code, Some(("%yashy_str", &value)), "getcwd")
 }
 
 /// Lower `s.parse_i64() -> Option[int]`.
@@ -531,10 +547,10 @@ pub fn gen_parse_i64(ctx: &mut FnCtx<'_>, args: &[HirExpr], ret: &TypeKind) -> G
     let out_slot = ctx.alloc_slot();
     ctx.push_alloca(format!("{out_slot} = alloca i64"));
     ctx.push(format!("store i64 0, ptr {out_slot}"));
+    let text_slot = crate::strings::stage_str(ctx, &text.value);
     let flag = ctx.tmp();
     ctx.push(format!(
-        "{flag} = call i64 @yashy_parse_i64(i8* {}, ptr {out_slot})",
-        text.value
+        "{flag} = call i64 @yashy_parse_i64(ptr {text_slot}, ptr {out_slot})"
     ));
     ctx.release_owned(&text.value);
     let value = ctx.tmp();
@@ -553,10 +569,10 @@ pub fn gen_parse_f64(ctx: &mut FnCtx<'_>, args: &[HirExpr], ret: &TypeKind) -> G
     let out_slot = ctx.alloc_slot();
     ctx.push_alloca(format!("{out_slot} = alloca double"));
     ctx.push(format!("store double 0.0, ptr {out_slot}"));
+    let text_slot = crate::strings::stage_str(ctx, &text.value);
     let flag = ctx.tmp();
     ctx.push(format!(
-        "{flag} = call i64 @yashy_parse_f64(i8* {}, ptr {out_slot})",
-        text.value
+        "{flag} = call i64 @yashy_parse_f64(ptr {text_slot}, ptr {out_slot})"
     ));
     ctx.release_owned(&text.value);
     let value = ctx.tmp();
@@ -578,10 +594,11 @@ pub fn gen_zone_offset(ctx: &mut FnCtx<'_>, args: &[HirExpr], ret: &TypeKind) ->
     let out_slot = ctx.alloc_slot();
     ctx.push_alloca(format!("{out_slot} = alloca i64"));
     ctx.push(format!("store i64 0, ptr {out_slot}"));
+    let name_slot = crate::strings::stage_str(ctx, &name.value);
     let flag = ctx.tmp();
     ctx.push(format!(
-        "{flag} = call i64 @yashy_zone_offset(i8* {}, i64 {}, ptr {out_slot})",
-        name.value, unix.value
+        "{flag} = call i64 @yashy_zone_offset(ptr {name_slot}, i64 {}, ptr {out_slot})",
+        unix.value
     ));
     ctx.release_owned(&name.value);
     let value = ctx.tmp();

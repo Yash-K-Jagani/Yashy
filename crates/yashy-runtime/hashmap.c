@@ -376,7 +376,10 @@ void yashy_map_keys(yashy_slice *out, const yashy_map *map) {
     if (count == 0) {
         return;
     }
-    data = (unsigned char *)yashy_alloc_small(count * map->key_size, 8);
+    long long stride = map->key_kind == 2
+        ? yashy_str_layout_size()
+        : map->key_size;
+    data = (unsigned char *)yashy_alloc_small(count * stride, 8);
     if (data == NULL) {
         return;
     }
@@ -386,12 +389,15 @@ void yashy_map_keys(yashy_slice *out, const yashy_map *map) {
             continue;
         }
         if (map->key_kind == 2) {
-            yashy_str_retain(
-                *(yashy_str *const *)(map->keys + index * map->key_size)
-            );
+            /* The table stores a pointer; the returned slice holds values. */
+            yashy_str *key = *(yashy_str *const *)(map->keys + index * map->key_size);
+            yashy_str_retain(key);
+            yashy_str_copy_into((yashy_str *)(data + count * stride), key);
+            count++;
+            continue;
         }
         memcpy(
-            data + count * map->key_size,
+            data + count * stride,
             map->keys + index * map->key_size,
             (size_t)map->key_size
         );

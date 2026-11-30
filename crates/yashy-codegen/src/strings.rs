@@ -7,10 +7,124 @@
 //! the runtime copies the bytes it is given and keeps no pointer, so an operand
 //! the expression itself built is released right after the call. A literal
 //! (refcount -1) and a local's value are not owned names and are left alone.
+//!
+//! A generated `string` is now the `%yashy_str` struct itself. The runtime
+//! entry points still take a pointer, so `stage_str` and `unpack_str` are the
+//! bridge at every call boundary.
 
 use yashy_sema::{BinOp, HirExpr, TypeKind};
 
 use crate::expr_gen::{gen_expr, FnCtx, GenValue, RefKind};
+
+/// Entry-block storage for one string value.
+///
+/// LLVM keeps one static slot per function; the slot dominates every use,
+/// including uses inside a loop. The runtime still takes a pointer to the
+/// header, so every generated string value is staged here before a call.
+pub fn stage_str(ctx: &mut FnCtx<'_>, value: &str) -> String {
+    let slot = ctx.alloc_slot();
+    ctx.push_alloca(format!("{slot} = alloca %yashy_str"));
+    ctx.push(format!("store %yashy_str {value}, ptr {slot}"));
+    slot
+}
+
+/// The string value held at `ptr`, as an SSA `%yashy_str`.
+pub fn unpack_str(ctx: &mut FnCtx<'_>, ptr: &str) -> String {
+    let value = ctx.tmp();
+    ctx.push(format!("{value} = load %yashy_str, ptr {ptr}"));
+    value
+}
+
+/// Call a runtime entry point whose arguments are already IR operands.
+/// A string result is loaded back into the by-value representation.
+pub fn call_raw_str(ctx: &mut FnCtx<'_>, ret_ty: &str, name: &str, args: &[&str]) -> String {
+    let result = ctx.tmp();
+    ctx.push(format!(
+        "{result} = call {ret_ty} @{name}({})",
+        args.join(", ")
+    ));
+    if ret_ty == "i8*" {
+        unpack_str(ctx, &result)
+    } else {
+        result
+    }
+}
+
+/// The pointer constructor whose result has a by-value `_into` counterpart.
+/// Only constructors that can build their header in the caller's slot are
+/// listed; the rest keep the pointer path and still allocate a header.
+pub fn into_symbol(name: &str) -> Option<&'static str> {
+    match name {
+        "yashy_str_from_i64" => Some("yashy_str_from_i64_into"),
+        "yashy_str_from_bool" => Some("yashy_str_from_bool_into"),
+        "yashy_str_from_char" => Some("yashy_str_from_char_into"),
+        "yashy_str_concat" => Some("yashy_str_concat_into"),
+        "yashy_str_append" => Some("yashy_str_append_into"),
+        "yashy_str_slice" => Some("yashy_str_slice_into"),
+        _ => None,
+    }
+}
+
+/// Build a string value directly in a fresh entry-block slot.
+///
+/// This is the by-value construction path: the runtime writes a short result
+/// into the slot, so no header is allocated. The returned SSA value is the
+/// loaded struct; the slot is still the storage later calls stage from.
+pub fn call_str_into(ctx: &mut FnCtx<'_>, name: &str, args: &[&str]) -> String {
+    let out = ctx.alloc_slot();
+    ctx.push_alloca(format!("{out} = alloca %yashy_str"));
+    let mut operands = vec![format!("ptr {out}")];
+    operands.extend(args.iter().map(|arg| arg.to_string()));
+    ctx.push(format!(
+        "call void @{name}_into({})",
+        operands.join(", ")
+    ));
+    unpack_str(ctx, &out)
+}
+
+/// Build a two-operand result in a fresh slot, staging both operands.
+pub fn call_str_into2(ctx: &mut FnCtx<'_>, name: &str, left: &str, right: &str) -> String {
+    let a = format!("ptr {}", stage_str(ctx, left));
+    let b = format!("ptr {}", stage_str(ctx, right));
+    call_str_into(ctx, name, &[&a, &b])
+}
+
+/// Call a one-string runtime entry point and unpack a by-value result.
+///
+/// `ret_ty` is passed rather than inferred from the symbol: the family
+/// includes `yashy_str_len` (`i64`), `yashy_str_byte_at` (`i8`), `eq` (`i1`)
+/// and the constructors (`i8*`), and a name table would hide that here.
+pub fn call_str1(ctx: &mut FnCtx<'_>, ret_ty: &str, name: &str, value: &str) -> String {
+    let slot = stage_str(ctx, value);
+    let result = ctx.tmp();
+    ctx.push(format!("{result} = call {ret_ty} @{name}(ptr {slot})"));
+    if ret_ty == "i8*" {
+        unpack_str(ctx, &result)
+    } else {
+        result
+    }
+}
+
+/// Call a two-string runtime entry point and unpack a by-value result.
+pub fn call_str2(
+    ctx: &mut FnCtx<'_>,
+    ret_ty: &str,
+    name: &str,
+    left: &str,
+    right: &str,
+) -> String {
+    let left_slot = stage_str(ctx, left);
+    let right_slot = stage_str(ctx, right);
+    let result = ctx.tmp();
+    ctx.push(format!(
+        "{result} = call {ret_ty} @{name}(ptr {left_slot}, ptr {right_slot})"
+    ));
+    if ret_ty == "i8*" {
+        unpack_str(ctx, &result)
+    } else {
+        result
+    }
+}
 
 /// The IR spelling of a slice header, matching `crate::slices`.
 const SLICE_REPR: &str = "{ i8*, i64, i64 }";
@@ -36,11 +150,7 @@ pub fn gen_string_binary(ctx: &mut FnCtx<'_>, op: BinOp, l: &GenValue, r: &GenVa
             // new string and releases the old one. Either way the temporary is
             // forgotten here and the result is what the caller owns.
             if ctx.is_owned(&l.value) {
-                let appended = ctx.tmp();
-                ctx.push(format!(
-                    "{appended} = call i8* @yashy_str_append(i8* {}, i8* {})",
-                    l.value, r.value
-                ));
+                let appended = call_str_into2(ctx, "yashy_str_append", &l.value, &r.value);
                 ctx.forget_owned(&l.value);
                 ctx.mark_owned(&appended, RefKind::Str);
                 ctx.release_owned(&r.value);
@@ -49,11 +159,7 @@ pub fn gen_string_binary(ctx: &mut FnCtx<'_>, op: BinOp, l: &GenValue, r: &GenVa
                     ty: TypeKind::Str,
                 };
             }
-            let joined = ctx.tmp();
-            ctx.push(format!(
-                "{joined} = call i8* @yashy_str_concat(i8* {}, i8* {})",
-                l.value, r.value
-            ));
+            let joined = call_str_into2(ctx, "yashy_str_concat", &l.value, &r.value);
             // The result is a fresh string the caller owns; the operands have
             // been copied, so an owned one is released here.
             ctx.mark_owned(&joined, RefKind::Str);
@@ -65,11 +171,7 @@ pub fn gen_string_binary(ctx: &mut FnCtx<'_>, op: BinOp, l: &GenValue, r: &GenVa
             }
         }
         BinOp::Eq | BinOp::Ne => {
-            let equal = ctx.tmp();
-            ctx.push(format!(
-                "{equal} = call i1 @yashy_str_eq(i8* {}, i8* {})",
-                l.value, r.value
-            ));
+            let equal = call_str2(ctx, "i1", "yashy_str_eq", &l.value, &r.value);
             // The comparison reads the bytes and keeps nothing.
             ctx.release_owned(&l.value);
             ctx.release_owned(&r.value);
@@ -110,16 +212,17 @@ pub fn gen_str_byte_at(ctx: &mut FnCtx<'_>, args: &[yashy_sema::HirExpr]) -> Gen
         .map(|a| crate::expr_gen::gen_expr(ctx, a))
         .filter(|v| !v.value.is_empty())
         .map(|v| v.value)
-        .unwrap_or_else(|| "null".to_string());
+        .unwrap_or_else(|| "%yashy_str zeroinitializer".to_string());
     let index = args
         .get(1)
         .map(|a| crate::expr_gen::gen_expr(ctx, a))
         .filter(|v| !v.value.is_empty())
         .map(|v| v.value)
         .unwrap_or_else(|| "0".to_string());
+    let slot = stage_str(ctx, &value);
     let byte = ctx.tmp();
     ctx.push(format!(
-        "{byte} = call i8 @yashy_str_byte_at(i8* {value}, i64 {index})"
+        "{byte} = call i8 @yashy_str_byte_at(ptr {slot}, i64 {index})"
     ));
     ctx.release_owned(&value);
     GenValue {
@@ -139,9 +242,8 @@ pub fn gen_str_len(ctx: &mut FnCtx<'_>, args: &[yashy_sema::HirExpr]) -> GenValu
         .map(|a| crate::expr_gen::gen_expr(ctx, a))
         .filter(|v| !v.value.is_empty())
         .map(|v| v.value)
-        .unwrap_or_else(|| "null".to_string());
-    let length = ctx.tmp();
-    ctx.push(format!("{length} = call i64 @yashy_str_len(i8* {value})"));
+        .unwrap_or_else(|| "%yashy_str zeroinitializer".to_string());
+    let length = call_str1(ctx, "i64", "yashy_str_len", &value);
     // The length is read out and nothing is kept, so a temporary is consumed.
     ctx.release_owned(&value);
     GenValue {
@@ -168,11 +270,8 @@ pub fn gen_str_graphemes(ctx: &mut FnCtx<'_>, args: &[yashy_sema::HirExpr]) -> G
         .map(|a| crate::expr_gen::gen_expr(ctx, a))
         .filter(|v| !v.value.is_empty())
         .map(|v| v.value)
-        .unwrap_or_else(|| "null".to_string());
-    let count = ctx.tmp();
-    ctx.push(format!(
-        "{count} = call i64 @yashy_str_grapheme_count(i8* {value})"
-    ));
+        .unwrap_or_else(|| "%yashy_str zeroinitializer".to_string());
+    let count = call_str1(ctx, "i64", "yashy_str_grapheme_count", &value);
     ctx.release_owned(&value);
     GenValue {
         value: count,
@@ -191,17 +290,19 @@ pub fn gen_str_grapheme_at(ctx: &mut FnCtx<'_>, args: &[yashy_sema::HirExpr]) ->
         .map(|a| crate::expr_gen::gen_expr(ctx, a))
         .filter(|v| !v.value.is_empty())
         .map(|v| v.value)
-        .unwrap_or_else(|| "null".to_string());
+        .unwrap_or_else(|| "%yashy_str zeroinitializer".to_string());
     let index = args
         .get(1)
         .map(|a| crate::expr_gen::gen_expr(ctx, a))
         .filter(|v| !v.value.is_empty())
         .map(|v| v.value)
         .unwrap_or_else(|| "0".to_string());
+    let slot = stage_str(ctx, &value);
     let cluster = ctx.tmp();
     ctx.push(format!(
-        "{cluster} = call i8* @yashy_str_grapheme_at(i8* {value}, i64 {index})"
+        "{cluster} = call i8* @yashy_str_grapheme_at(ptr {slot}, i64 {index})"
     ));
+    let cluster = unpack_str(ctx, &cluster);
     ctx.release_owned(&value);
     ctx.mark_owned(&cluster, RefKind::Str);
     GenValue {
@@ -220,7 +321,7 @@ pub fn gen_str_grapheme_slice(ctx: &mut FnCtx<'_>, args: &[yashy_sema::HirExpr])
         .map(|a| crate::expr_gen::gen_expr(ctx, a))
         .filter(|v| !v.value.is_empty())
         .map(|v| v.value)
-        .unwrap_or_else(|| "null".to_string());
+        .unwrap_or_else(|| "%yashy_str zeroinitializer".to_string());
     let start = args
         .get(1)
         .map(|a| crate::expr_gen::gen_expr(ctx, a))
@@ -233,10 +334,12 @@ pub fn gen_str_grapheme_slice(ctx: &mut FnCtx<'_>, args: &[yashy_sema::HirExpr])
         .filter(|v| !v.value.is_empty())
         .map(|v| v.value)
         .unwrap_or_else(|| "0".to_string());
+    let slot = stage_str(ctx, &value);
     let sliced = ctx.tmp();
     ctx.push(format!(
-        "{sliced} = call i8* @yashy_str_grapheme_slice(i8* {value}, i64 {start}, i64 {end})"
+        "{sliced} = call i8* @yashy_str_grapheme_slice(ptr {slot}, i64 {start}, i64 {end})"
     ));
+    let sliced = unpack_str(ctx, &sliced);
     ctx.release_owned(&value);
     ctx.mark_owned(&sliced, RefKind::Str);
     GenValue {
@@ -254,9 +357,8 @@ pub fn gen_str_transform(ctx: &mut FnCtx<'_>, args: &[HirExpr], symbol: &str) ->
         .map(|a| crate::expr_gen::gen_expr(ctx, a))
         .filter(|v| !v.value.is_empty())
         .map(|v| v.value)
-        .unwrap_or_else(|| "null".to_string());
-    let out = ctx.tmp();
-    ctx.push(format!("{out} = call i8* @{symbol}(i8* {value})"));
+        .unwrap_or_else(|| "%yashy_str zeroinitializer".to_string());
+    let out = call_str1(ctx, "i8*", symbol, &value);
     ctx.release_owned(&value);
     ctx.mark_owned(&out, RefKind::Str);
     GenValue {
@@ -272,11 +374,8 @@ pub fn gen_str_display_width(ctx: &mut FnCtx<'_>, args: &[HirExpr]) -> GenValue 
         .map(|a| crate::expr_gen::gen_expr(ctx, a))
         .filter(|v| !v.value.is_empty())
         .map(|v| v.value)
-        .unwrap_or_else(|| "null".to_string());
-    let width = ctx.tmp();
-    ctx.push(format!(
-        "{width} = call i64 @yashy_str_display_width(i8* {value})"
-    ));
+        .unwrap_or_else(|| "%yashy_str zeroinitializer".to_string());
+    let width = call_str1(ctx, "i64", "yashy_str_display_width", &value);
     ctx.release_owned(&value);
     GenValue {
         value: width,
@@ -299,10 +398,11 @@ pub fn gen_str_get(ctx: &mut FnCtx<'_>, args: &[HirExpr], option_ty: &TypeKind) 
     let out_slot = ctx.alloc_slot();
     ctx.push_alloca(format!("{out_slot} = alloca i64"));
     ctx.push(format!("store i64 0, ptr {out_slot}"));
+    let slot = stage_str(ctx, &value.value);
     let flag = ctx.tmp();
     ctx.push(format!(
-        "{flag} = call i64 @yashy_str_get(i8* {}, i64 {}, ptr {out_slot})",
-        value.value, index.value
+        "{flag} = call i64 @yashy_str_get(ptr {slot}, i64 {}, ptr {out_slot})",
+        index.value
     ));
     ctx.release_owned(&value.value);
     crate::slices::option_from_flag(ctx, &flag, &out_slot, &element.kind, option_ty)
@@ -321,10 +421,11 @@ pub fn gen_str_index_of(ctx: &mut FnCtx<'_>, args: &[HirExpr], option_ty: &TypeK
     };
     let value = gen_expr(ctx, value_expr);
     let needle = gen_expr(ctx, needle_expr);
+    let value_slot = stage_str(ctx, &value.value);
+    let needle_slot = stage_str(ctx, &needle.value);
     let found_at = ctx.tmp();
     ctx.push(format!(
-        "{found_at} = call i64 @yashy_str_index_of(i8* {}, i8* {})",
-        value.value, needle.value
+        "{found_at} = call i64 @yashy_str_index_of(ptr {value_slot}, ptr {needle_slot})"
     ));
     ctx.release_owned(&value.value);
     ctx.release_owned(&needle.value);
@@ -354,9 +455,10 @@ pub fn gen_str_split(ctx: &mut FnCtx<'_>, args: &[HirExpr], slice_ty: &TypeKind)
     let out_slot = ctx.alloc_slot();
     ctx.push_alloca(format!("{out_slot} = alloca {SLICE_REPR}"));
     ctx.push(format!("store {SLICE_REPR} zeroinitializer, ptr {out_slot}"));
+    let value_slot = stage_str(ctx, &value.value);
+    let separator_slot = stage_str(ctx, &separator.value);
     ctx.push(format!(
-        "call void @yashy_str_split(ptr {out_slot}, i8* {}, i8* {})",
-        value.value, separator.value
+        "call void @yashy_str_split(ptr {out_slot}, ptr {value_slot}, ptr {separator_slot})"
     ));
     ctx.release_owned(&value.value);
     ctx.release_owned(&separator.value);
@@ -381,10 +483,8 @@ pub fn gen_str_lines(ctx: &mut FnCtx<'_>, args: &[HirExpr], slice_ty: &TypeKind)
     let out_slot = ctx.alloc_slot();
     ctx.push_alloca(format!("{out_slot} = alloca {SLICE_REPR}"));
     ctx.push(format!("store {SLICE_REPR} zeroinitializer, ptr {out_slot}"));
-    ctx.push(format!(
-        "call void @yashy_str_lines(ptr {out_slot}, i8* {})",
-        value.value
-    ));
+    let slot = stage_str(ctx, &value.value);
+    ctx.push(format!("call void @yashy_str_lines(ptr {out_slot}, ptr {slot})"));
     ctx.release_owned(&value.value);
     let result = ctx.tmp();
     ctx.push(format!("{result} = load {SLICE_REPR}, ptr {out_slot}"));

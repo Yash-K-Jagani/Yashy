@@ -780,16 +780,16 @@ pub fn annotate(ir: &str, hir: &HirProgram, sources: &SourceMap) -> String {
         .map(|(index, entry)| (entry.name.clone(), composite_base + index))
         .collect();
 
-    // `string` is an `i8*` to the runtime's `yashy_str`, so its debug type is
-    // the struct behind the pointer and the variable's expression dereferences.
-    // That is what lets the shipped LLDB summaries read `data` instead of
-    // printing an address.
-    let string_pointer = composite_base + type_entries.len();
-    let string_member = string_pointer + 1;
+    // A `string` is now the runtime's `yashy_str` by value: the variable's
+    // slot holds the struct, so its debug type is the struct itself and the
+    // variable expression is empty. The shipped LLDB summaries still read
+    // `data` on an inline string because `bytes()` points into the same slot.
+    let string_member = composite_base + type_entries.len();
     let char_pointer = string_member + 4;
     let string_type = char_pointer + 1;
-    let deref_expression = string_type + 1;
-    let empty_expression = deref_expression + 1;
+    let array_subrange = string_type + 1;
+    let array_type = array_subrange + 1;
+    let empty_expression = array_type + 1;
     // Every `llvm.dbg.declare` needs a location: LLVM's record form carries one
     // and a record with a null location is discarded, taking the whole
     // function's variable list with it. A function's own first line is the
@@ -835,11 +835,7 @@ pub fn annotate(ir: &str, hir: &HirProgram, sources: &SourceMap) -> String {
             });
             if let Some(index) = declared {
                 let variable = &variables[index];
-                let expression = if variable.tag == "string" {
-                    deref_expression
-                } else {
-                    empty_expression
-                };
+                let expression = empty_expression;
                 let location = variable
                     .decl
                     .as_ref()
@@ -1017,17 +1013,12 @@ pub fn annotate(ir: &str, hir: &HirProgram, sources: &SourceMap) -> String {
         ));
     }
 
-    // The runtime's string header. `refcount`, `len` and `cap` are `long long`;
-    // `data` is the byte pointer the summaries read, and the trailing 24-byte
-    // inline buffer is unnamed padding from a debugger's point of view: an
-    // inline string's `data` points into it, so showing `data` still shows the
-    // bytes. The layout is the one `runtime.c` documents, and it is only
-    // reachable through a `string` variable's pointer, which is why the type is
-    // a pointer to this struct.
-    out.push(format!(
-        "!{} = !DIDerivedType(tag: DW_TAG_pointer_type, name: \"yashy_str *\", baseType: !{}, size: 64)",
-        string_pointer, string_type
-    ));
+    // The runtime's string header, now a by-value `string`. `refcount`, `len`
+    // and `cap` are `long long`; `data` is the byte pointer the summaries read.
+    // The trailing 24-byte inline buffer is unnamed padding from a debugger's
+    // point of view: an inline string's bytes live in it, but `data` is unused
+    // for inline strings, so the LLDB summary reads the field rather than the
+    // inline bytes. The layout is the one `runtime.c` documents.
     for (index, name) in ["refcount", "len", "cap", "data"].iter().enumerate() {
         // `data` is `char *`: a pointer to the first byte, not the struct.
         let base = if index == 3 {
@@ -1050,14 +1041,27 @@ pub fn annotate(ir: &str, hir: &HirProgram, sources: &SourceMap) -> String {
         basic_base + 3
     ));
     out.push(format!(
-        "!{} = distinct !DICompositeType(tag: DW_TAG_structure_type, name: \"yashy_str\", scope: !4, file: !4, size: 448, align: 64, elements: !{{!{}, !{}, !{}, !{}}})",
+        "!{array_subrange} = !DISubrange(count: 24)"
+    ));
+    out.push(format!(
+        "!{array_type} = !DICompositeType(tag: DW_TAG_array_type, baseType: !{char_base}, size: 192, elements: !{{!{array_subrange}}})",
+        char_base = basic_base + 3
+    ));
+    out.push(format!(
+        "!{} = !DIDerivedType(tag: DW_TAG_member, name: inline_bytes, scope: !{}, file: !4, baseType: !{}, size: 192, offset: 256)",
+        string_member + 4,
+        string_type,
+        array_type
+    ));
+    out.push(format!(
+        "!{} = distinct !DICompositeType(tag: DW_TAG_structure_type, name: \"yashy_str\", scope: !4, file: !4, size: 448, align: 64, elements: !{{!{}, !{}, !{}, !{}, !{}}})",
         string_type,
         string_member,
         string_member + 1,
         string_member + 2,
-        string_member + 3
+        string_member + 3,
+        string_member + 4
     ));
-    out.push(format!("!{deref_expression} = !DIExpression(DW_OP_deref)"));
     out.push(format!("!{empty_expression} = !DIExpression()"));
     for (index, function) in functions.iter().enumerate() {
         out.push(format!(
@@ -1319,7 +1323,7 @@ mod tests {
             "fn show() {\n  let name = \"ada\";\n}\n".to_string(),
         );
         let hir = program(vec![function("show", Span::new(0, 37))]);
-        let ir = "define void @yashy_fn_show() {\nentry:\n  %slot0 = alloca i8*\n  store i8* null, ptr %slot0\n; yashy-var:local:name:%slot0:string\n  ret void\n}\n";
+        let ir = "define void @yashy_fn_show() {\nentry:\n  %slot0 = alloca %yashy_str\n  store %yashy_str zeroinitializer, ptr %slot0\n; yashy-var:local:name:%slot0:string\n  ret void\n}\n";
         let annotated = annotate(ir, &hir, &sources);
         assert!(
             annotated.contains("!DICompositeType(tag: DW_TAG_structure_type, name: \"yashy_str\""),
@@ -1334,11 +1338,19 @@ mod tests {
             annotated.contains("name: \"data\""),
             "the printer reads `data`: {annotated}"
         );
-        let deref_line = annotated
+        assert!(
+            annotated.contains("name: inline_bytes") && annotated.contains("count: 24"),
+            "the LLDB summary reads inline bytes from the header: {annotated}"
+        );
+        assert!(
+            !annotated.contains("DW_OP_deref"),
+            "a string slot now holds the struct itself:\n{annotated}"
+        );
+        let empty_line = annotated
             .lines()
-            .find(|line| line.contains("DW_OP_deref"))
-            .expect("a string variable dereferences its header");
-        let id = deref_line
+            .find(|line| line.contains("!DIExpression()"))
+            .expect("an empty expression for a value variable");
+        let id = empty_line
             .trim_start_matches('!')
             .split(' ')
             .next()

@@ -1,6 +1,6 @@
 # By-value string ABI Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Make a Yashy `string` a by-value `%yashy_str` in generated IR so a short string is built in a stack slot with no heap allocation.
 
@@ -42,15 +42,15 @@
 - Consumes: `FnCtx::alloc_slot()`, `FnCtx::push_alloca()`, `FnCtx::push()`, `FnCtx::tmp()` from `expr_gen.rs`; `Module::intern_string` literal shape.
 - Produces: `pub fn stage_str(ctx: &mut FnCtx<'_>, value: &str) -> String` (entry-block `%slotN` holding a `%yashy_str`, returns slot name); `pub fn unpack_str(ctx: &mut FnCtx<'_>, ptr: &str) -> String` (loads `%yashy_str` from an `i8*` and returns the SSA value); `pub fn call_str1(ctx, name, value)` and `pub fn call_str2(ctx, name, left, right)` returning the result value.
 
-- [ ] **Step 1: Write the failing test.** In `codegen.rs`, assert `repr_type(&TypeKind::Str) == "%yashy_str"` and that a staged call emits `alloca %yashy_str`, `store %yashy_str`, `call i8* @yashy_str_len(ptr %slot0)` and `load %yashy_str`. Update `string_global_is_nul_terminated_and_escaped` to expect the literal's inline buffer unchanged.
+- [x] **Step 1: Write the failing test.** In `codegen.rs`, assert `repr_type(&TypeKind::Str) == "%yashy_str"` and that a staged call emits `alloca %yashy_str`, `store %yashy_str`, `call i8* @yashy_str_len(ptr %slot0)` and `load %yashy_str`. Update `string_global_is_nul_terminated_and_escaped` to expect the literal's inline buffer unchanged.
 
-- [ ] **Step 2:** Run `cargo test -p yashy-codegen --test codegen`; expect a failure naming `i8*`.
+- [x] **Step 2:** Run `cargo test -p yashy-codegen --test codegen`; expect a failure naming `i8*`.
 
-- [ ] **Step 3:** Change `repr_type(Str)` to `%yashy_str`; add the four helpers in `strings.rs` using `push_alloca` and `alloc_slot`; keep the literal body as-is (it is already a `%yashy_str` constant).
+- [x] **Step 3:** Change `repr_type(Str)` to `%yashy_str`; add the four helpers in `strings.rs` using `push_alloca` and `alloc_slot`; keep the literal body as-is (it is already a `%yashy_str` constant).
 
-- [ ] **Step 4:** Run `cargo test -p yashy-codegen --test codegen`; expect PASS.
+- [x] **Step 4:** Run `cargo test -p yashy-codegen --test codegen`; expect PASS.
 
-- [ ] **Step 5: Commit** the representation and helpers.
+- [x] **Step 5: Commit** the representation and helpers.
 
 ### Task 2: Route every generated string call and payload through the helpers
 
@@ -62,15 +62,15 @@
 - Consumes: the four helpers from Task 1.
 - Produces: no `call i8* @yashy_str_*` with `i8*` string operands remains in generated IR; absent string payloads are `%yashy_str zeroinitializer`.
 
-- [ ] **Step 1: Write the failing assertion test.** Add a codegen test that scans a generated module and fails if it contains `call i8* @yashy_str_` with an `i8*` string operand or `insertvalue ... , i8* null` into a string field.
+- [x] **Step 1: Write the failing assertion test.** Add a codegen test that scans a generated module and fails if it contains `call i8* @yashy_str_` with an `i8*` string operand or `insertvalue ... , i8* null` into a string field.
 
-- [ ] **Step 2:** Run it; expect FAIL on the first string-producing expression.
+- [x] **Step 2:** Run it; expect FAIL on the first string-producing expression.
 
-- [ ] **Step 3:** Replace every string call site with `call_str1`/`call_str2`, and make ownership retain/release stage the value before calling the pointer API. Replace string-typed `i8* null` payload inserts with `%yashy_str zeroinitializer`.
+- [x] **Step 3:** Replace every string call site with `call_str1`/`call_str2`, and make ownership retain/release stage the value before calling the pointer API. Replace string-typed `i8* null` payload inserts with `%yashy_str zeroinitializer`.
 
-- [ ] **Step 4:** Regenerate goldens with `UPDATE_GOLDEN=1 cargo test -p yashy-codegen`, inspect the diff for shape changes only, then run `cargo test -p yashy-codegen` green.
+- [x] **Step 4:** Regenerate goldens with `UPDATE_GOLDEN=1 cargo test -p yashy-codegen`, inspect the diff for shape changes only, then run `cargo test -p yashy-codegen` green.
 
-- [ ] **Step 5: Commit** the call-site conversion.
+- [x] **Step 5: Commit** the call-site conversion.
 
 ### Task 3: Debug information describes a string value
 
@@ -82,15 +82,15 @@
 - Consumes: the `%yashy_str` type name from Task 1.
 - Produces: a string variable's debug type is the struct itself; no `DW_OP_deref` marker is emitted for it.
 
-- [ ] **Step 1:** Update `a_string_variable_reads_the_runtime_header` to assert the annotated IR still declares the struct but contains no `DW_OP_deref` for the string variable, because the slot holds the struct directly.
+- [x] **Step 1:** Update `a_string_variable_reads_the_runtime_header` to assert the annotated IR still declares the struct but contains no `DW_OP_deref` for the string variable, because the slot holds the struct directly.
 
-- [ ] **Step 2:** Run the test; expect FAIL because the current renderer emits a pointer plus deref.
+- [x] **Step 2:** Run the test; expect FAIL because the current renderer emits a pointer plus deref.
 
-- [ ] **Step 3:** Remove the pointer wrapper and deref step from the string branch of the renderer; keep the four members and the 448-bit size.
+- [x] **Step 3:** Remove the pointer wrapper and deref step from the string branch of the renderer; keep the four members and the 448-bit size.
 
-- [ ] **Step 4:** Run `cargo test -p yashy-driver --lib debug_info`; expect PASS.
+- [x] **Step 4:** Run `cargo test -p yashy-driver --lib debug_info`; expect PASS.
 
-- [ ] **Step 5: Commit** the debug-info change.
+- [x] **Step 5: Commit** the debug-info change.
 
 ### Task 4: Constructors that write a short string into the caller's slot
 
@@ -103,17 +103,17 @@
 - Consumes: `yashy_str_new`, `yashy_str_cap_of`, `YASHY_STR_INLINE` from the inline layout.
 - Produces: `void yashy_str_from_i64_into(yashy_str *out, long long value)` and the equivalent `*_into` forms for `from_f64`, `from_bool`, `from_char`, `concat`, `append`, `slice`; the pointer entry points remain callable.
 
-- [ ] **Step 1: Write the failing test.** In `strings.rs`, add a test that calls a `*_into` constructor with a stack-allocated `YashyStr` and asserts both that `bytes()` points into that struct's `inline_bytes` and that a live-allocation counter does not increase for a ≤23-byte result. Declare the new extern in `crates/yashy-runtime/src/lib.rs`.
+- [x] **Step 1: Write the failing test.** In `strings.rs`, add a test that calls a `*_into` constructor with a stack-allocated `YashyStr` and asserts both that `bytes()` points into that struct's `inline_bytes` and that a live-allocation counter does not increase for a ≤23-byte result. Declare the new extern in `crates/yashy-runtime/src/lib.rs`.
 
-- [ ] **Step 2:** Run `cargo test -p yashy-runtime --test strings`; expect a link/symbol failure for the missing `_into` entry point.
+- [x] **Step 2:** Run `cargo test -p yashy-runtime --test strings`; expect a link/symbol failure for the missing `_into` entry point.
 
-- [ ] **Step 3:** Implement `yashy_str_from_i64_into` and the other named `_into` constructors in `runtime.c`: initialise `out` fully (`refcount = 1`, `cap = YASHY_STR_INLINE`, `data = NULL` for short results), copy inline bytes, and allocate a byte buffer only for a longer result. Make the pointer constructors delegate to them where that preserves ownership.
+- [x] **Step 3:** Implement `yashy_str_from_i64_into` and the other named `_into` constructors in `runtime.c`: initialise `out` fully (`refcount = 1`, `cap = YASHY_STR_INLINE`, `data = NULL` for short results), copy inline bytes, and allocate a byte buffer only for a longer result. Make the pointer constructors delegate to them where that preserves ownership.
 
-- [ ] **Step 4:** Switch the corresponding codegen construction sites to the `_into` declarations.
+- [x] **Step 4:** Switch the corresponding codegen construction sites to the `_into` declarations.
 
-- [ ] **Step 5:** Run `cargo test -p yashy-runtime --test strings` and `cargo test -p yashy-codegen`; expect PASS.
+- [x] **Step 5:** Run `cargo test -p yashy-runtime --test strings` and `cargo test -p yashy-codegen`; expect PASS.
 
-- [ ] **Step 6: Commit** the zero-allocation constructors.
+- [x] **Step 6: Commit** the zero-allocation constructors.
 
 ### Task 5: Proof, benchmark row and ledger
 
@@ -125,12 +125,12 @@
 - Consumes: the `_into` constructors from Task 4 and the existing baseline binary convention from `ebf89a6`.
 - Produces: a new interleaved row proving the by-value build is faster than the one-allocation layout; the Phase 11A zero-allocation step closed with named exceptions for the map row and two-OS row.
 
-- [ ] **Step 1:** Run `cargo test -p yashy-driver --test examples --test tutorial` and require both green.
+- [x] **Step 1:** Run `cargo test -p yashy-driver --test examples --test tutorial` and require both green.
 
-- [ ] **Step 2:** Rebuild the candidate and run `yashyc bench --measure benchmarks/features/string_inline.ya --compare /tmp/sso_churn_new.bin --iterations 9 --warmup 1 --key short_string_churn_by_value_ms --save-baseline <new file> --json`; record median, p95, samples, discarded and the compare median. Both binaries must print `1288890`.
+- [x] **Step 2:** Rebuild the candidate and run `yashyc bench --measure benchmarks/features/string_inline.ya --compare /tmp/sso_churn_new.bin --iterations 9 --warmup 1 --key short_string_churn_by_value_ms --save-baseline <new file> --json`; record median, p95, samples, discarded and the compare median. Both binaries must print `1288890`.
 
-- [ ] **Step 3:** Update `docs/gates.md` and the Phase 11A plan with the new row, its host/flag record, and the exact claim; keep `1M-key map`, three-feature re-measurement and the two-OS row as named exceptions.
+- [x] **Step 3:** Update `docs/gates.md` and the Phase 11A plan with the new row, its host/flag record, and the exact claim; keep `1M-key map`, three-feature re-measurement and the two-OS row as named exceptions.
 
-- [ ] **Step 4:** Run `cargo test -p yashy-runtime --test strings`, `cargo test -p yashy-codegen`, and `audit --alloc`; expect all green and `direct_libc: 0`.
+- [x] **Step 4:** Run `cargo test -p yashy-runtime --test strings`, `cargo test -p yashy-codegen`, and `audit --alloc`; expect all green and `direct_libc: 0`.
 
-- [ ] **Step 5: Commit** the evidence and close the plan step.
+- [x] **Step 5: Commit** the evidence and close the plan step.

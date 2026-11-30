@@ -21,6 +21,16 @@ def _bytes(value, name):
 
 def string_summary(value, unused):
     """Render `yashy_str` as its text rather than as a pointer."""
+    cap = value.GetChildMemberWithName("cap")
+    if cap.IsValid():
+        try:
+            # -2 marks an inline string: its bytes are in the header and `data`
+            # is unused, so the summary has to read `inline_bytes` instead.
+            if int(cap.GetValueAsSigned()) == -2:
+                raw = bytes(value.GetChildMemberWithName("inline_bytes").GetData())
+                return repr(raw.split(b"\0", 1)[0].decode("utf-8", "replace"))
+        except Exception:
+            pass
     return repr(_bytes(value, "data"))
 
 

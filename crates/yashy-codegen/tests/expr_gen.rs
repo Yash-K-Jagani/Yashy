@@ -555,7 +555,7 @@ fn match_on_result_distinguishes_ok_and_err() {
     );
     let extracts: Vec<&str> = ir_text
         .lines()
-        .filter(|l| l.contains("extractvalue") && l.contains("i8, i64, i8*"))
+        .filter(|l| l.contains("extractvalue") && l.contains("i8, i64,"))
         .collect();
     assert!(
         extracts.iter().any(|l| l.ends_with(", 1")),
@@ -608,13 +608,13 @@ fn wildcard_arm_needs_no_tag_test() {
 fn call_emits_a_call_instruction_naming_the_runtime_symbol() {
     let ir_text = gen_body("fn f() { print(1); }");
     assert!(
-        ir_text.contains("call void @yashy_print_line_str(i8*")
-            && ir_text.contains("@yashy_str_from_i64(i64 1)"),
+        ir_text.contains("call void @yashy_print_line_str(ptr")
+            && ir_text.contains("@yashy_str_from_i64_into(ptr "),
         ":\n{ir_text}"
     );
     let ir_text = gen_body("fn f() { print(\"hi\"); }");
     assert!(
-        ir_text.contains("call void @yashy_print_line_str(i8*"),
+        ir_text.contains("call void @yashy_print_line_str(ptr"),
         ":\n{ir_text}"
     );
 }
@@ -828,7 +828,7 @@ fn a_comparison_message_is_built_only_on_the_failure_path() {
     let ir_text = gen_body("fn f(int a) { assert_eq(a, 0); }");
     let fault = ir_text.find("_fault:").expect("a reporting block");
     let convert = ir_text
-        .find("call i8* @yashy_str_from_i64")
+        .find("call void @yashy_str_from_i64_into")
         .expect("the value is converted to text");
     assert!(
         fault < convert,

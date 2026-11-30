@@ -128,8 +128,10 @@ pub fn gen_thread_spawn(ctx: &mut FnCtx<'_>, body: &HirExpr, args: &[HirExpr]) -
         call_args.push(format!("{repr} {value}"));
     }
     lines.push(format!("  call void @{callee}({})", call_args.join(", ")));
-    for value in strings {
-        lines.push(format!("  call void @{release}(i8* {value})"));
+    for (index, value) in strings.iter().enumerate() {
+        lines.push(format!("  %rel_slot{index} = alloca %yashy_str"));
+        lines.push(format!("  store %yashy_str {value}, ptr %rel_slot{index}"));
+        lines.push(format!("  call void @{release}(ptr %rel_slot{index})"));
     }
     lines.push("  ret void".to_string());
     lines.push("}".to_string());

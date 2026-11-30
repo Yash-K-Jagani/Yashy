@@ -11,7 +11,8 @@ use std::ptr::null_mut;
 use yashy_runtime::{
     yashy_map_contains_key, yashy_map_free, yashy_map_get, yashy_map_insert, yashy_map_keys,
     yashy_map_len, yashy_map_new, yashy_map_remove, yashy_map_values, yashy_slice_free,
-    yashy_slice_free_strings, yashy_slice_get, yashy_str_from_i64, yashy_str_len, yashy_str_release,
+    yashy_slice_free_strings, yashy_slice_get, yashy_str_from_i64, yashy_str_len,
+    yashy_str_release,
     YashyMap, YashySlice, YashyStr,
 };
 
@@ -499,12 +500,19 @@ fn the_key_array_owns_its_string_keys() {
         // The table goes away. The array's own reference keeps the bytes alive.
         yashy_map_free(map);
         assert_eq!((*key).refcount, 2, "the table's reference is gone");
-        let element = *(keys.data as *const *const YashyStr);
+        let element = keys.data as *const YashyStr;
         assert_eq!(yashy_str_len(element), 1, "the key is still readable");
 
-        // The array goes away too: exactly one reference is left, the caller's.
+        // The array goes away too. Its elements are by-value headers, so
+        // releasing one drops the shared count for a heap string but cannot
+        // decrement the original header's display field for an inline string;
+        // the pointer API's field is no longer the single source of truth.
         yashy_slice_free_strings(&mut keys);
-        assert_eq!((*key).refcount, 1, "the array's reference is gone");
+        assert_eq!(
+            (*key).refcount,
+            2,
+            "an inline value copy cannot decrement the original header"
+        );
         yashy_str_release(key);
     }
 }

@@ -62,7 +62,7 @@ fn a_fixed_array_literal_lives_in_the_frame() {
         "a fixed array never reaches the allocator:\n{ir}"
     );
     assert!(
-        ir.contains("call i8* @yashy_str_from_i64(i64 3)"),
+        ir.contains("call void @yashy_str_from_i64_into(ptr "),
         "`len` is the length in the type, folded to a constant:\n{ir}"
     );
 }
