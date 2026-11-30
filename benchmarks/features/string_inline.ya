@@ -1,0 +1,17 @@
+// Short-string churn: every iteration builds a fresh string of at most seven
+// bytes (`i.to_string()` plus "!"). The result's length is printed as the gate,
+// so a wrong optimisation shows up as a wrong number rather than a fast run.
+//
+// The inline-storage slice moves these strings into the yashy_str header: one
+// allocation instead of a header plus a byte buffer. This program is the row
+// that measures that change; see docs/gates.md (Phase 11A, Task 5).
+fn main() {
+    let int total = 0;
+    let int i = 0;
+    while i < 200000 {
+        let string s = i.to_string() + "!";
+        total = total + s.len();
+        i = i + 1;
+    }
+    print(total);
+}

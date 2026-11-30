@@ -542,8 +542,10 @@ records rather than fails.
 `yashyc bench --measure <file.ya>` builds the program and measures it: warmup
 runs, N iterations, an optional `--compare <binary>` interleaved so machine
 drift hits both, outliers beyond twice the median discarded, and median/p95
-reported with the sample count. `--iterations <n>`, `--warmup <n>` and
-`--key <name>` set the run. `--save-baseline <file>` writes the rows as a
+reported with the sample count. With `--json`, `compare_median_ms` is the
+interleaved binary's median (`null` without `--compare`); a saved baseline
+records it as a `<key>.compare_median_ms` row. `--iterations <n>`,
+`--warmup <n>` and `--key <name>` set the run. `--save-baseline <file>` writes the rows as a
 baseline whose comment header records the compiler version, the target triple
 and the measurement flags, so two baselines are comparable without guessing
 what produced them; the row reader ignores that header.

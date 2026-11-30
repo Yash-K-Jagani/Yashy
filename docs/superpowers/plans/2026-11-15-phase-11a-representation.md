@@ -244,6 +244,11 @@ sites, stack slots, bytes per value, and cold-start milliseconds.
   moves the bytes out. The zero-allocation assertion still needs the by-value
   `string` value representation, because the header itself is still allocated,
   so this step stays open.
+  *Measured 2026-11-30:* `benchmarks/features/string_inline.ya` interleaved
+  against `a2daeec` on Linux x86-64: 42.649 ms candidate median versus 73.643 ms
+  baseline (9 samples, 1 warmup, 0 discarded). Both print `1288890`. The row is
+  `benchmarks/baselines/sso-linux.bench` and the full host/flag record is in
+  `docs/gates.md`; this is a wall-clock row, not an allocation-count claim.
 
 - [x] **Step 2: The layout is the optimisation.** Small-string inline storage,
   a map with one probe sequence and a documented load factor, and array growth

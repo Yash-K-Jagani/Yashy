@@ -801,6 +801,20 @@ claimed green here.
   `threads` 1/1, `racy_strings` 1/1, `inline` 1/1, and a clean `build` + `run` of
   `examples/hello`.
 
+- **Short-string churn row** — **measured 2026-11-30 (Linux only).**
+  `benchmarks/features/string_inline.ya` builds 200,000 strings of at most seven
+  bytes and prints their total length; both binaries print `1288890`.
+  `benchmarks/baselines/sso-linux.bench` records the interleaved A/B: candidate
+  median **42.649 ms**, p95 51.553 ms, 9 samples, 0 discarded; baseline median
+  **73.643 ms**. Candidate commit `4c98d18` (inline header), baseline commit
+  `a2daeec` (pointer ABI, two allocations per string), both built by debug
+  `yashyc 1.0.0`, target `x86_64-unknown-linux-gnu`, host clang 18.1.8 on an
+  Intel i5-13420H, 1 warmup and 9 timed iterations. That is a ~42% drop in
+  wall-clock on this host, from removing the byte buffer for short strings; the
+  header itself is still allocated, so this is **not** a zero-allocation claim.
+  `--json` and the saved baseline both carry `compare_median_ms`. A Windows row
+  and the zero-allocation value ABI remain owed.
+
 - **Remaining Phase 11A tasks** — **owed as of 2026-11-26**, tracked in
   `docs/superpowers/plans/2026-11-15-phase-11a-representation.md`: a used niche
   (Task 1 Step 2), recursion-depth accounting (Task 3), an audit proving no
