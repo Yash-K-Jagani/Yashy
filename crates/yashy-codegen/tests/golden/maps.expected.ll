@@ -5,6 +5,7 @@ target triple = "<host>"
 
 %yashy_str = type { i64, i64, i64, i8* }
 %enum.io.Error = type { i8 }
+%enum.codec.CodecError = type { i8 }
 
 declare void @yashy_print_str(i8*)
 declare void @yashy_print_line_str(i8*)
@@ -155,6 +156,7 @@ declare void @yashy_panic_overflow(i8*, i64, i64, i8*, i64, i64)
 declare void @yashy_panic_division(i8*, i64, i64, i8*, i64, i64)
 declare void @yashy_panic_shift(i8*, i64, i64, i8*, i64, i64)
 declare void @yashy_exit(i64)
+declare void @yashy_capability_init(i8*)
 @.str.2.data = private unnamed_addr constant [1 x i8] c"\00"
 @.str.2 = private unnamed_addr constant %yashy_str { i64 -1, i64 0, i64 0, i8* @.str.2.data }
 @.str.0.data = private unnamed_addr constant [2 x i8] c"a\00"
