@@ -238,6 +238,12 @@ sites, stack slots, bytes per value, and cold-start milliseconds.
   profile test. Inline string storage changes the `yashy_str` ABI shared by the
   C shim, codegen and every refcount path; the 1M-key map row and the three
   feature benchmarks need a full measurement run, so those halves stay open.
+  *Advanced 2026-11-30:* the `yashy_str` header now carries a 24-byte inline
+  buffer, so a string of 23 bytes or fewer costs one allocation instead of two;
+  `tests/strings.rs` pins the 23/24 boundary and the append-growth path that
+  moves the bytes out. The zero-allocation assertion still needs the by-value
+  `string` value representation, because the header itself is still allocated,
+  so this step stays open.
 
 - [x] **Step 2: The layout is the optimisation.** Small-string inline storage,
   a map with one probe sequence and a documented load factor, and array growth

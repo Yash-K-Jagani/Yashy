@@ -32,6 +32,7 @@ impl Static {
             len,
             cap: len,
             data: bytes.as_ptr() as *mut i8,
+            inline_bytes: [0; 24],
         };
         Self {
             value,

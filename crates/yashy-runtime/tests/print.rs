@@ -27,6 +27,7 @@ fn literal(text: &'static CStr) -> YashyStr {
         len,
         cap: len,
         data: text.as_ptr() as *mut c_char,
+        inline_bytes: [0; 24],
     }
 }
 
@@ -83,6 +84,7 @@ fn emit(case: &str) {
                     len: EMBEDDED_NUL.len() as i64,
                     cap: EMBEDDED_NUL.len() as i64,
                     data: EMBEDDED_NUL.as_ptr() as *mut c_char,
+                    inline_bytes: [0; 24],
                 };
                 yashy_runtime::yashy_print_str(&value);
             }

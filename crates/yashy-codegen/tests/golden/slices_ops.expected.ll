@@ -3,7 +3,7 @@ source_filename = "slices.ya"
 target datalayout = "<host>"
 target triple = "<host>"
 
-%yashy_str = type { i64, i64, i64, i8* }
+%yashy_str = type { i64, i64, i64, i8*, [24 x i8] }
 %enum.io.Error = type { i8 }
 %enum.codec.CodecError = type { i8 }
 
@@ -158,11 +158,11 @@ declare void @yashy_panic_shift(i8*, i64, i64, i8*, i64, i64)
 declare void @yashy_exit(i64)
 declare void @yashy_capability_init(i8*)
 @.str.2.data = private unnamed_addr constant [1 x i8] c"\00"
-@.str.2 = private unnamed_addr constant %yashy_str { i64 -1, i64 0, i64 0, i8* @.str.2.data }
+@.str.2 = private unnamed_addr constant %yashy_str { i64 -1, i64 0, i64 0, i8* @.str.2.data, [24 x i8] zeroinitializer }
 @.str.0.data = private unnamed_addr constant [2 x i8] c"+\00"
-@.str.0 = private unnamed_addr constant %yashy_str { i64 -1, i64 1, i64 1, i8* @.str.0.data }
+@.str.0 = private unnamed_addr constant %yashy_str { i64 -1, i64 1, i64 1, i8* @.str.0.data, [24 x i8] zeroinitializer }
 @.str.1.data = private unnamed_addr constant [10 x i8] c"slices.ya\00"
-@.str.1 = private unnamed_addr constant %yashy_str { i64 -1, i64 9, i64 9, i8* @.str.1.data }
+@.str.1 = private unnamed_addr constant %yashy_str { i64 -1, i64 9, i64 9, i8* @.str.1.data, [24 x i8] zeroinitializer }
 define i32 @main(i32 %argc, i8** %argv) {
 entry:
 %slot0 = alloca { i8*, i64, i64 }

@@ -31,6 +31,7 @@ impl Static {
             len,
             cap: len,
             data: bytes.as_ptr() as *mut c_char,
+            inline_bytes: [0; 24],
         };
         Static { _bytes: bytes, value }
     }

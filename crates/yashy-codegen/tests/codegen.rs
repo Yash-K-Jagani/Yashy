@@ -109,8 +109,11 @@ fn string_global_is_nul_terminated_and_escaped() {
         "a 3-byte string plus its NUL is 4 bytes:\n{ir}"
     );
     assert!(
-        ir.contains("%yashy_str { i64 -1, i64 3, i64 3, i8* @.str.0.data }"),
-        "a literal is a static string: refcount -1, length 3, capacity 3:\n{ir}"
+        ir.contains(
+            "%yashy_str { i64 -1, i64 3, i64 3, i8* @.str.0.data, [24 x i8] zeroinitializer }"
+        ),
+        "a literal is a static string: refcount -1, length 3, capacity 3, \
+         and an unused inline buffer:\n{ir}"
     );
 }
 

@@ -32,10 +32,32 @@ pub struct YashyStr {
     pub refcount: c_longlong,
     /// Byte length, excluding the NUL.
     pub len: c_longlong,
-    /// Allocated capacity, excluding the NUL.
+    /// Allocated capacity, excluding the NUL. A short string keeps its bytes in
+    /// `inline_bytes` and reports `YASHY_STR_INLINE_CAP` here.
     pub cap: c_longlong,
-    /// NUL-terminated bytes.
+    /// NUL-terminated bytes. Points at `inline_bytes` for a short string.
     pub data: *mut c_char,
+    /// Storage a short string's `data` points into. The C header is 56 bytes;
+    /// keeping the field here makes `size_of::<YashyStr>()` agree with it.
+    pub inline_bytes: [c_char; 24],
+}
+
+/// The `cap` marker for a string whose bytes live in `inline_bytes`.
+pub const YASHY_STR_INLINE: c_longlong = -2;
+
+impl YashyStr {
+    /// The string's bytes.
+    ///
+    /// An inline string keeps them in the header, so the raw `data` field is
+    /// only meaningful for heap and static strings. Tests read through this,
+    /// which is what keeps them independent of where the bytes live.
+    pub fn bytes(&self) -> *const c_char {
+        if self.cap == YASHY_STR_INLINE {
+            self.inline_bytes.as_ptr()
+        } else {
+            self.data
+        }
+    }
 }
 
 /// The runtime's C source, embedded so the driver can hand it to the linker

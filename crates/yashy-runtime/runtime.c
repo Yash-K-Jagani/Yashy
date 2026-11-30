@@ -737,7 +737,7 @@ void yashy_env_release(void *env) {
  *
  * A `string` value in generated code is an `i8*` pointing at an `yashy_str`:
  *
- *     %yashy_str = type { i64, i64, i64, i8* }   ; refcount, len, cap, data
+ *     %yashy_str = type { i64, i64, i64, i8*, [24 x i8] }   ; refcount, len, cap, data, inline
  *
  * The refcount is 1 when a string is created and copied, decremented when a
  * reference is dropped, and the string is freed when it reaches zero. A string
@@ -752,11 +752,20 @@ void yashy_env_release(void *env) {
  * and lands on top of this representation. Until then a built string is held
  * until the process exits, which is a leak and not a corruption. */
 
+/* A short string keeps its bytes in the header, so building one is a single
+ * allocation instead of a header plus a buffer. `cap` is `YASHY_STR_INLINE`
+ * exactly when the bytes live in `inline_bytes`, and `data` is then unused.
+ * The marker is a field rather than a self-pointer because a by-value copy of
+ * the header must stay valid: a self-pointer would follow the old address. */
+#define YASHY_STR_INLINE_CAP 23
+#define YASHY_STR_INLINE (-2)
+
 struct yashy_str {
     long long refcount;   /* 1 = owned, -1 = static (never freed) */
     long long len;        /* number of bytes, excluding NUL */
-    long long cap;        /* allocated capacity, excluding NUL */
-    char *data;           /* NUL-terminated byte buffer */
+    long long cap;        /* capacity, excluding NUL; INLINE when inline */
+    char *data;           /* NUL-terminated bytes; unused when inline */
+    char inline_bytes[YASHY_STR_INLINE_CAP + 1]; /* short-string storage */
 };
 
 /* Field accessors. Every *read* of a string's fields goes through one of these,
@@ -767,7 +776,13 @@ struct yashy_str {
  * `char *` member through a `const` struct yields a mutable pointer, exactly as
  * the direct field access did. */
 static char *yashy_str_data(const yashy_str *s) {
-    return s == NULL ? "" : s->data;
+    if (s == NULL) {
+        return "";
+    }
+    if (s->cap == YASHY_STR_INLINE) {
+        return (char *)s->inline_bytes;
+    }
+    return s->data;
 }
 
 static long long yashy_str_len_of(const yashy_str *s) {
@@ -775,11 +790,22 @@ static long long yashy_str_len_of(const yashy_str *s) {
 }
 
 static long long yashy_str_cap_of(const yashy_str *s) {
-    return s == NULL ? 0 : s->cap;
+    if (s == NULL) {
+        return 0;
+    }
+    if (s->cap == YASHY_STR_INLINE) {
+        return YASHY_STR_INLINE_CAP;
+    }
+    return s->cap;
 }
 
 static long long yashy_str_refcount_of(const yashy_str *s) {
     return s == NULL ? 0 : s->refcount;
+}
+
+/* Whether the bytes live in the header rather than in a block of their own. */
+static int yashy_str_is_inline(const yashy_str *s) {
+    return s != NULL && s->cap == YASHY_STR_INLINE;
 }
 
 /* Creates a new owned string from `len` bytes at `bytes`. */
@@ -791,16 +817,24 @@ static yashy_str *yashy_str_new(const char *bytes, size_t len) {
     }
     s->refcount = 1;
     s->len = (long long)len;
-    s->cap = (long long)len;
-    s->data = (char *)yashy_os_malloc(len + 1);
-    if (yashy_str_data(s) == NULL) {
-        yashy_os_free(s);
-        return NULL;
+    char *dest;
+    if (len <= YASHY_STR_INLINE_CAP) {
+        s->cap = YASHY_STR_INLINE;
+        s->data = NULL;
+        dest = s->inline_bytes;
+    } else {
+        s->cap = (long long)len;
+        s->data = (char *)yashy_os_malloc(len + 1);
+        if (s->data == NULL) {
+            yashy_os_free(s);
+            return NULL;
+        }
+        dest = s->data;
     }
     if (len > 0 && bytes != NULL) {
-        memcpy(yashy_str_data(s), bytes, len);
+        memcpy(dest, bytes, len);
     }
-    yashy_str_data(s)[len] = '\0';
+    dest[len] = '\0';
     yashy_count_add(&yashy_live_allocations, 1);
     return s;
 }
@@ -858,7 +892,9 @@ void yashy_str_release(yashy_str *s) {
     }
     s->refcount--;
     if (yashy_str_refcount_of(s) == 0) {
-        yashy_os_free(yashy_str_data(s));
+        if (!yashy_str_is_inline(s)) {
+            yashy_os_free(s->data);
+        }
         yashy_os_free(s);
         yashy_count_add(&yashy_live_allocations, -1);
     }
@@ -888,7 +924,9 @@ void yashy_str_release_atomic(yashy_str *s) {
         return;
     }
     if (_InterlockedDecrement64(&s->refcount) == 0) {
-        yashy_os_free(yashy_str_data(s));
+        if (!yashy_str_is_inline(s)) {
+            yashy_os_free(s->data);
+        }
         yashy_os_free(s);
         yashy_count_add(&yashy_live_allocations, -1);
     }
@@ -906,7 +944,9 @@ void yashy_str_release_atomic(yashy_str *s) {
         return;
     }
     if (__atomic_sub_fetch(&s->refcount, 1, __ATOMIC_ACQ_REL) == 0) {
-        yashy_os_free(yashy_str_data(s));
+        if (!yashy_str_is_inline(s)) {
+            yashy_os_free(s->data);
+        }
         yashy_os_free(s);
         yashy_count_add(&yashy_live_allocations, -1);
     }
@@ -997,7 +1037,17 @@ yashy_str *yashy_str_append(yashy_str *a, const yashy_str *b) {
     if (a != NULL && yashy_str_refcount_of(a) == 1) {
         if ((size_t)yashy_str_cap_of(a) < total) {
             size_t new_cap = total + total / 2 + 16;
-            char *data = (char *)yashy_os_realloc(yashy_str_data(a), new_cap + 1);
+            char *data;
+            if (yashy_str_is_inline(a)) {
+                /* The inline bytes are part of the header, so they cannot be
+                 * reallocated; move them into a block of their own instead. */
+                data = (char *)yashy_os_malloc(new_cap + 1);
+                if (data != NULL && len_a > 0) {
+                    memcpy(data, yashy_str_data(a), len_a);
+                }
+            } else {
+                data = (char *)yashy_os_realloc(a->data, new_cap + 1);
+            }
             if (data != NULL) {
                 a->data = data;
                 a->cap = (long long)new_cap;
@@ -4264,22 +4314,9 @@ static size_t gcb_next_cluster(struct gcb_segmenter *s, size_t *start_out) {
 }
 
 static yashy_str *gcb_new_string(const char *bytes, size_t len) {
-    yashy_str *out = (yashy_str *)yashy_os_malloc(sizeof(yashy_str));
-    if (out == NULL)
-        return NULL;
-    out->refcount = 1;
-    out->len = (long long)len;
-    out->cap = (long long)len;
-    out->data = (char *)yashy_os_malloc(len + 1);
-    if (yashy_str_data(out) == NULL) {
-        yashy_os_free(out);
-        return NULL;
-    }
-    if (len > 0)
-        memcpy(yashy_str_data(out), bytes, len);
-    yashy_str_data(out)[len] = '\0';
-    yashy_count_add(&yashy_live_allocations, 1);
-    return out;
+    /* One constructor for every string, so the inline-storage rule cannot
+     * drift between the grapheme code and the rest of the runtime. */
+    return yashy_str_new(bytes, len);
 }
 
 long long yashy_str_grapheme_count(const yashy_str *s) {

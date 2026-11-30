@@ -191,6 +191,7 @@ impl Static {
             len,
             cap: len,
             data: bytes.as_ptr() as *mut c_char,
+            inline_bytes: [0; 24],
         };
         Static {
             _bytes: bytes,
@@ -207,7 +208,7 @@ fn run(form: unsafe extern "C" fn(*const YashyStr) -> *mut YashyStr, text: &str)
     let input = Static::new(text);
     let output = unsafe { form(input.ptr()) };
     assert!(!output.is_null(), "normalization returned null");
-    let result = unsafe { CStr::from_ptr((*output).data) }
+    let result = unsafe { CStr::from_ptr((*output).bytes()) }
         .to_str()
         .expect("normalization returns valid UTF-8")
         .to_string();

@@ -1018,9 +1018,12 @@ pub fn annotate(ir: &str, hir: &HirProgram, sources: &SourceMap) -> String {
     }
 
     // The runtime's string header. `refcount`, `len` and `cap` are `long long`;
-    // `data` is the byte pointer the summaries read. The layout is the one
-    // `runtime.c` documents, and it is only reachable through a `string`
-    // variable's pointer, which is why the type is a pointer to this struct.
+    // `data` is the byte pointer the summaries read, and the trailing 24-byte
+    // inline buffer is unnamed padding from a debugger's point of view: an
+    // inline string's `data` points into it, so showing `data` still shows the
+    // bytes. The layout is the one `runtime.c` documents, and it is only
+    // reachable through a `string` variable's pointer, which is why the type is
+    // a pointer to this struct.
     out.push(format!(
         "!{} = !DIDerivedType(tag: DW_TAG_pointer_type, name: \"yashy_str *\", baseType: !{}, size: 64)",
         string_pointer, string_type
@@ -1047,7 +1050,7 @@ pub fn annotate(ir: &str, hir: &HirProgram, sources: &SourceMap) -> String {
         basic_base + 3
     ));
     out.push(format!(
-        "!{} = distinct !DICompositeType(tag: DW_TAG_structure_type, name: \"yashy_str\", scope: !4, file: !4, size: 256, align: 64, elements: !{{!{}, !{}, !{}, !{}}})",
+        "!{} = distinct !DICompositeType(tag: DW_TAG_structure_type, name: \"yashy_str\", scope: !4, file: !4, size: 448, align: 64, elements: !{{!{}, !{}, !{}, !{}}})",
         string_type,
         string_member,
         string_member + 1,
@@ -1321,6 +1324,11 @@ mod tests {
         assert!(
             annotated.contains("!DICompositeType(tag: DW_TAG_structure_type, name: \"yashy_str\""),
             "{annotated}"
+        );
+        assert!(
+            annotated.contains("size: 448, align: 64"),
+            "the header carries 24 inline bytes after the four 64-bit fields: \
+             {annotated}"
         );
         assert!(
             annotated.contains("name: \"data\""),

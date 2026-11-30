@@ -3,7 +3,7 @@ source_filename = "main.ya"
 target datalayout = "<host>"
 target triple = "<host>"
 
-%yashy_str = type { i64, i64, i64, i8* }
+%yashy_str = type { i64, i64, i64, i8*, [24 x i8] }
 %enum.io.Error = type { i8 }
 %enum.codec.CodecError = type { i8 }
 
@@ -158,19 +158,19 @@ declare void @yashy_panic_shift(i8*, i64, i64, i8*, i64, i64)
 declare void @yashy_exit(i64)
 declare void @yashy_capability_init(i8*)
 @.str.5.data = private unnamed_addr constant [2 x i8] c"%\00"
-@.str.5 = private unnamed_addr constant %yashy_str { i64 -1, i64 1, i64 1, i8* @.str.5.data }
+@.str.5 = private unnamed_addr constant %yashy_str { i64 -1, i64 1, i64 1, i8* @.str.5.data, [24 x i8] zeroinitializer }
 @.str.3.data = private unnamed_addr constant [2 x i8] c"*\00"
-@.str.3 = private unnamed_addr constant %yashy_str { i64 -1, i64 1, i64 1, i8* @.str.3.data }
+@.str.3 = private unnamed_addr constant %yashy_str { i64 -1, i64 1, i64 1, i8* @.str.3.data, [24 x i8] zeroinitializer }
 @.str.0.data = private unnamed_addr constant [2 x i8] c"+\00"
-@.str.0 = private unnamed_addr constant %yashy_str { i64 -1, i64 1, i64 1, i8* @.str.0.data }
+@.str.0 = private unnamed_addr constant %yashy_str { i64 -1, i64 1, i64 1, i8* @.str.0.data, [24 x i8] zeroinitializer }
 @.str.2.data = private unnamed_addr constant [2 x i8] c"-\00"
-@.str.2 = private unnamed_addr constant %yashy_str { i64 -1, i64 1, i64 1, i8* @.str.2.data }
+@.str.2 = private unnamed_addr constant %yashy_str { i64 -1, i64 1, i64 1, i8* @.str.2.data, [24 x i8] zeroinitializer }
 @.str.4.data = private unnamed_addr constant [2 x i8] c"/\00"
-@.str.4 = private unnamed_addr constant %yashy_str { i64 -1, i64 1, i64 1, i8* @.str.4.data }
+@.str.4 = private unnamed_addr constant %yashy_str { i64 -1, i64 1, i64 1, i8* @.str.4.data, [24 x i8] zeroinitializer }
 @.str.6.data = private unnamed_addr constant [3 x i8] c"hi\00"
-@.str.6 = private unnamed_addr constant %yashy_str { i64 -1, i64 2, i64 2, i8* @.str.6.data }
+@.str.6 = private unnamed_addr constant %yashy_str { i64 -1, i64 2, i64 2, i8* @.str.6.data, [24 x i8] zeroinitializer }
 @.str.1.data = private unnamed_addr constant [8 x i8] c"main.ya\00"
-@.str.1 = private unnamed_addr constant %yashy_str { i64 -1, i64 7, i64 7, i8* @.str.1.data }
+@.str.1 = private unnamed_addr constant %yashy_str { i64 -1, i64 7, i64 7, i8* @.str.1.data, [24 x i8] zeroinitializer }
 entry:
 %slot0 = alloca i64
 %slot1 = alloca i64

@@ -19,7 +19,7 @@ unsafe fn bytes(text: *mut yashy_runtime::YashyStr) -> Vec<u8> {
     if text.is_null() {
         return Vec::new();
     }
-    std::slice::from_raw_parts((*text).data as *const u8, (*text).len as usize).to_vec()
+    std::slice::from_raw_parts((*text).bytes() as *const u8, (*text).len as usize).to_vec()
 }
 
 fn temp_path(name: &str) -> PathBuf {

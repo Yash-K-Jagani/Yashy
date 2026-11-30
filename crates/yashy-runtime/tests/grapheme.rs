@@ -19,6 +19,7 @@ impl Static {
             len,
             cap: len,
             data: bytes.as_ptr() as *mut c_char,
+            inline_bytes: [0; 24],
         };
         Static { _bytes: bytes, value }
     }
@@ -30,7 +31,7 @@ impl Static {
 
 unsafe fn read(string: *const YashyStr) -> String {
     assert!(!string.is_null(), "the runtime returned a null string");
-    let data = unsafe { (*string).data };
+    let data = unsafe { (*string).bytes() };
     unsafe { CStr::from_ptr(data) }
         .to_str()
         .expect("valid UTF-8")

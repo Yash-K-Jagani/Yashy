@@ -305,11 +305,19 @@ void yashy_env_release(void *env);
  *
  * A `string` value in generated code is an `i8*` pointing at a `yashy_str`:
  *
- *     %yashy_str = type { i64, i64, i64, i8* }   ; refcount, len, cap, data
+ *     %yashy_str = type { i64, i64, i64, i8*, [24 x i8] }   ; refcount, len, cap, data, inline
  *
  * The refcount is 1 when a string is created and copied, decremented when a
  * reference is dropped, and the string is freed when it reaches zero. A
  * string with refcount -1 is *static*: it is never freed (string literals).
+ *
+ * A string of 23 bytes or fewer keeps its bytes in the header's trailing
+ * `inline` buffer: `cap` is -2, `data` is unused, and building the string costs
+ * one allocation instead of two. A longer string has `cap` >= 0 and points
+ * `data` at a NUL-terminated block of its own; `len` excludes the NUL. The cap
+ * marker is a field rather than a self-pointer so a by-value copy of the
+ * header remains valid. Statics (literals) use `cap` = `len` and keep `data`
+ * pointing at their constant byte array.
  *
  * This replaces the M3 interim (bare `char*` NUL-terminated, leaking until
  * exit). Every string operation now takes and returns `yashy_str*` and

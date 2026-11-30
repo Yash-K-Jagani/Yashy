@@ -16,7 +16,7 @@ use yashy_runtime::{
 
 /// The text of an owned string the runtime built.
 unsafe fn text(string: *mut YashyStr) -> String {
-    CStr::from_ptr((*string).data).to_str().unwrap().to_string()
+    CStr::from_ptr((*string).bytes()).to_str().unwrap().to_string()
 }
 
 #[test]

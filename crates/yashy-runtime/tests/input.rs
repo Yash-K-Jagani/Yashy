@@ -24,6 +24,7 @@ fn c(s: &str) -> (CString, YashyStr) {
         len,
         cap: len,
         data: bytes.as_ptr() as *mut c_char,
+        inline_bytes: [0; 24],
     };
     (bytes, value)
 }
@@ -105,7 +106,7 @@ fn a_parsed_integer_round_trips_through_the_string_conversion() {
     assert_eq!(parse_i64("-1234"), Some(-1234), "the source text parses");
     let text = unsafe {
         assert!(!printed.is_null(), "the conversion must produce a string");
-        std::ffi::CStr::from_ptr((*printed).data)
+        std::ffi::CStr::from_ptr((*printed).bytes())
             .to_str()
             .expect("the conversion must yield UTF-8")
     };

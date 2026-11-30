@@ -32,6 +32,7 @@ impl Static {
             len,
             cap: len,
             data: bytes.as_ptr() as *mut c_char,
+            inline_bytes: [0; 24],
         };
         // Moving `bytes` into the struct moves the `CString` handle, not the
         // heap buffer it points at, so `value.data` stays valid.
@@ -52,7 +53,7 @@ impl Static {
 /// than undefined behaviour.
 unsafe fn read(string: *const YashyStr) -> String {
     assert!(!string.is_null(), "the runtime returned a null string");
-    let data = (*string).data;
+    let data = (*string).bytes();
     assert!(!data.is_null(), "a string's data pointer must not be null");
     CStr::from_ptr(data)
         .to_str()
@@ -179,7 +180,7 @@ fn from_char_is_the_one_byte_string() {
         // conversion does not encode, escape or reject it.
         let high = yashy_runtime::yashy_str_from_char(0xFF);
         assert_eq!((*high).len, 1);
-        let bytes = std::slice::from_raw_parts((*high).data as *const u8, 1);
+        let bytes = std::slice::from_raw_parts((*high).bytes() as *const u8, 1);
         assert_eq!(bytes, &[0xFF]);
         assert_eq!((*high).refcount, 1, "a produced string is owned by the caller");
         yashy_runtime::yashy_str_release(high);
@@ -429,5 +430,70 @@ fn concurrent_builders_never_share_bytes() {
         .collect();
     for builder in builders {
         builder.join().expect("no builder thread may panic");
+    }
+}
+
+/// A short string keeps its bytes in the header: `cap` is the inline marker and
+/// `bytes()` points at the `inline_bytes` field, so building it costs one
+/// allocation instead of two.
+#[test]
+fn a_short_string_keeps_its_bytes_in_the_header() {
+    unsafe {
+        let text = yashy_runtime::yashy_str_from_i64(12345);
+        assert!(!text.is_null());
+        assert_eq!(read(text), "12345");
+        assert_eq!(
+            (*text).cap,
+            yashy_runtime::YASHY_STR_INLINE,
+            "a five-byte string must be marked inline"
+        );
+        assert_eq!(
+            (*text).bytes(),
+            (*text).inline_bytes.as_ptr(),
+            "an inline string's bytes live in the header"
+        );
+        yashy_runtime::yashy_str_release(text);
+    }
+}
+
+/// The boundary is 23 bytes: 23 fit in the header, 24 need their own block.
+#[test]
+fn the_inline_boundary_is_twenty_three_bytes() {
+    unsafe {
+        let source = Static::new(&"x".repeat(24));
+        let short_text = yashy_runtime::yashy_str_slice(source.ptr(), 0, 23);
+        assert_eq!((*short_text).cap, yashy_runtime::YASHY_STR_INLINE);
+        assert_eq!(
+            (*short_text).bytes(),
+            (*short_text).inline_bytes.as_ptr()
+        );
+        yashy_runtime::yashy_str_release(short_text);
+
+        let long_text = yashy_runtime::yashy_str_slice(source.ptr(), 0, 24);
+        assert_ne!(
+            (*long_text).cap,
+            yashy_runtime::YASHY_STR_INLINE,
+            "a 24-byte string needs its own buffer"
+        );
+        assert_eq!(read(long_text), "x".repeat(24));
+        yashy_runtime::yashy_str_release(long_text);
+    }
+}
+
+/// Growing an inline string past the boundary moves the bytes into a block of
+/// their own; the inline bytes cannot be reallocated in place.
+#[test]
+fn appending_past_the_inline_capacity_moves_the_bytes_out() {
+    unsafe {
+        let owned = yashy_runtime::yashy_str_from_i64(7);
+        let tail = Static::new("0123456789abcdefghijklmnopqrstuvwxyz");
+        let appended = yashy_runtime::yashy_str_append(owned, tail.ptr());
+        assert_eq!(read(appended), "70123456789abcdefghijklmnopqrstuvwxyz");
+        assert_ne!(
+            (*appended).cap,
+            yashy_runtime::YASHY_STR_INLINE,
+            "growth must move the bytes to their own block"
+        );
+        yashy_runtime::yashy_str_release(appended);
     }
 }

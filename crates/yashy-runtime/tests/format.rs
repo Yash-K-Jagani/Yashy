@@ -19,6 +19,7 @@ impl Static {
             len,
             cap: len,
             data: bytes.as_ptr() as *mut c_char,
+            inline_bytes: [0; 24],
         };
         Static {
             _bytes: bytes,
@@ -33,7 +34,7 @@ impl Static {
 
 unsafe fn read(string: *const YashyStr) -> String {
     assert!(!string.is_null(), "the runtime returned a null string");
-    CStr::from_ptr((*string).data)
+    CStr::from_ptr((*string).bytes())
         .to_str()
         .expect("the runtime returns UTF-8 for these inputs")
         .to_string()

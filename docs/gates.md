@@ -809,7 +809,10 @@ claimed green here.
   untracked `yashy_os_*` half of the interface owns C-local buffers while the
   tracked `yashy_alloc`/`yashy_free` owns program blocks; the trait, size
   classes and the stack-promoted view ship (Task 4),
-  small strings and map/array layout (Task 5),
+  the zero-allocation small-string *value* representation and the 1M-key map
+  row (Task 5: the header now carries 24 bytes of inline storage, so a string
+  of 23 bytes or fewer is one allocation instead of two; removing the last
+  allocation needs the by-value `string` ABI, which is still owed),
   and the two-OS startup gate (Task 6). What shipped is recorded in the plan's
   closing notes and the dated rows above; no owed item is silently dropped.
 
@@ -819,7 +822,9 @@ Every checkbox in the active plans now has a closing note naming its condition.
 The following groups remain unimplemented and are tracked in those plans, not
 dropped:
 
-- Phase 11A: inline string ABI, 1M-key map row, three-feature re-measurement,
+- Phase 11A: the by-value inline-string ABI (a short string's bytes now live in
+  its 56-byte header, so it is one allocation instead of two; it still allocates
+  that header), 1M-key map row, three-feature re-measurement,
   two-OS startup gate, and real runtime size classes (the report's `size_class`
   is a display bucket, not the allocator's own). Recursion-depth accounting now
   ships as `E1202`, and the allocator-interface audit closed 2026-11-29.

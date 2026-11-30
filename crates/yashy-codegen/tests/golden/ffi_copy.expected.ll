@@ -3,7 +3,7 @@ source_filename = "ffi_copy.ya"
 target datalayout = "<host>"
 target triple = "<host>"
 
-%yashy_str = type { i64, i64, i64, i8* }
+%yashy_str = type { i64, i64, i64, i8*, [24 x i8] }
 %enum.io.Error = type { i8 }
 %enum.codec.CodecError = type { i8 }
 
@@ -158,7 +158,7 @@ declare void @yashy_panic_shift(i8*, i64, i64, i8*, i64, i64)
 declare void @yashy_exit(i64)
 declare void @yashy_capability_init(i8*)
 @.str.0.data = private unnamed_addr constant [3 x i8] c"hi\00"
-@.str.0 = private unnamed_addr constant %yashy_str { i64 -1, i64 2, i64 2, i8* @.str.0.data }
+@.str.0 = private unnamed_addr constant %yashy_str { i64 -1, i64 2, i64 2, i8* @.str.0.data, [24 x i8] zeroinitializer }
 declare i32 @puts(i8*)
 define i32 @main(i32 %argc, i8** %argv) {
 entry:

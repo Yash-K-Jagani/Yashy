@@ -3,7 +3,7 @@ source_filename = "main.ya"
 target datalayout = "<host>"
 target triple = "<host>"
 
-%yashy_str = type { i64, i64, i64, i8* }
+%yashy_str = type { i64, i64, i64, i8*, [24 x i8] }
 %enum.io.Error = type { i8 }
 %enum.codec.CodecError = type { i8 }
 

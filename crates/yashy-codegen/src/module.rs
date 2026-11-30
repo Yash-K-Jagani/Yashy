@@ -757,10 +757,12 @@ impl Module {
     /// no-op and the bytes are never freed — with its length and capacity
     /// written down and a pointer to the `@.str.N.data` byte array. The
     /// array's address *is* the address of its first byte, so the data
-    /// pointer is the global itself, with no `getelementptr` to spell.
+    /// pointer is the global itself, with no `getelementptr` to spell. The
+    /// trailing inline buffer is unused: a literal's bytes always live in the
+    /// byte array, so the runtime never sees `data` point inside the header.
     fn struct_body(bytes: &[u8], data_name: &str) -> String {
         let len = bytes.len() as i64;
-        format!("private unnamed_addr constant %yashy_str {{ i64 -1, i64 {len}, i64 {len}, i8* {data_name} }}")
+        format!("private unnamed_addr constant %yashy_str {{ i64 -1, i64 {len}, i64 {len}, i8* {data_name}, [24 x i8] zeroinitializer }}")
     }
 
     /// The next SSA temporary, `%t0`, `%t1`, …
@@ -980,7 +982,7 @@ impl Module {
         // `-1` in the refcount means static (a literal, never freed); a field
         // order and width that match `struct yashy_str` in the runtime, which
         // is what lets one layout describe a value on both sides of a call.
-        out.push_str("%yashy_str = type { i64, i64, i64, i8* }\n");
+        out.push_str("%yashy_str = type { i64, i64, i64, i8*, [24 x i8] }\n");
         for (name, fields) in &self.named_types {
             out.push_str(&format!("{name} = type {{ {} }}\n", fields.join(", ")));
         }
