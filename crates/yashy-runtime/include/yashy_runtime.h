@@ -115,6 +115,18 @@ void *yashy_alloc_uninit(long long size, long long align);
 void *yashy_realloc(void *ptr, long long used, long long size, long long align);
 void yashy_free(void *ptr);
 
+/* The untracked half of the allocation interface. The tracked entry points
+ * above are for values a Yashy program owns and the verifier counts; these are
+ * for C-local buffers (path spellings, error text, socket storage) whose
+ * lifetime is one shim call. Every allocation in the runtime goes through one
+ * half of this interface, so there is no direct libc call left outside it.
+ * These wrappers deliberately do not touch the live-block counter: an OS-local
+ * buffer is not a block the program can leak. */
+void *yashy_os_malloc(size_t size);
+void *yashy_os_calloc(size_t count, size_t size);
+void *yashy_os_realloc(void *ptr, size_t size);
+void yashy_os_free(void *ptr);
+
 /* One successful allocation's bookkeeping: arms the leak report the first time
  * and adds `delta` to the live-block count. Out of line because the arming is
  * once-per-process state and the count is updated atomically; not part of the

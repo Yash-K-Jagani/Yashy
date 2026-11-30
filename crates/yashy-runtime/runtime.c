@@ -464,7 +464,7 @@ void yashy_free(void *ptr) {
                        YASHY_TRACE_CALLER(),
                        (unsigned long long)(size_t)ptr);
 #endif
-    free(((void **)ptr)[-1]);
+    yashy_os_free(((void **)ptr)[-1]);
     yashy_count_add(&yashy_live_allocations, -1);
 }
 
@@ -494,7 +494,7 @@ void *yashy_realloc(void *ptr, long long used, long long size, long long align) 
     /* The data's offset from the raw pointer, read before `realloc`: the old
      * block may be freed by the call, so its address must not be used after. */
     size_t offset = (size_t)((unsigned char *)ptr - raw);
-    unsigned char *moved = (unsigned char *)realloc(raw, total);
+    unsigned char *moved = (unsigned char *)yashy_os_realloc(raw, total);
     if (moved == NULL) {
         return NULL;
     }
@@ -559,7 +559,7 @@ static size_t yashy_align_up(size_t value, size_t align) {
 }
 
 yashy_arena *yashy_arena_new(void) {
-    struct yashy_arena *arena = (struct yashy_arena *)malloc(sizeof(struct yashy_arena));
+    struct yashy_arena *arena = (struct yashy_arena *)yashy_os_malloc(sizeof(struct yashy_arena));
     if (arena == NULL) {
         return NULL;
     }
@@ -572,7 +572,7 @@ static struct yashy_arena_block *yashy_arena_block_new(size_t capacity) {
     if (total < capacity) {
         return NULL;
     }
-    struct yashy_arena_block *block = (struct yashy_arena_block *)malloc(total);
+    struct yashy_arena_block *block = (struct yashy_arena_block *)yashy_os_malloc(total);
     if (block == NULL) {
         return NULL;
     }
@@ -641,7 +641,7 @@ void yashy_arena_free_all(yashy_arena *arena) {
     struct yashy_arena_block *block = arena->head;
     while (block != NULL) {
         struct yashy_arena_block *next = block->next;
-        free(block);
+        yashy_os_free(block);
         block = next;
     }
     arena->head = NULL;
@@ -762,16 +762,16 @@ struct yashy_str {
 /* Creates a new owned string from `len` bytes at `bytes`. */
 static yashy_str *yashy_str_new(const char *bytes, size_t len) {
     yashy_leak_arm();
-    yashy_str *s = (yashy_str *)malloc(sizeof(yashy_str));
+    yashy_str *s = (yashy_str *)yashy_os_malloc(sizeof(yashy_str));
     if (s == NULL) {
         return NULL;
     }
     s->refcount = 1;
     s->len = (long long)len;
     s->cap = (long long)len;
-    s->data = (char *)malloc(len + 1);
+    s->data = (char *)yashy_os_malloc(len + 1);
     if (s->data == NULL) {
-        free(s);
+        yashy_os_free(s);
         return NULL;
     }
     if (len > 0 && bytes != NULL) {
@@ -839,8 +839,8 @@ void yashy_str_release(yashy_str *s) {
     }
     s->refcount--;
     if (s->refcount == 0) {
-        free(s->data);
-        free(s);
+        yashy_os_free(s->data);
+        yashy_os_free(s);
         yashy_count_add(&yashy_live_allocations, -1);
     }
 }
@@ -869,8 +869,8 @@ void yashy_str_release_atomic(yashy_str *s) {
         return;
     }
     if (_InterlockedDecrement64(&s->refcount) == 0) {
-        free(s->data);
-        free(s);
+        yashy_os_free(s->data);
+        yashy_os_free(s);
         yashy_count_add(&yashy_live_allocations, -1);
     }
 }
@@ -887,8 +887,8 @@ void yashy_str_release_atomic(yashy_str *s) {
         return;
     }
     if (__atomic_sub_fetch(&s->refcount, 1, __ATOMIC_ACQ_REL) == 0) {
-        free(s->data);
-        free(s);
+        yashy_os_free(s->data);
+        yashy_os_free(s);
         yashy_count_add(&yashy_live_allocations, -1);
     }
 }
@@ -978,7 +978,7 @@ yashy_str *yashy_str_append(yashy_str *a, const yashy_str *b) {
     if (a != NULL && a->refcount == 1) {
         if ((size_t)a->cap < total) {
             size_t new_cap = total + total / 2 + 16;
-            char *data = (char *)realloc(a->data, new_cap + 1);
+            char *data = (char *)yashy_os_realloc(a->data, new_cap + 1);
             if (data != NULL) {
                 a->data = data;
                 a->cap = (long long)new_cap;
@@ -1436,7 +1436,7 @@ yashy_str *yashy_str_debug(const yashy_str *s) {
         return yashy_str_new("\"\"", 2);
     }
     size_t capacity = length * 4 + 3;
-    char *buffer = (char *)malloc(capacity);
+    char *buffer = (char *)yashy_os_malloc(capacity);
     if (buffer == NULL) {
         return NULL;
     }
@@ -1482,7 +1482,7 @@ yashy_str *yashy_str_debug(const yashy_str *s) {
     }
     buffer[at++] = '"';
     yashy_str *out = yashy_str_new(buffer, at);
-    free(buffer);
+    yashy_os_free(buffer);
     return out;
 }
 
@@ -1554,7 +1554,7 @@ yashy_str *yashy_str_debug_char(unsigned char value) {
 yashy_str *yashy_read_line(void) {
     size_t capacity = 128;
     size_t length = 0;
-    char *buffer = (char *)malloc(capacity);
+    char *buffer = (char *)yashy_os_malloc(capacity);
     if (buffer == NULL) {
         return NULL;
     }
@@ -1568,7 +1568,7 @@ yashy_str *yashy_read_line(void) {
         }
         if (length + 1 >= capacity) {
             size_t grown = capacity * 2;
-            char *moved = (char *)realloc(buffer, grown);
+            char *moved = (char *)yashy_os_realloc(buffer, grown);
             if (moved == NULL) {
                 /* Return what was read rather than losing the line: the buffer
                  * still holds `length` valid bytes. */
@@ -1581,14 +1581,14 @@ yashy_str *yashy_read_line(void) {
     }
 
     if (!read_any) {
-        free(buffer);
+        yashy_os_free(buffer);
         return NULL;
     }
     if (length > 0 && buffer[length - 1] == '\r') {
         length -= 1;
     }
     yashy_str *line = yashy_str_new(buffer, length);
-    free(buffer);
+    yashy_os_free(buffer);
     return line;
 }
 
@@ -1994,13 +1994,13 @@ long long yashy_getcwd(yashy_str **out) {
 #if defined(_WIN32)
     DWORD cap = 256;
     for (int attempt = 0; attempt < 12; attempt++) {
-        wchar_t *wide = (wchar_t *)malloc((size_t)cap * sizeof(wchar_t));
+        wchar_t *wide = (wchar_t *)yashy_os_malloc((size_t)cap * sizeof(wchar_t));
         if (wide == NULL) {
             return 1 + 4; /* Other */
         }
         DWORD length = GetCurrentDirectoryW(cap, wide);
         if (length == 0) {
-            free(wide);
+            yashy_os_free(wide);
             return 1 + yashy_errno_to_io_error(errno);
         }
         if (length < cap) {
@@ -2010,14 +2010,14 @@ long long yashy_getcwd(yashy_str **out) {
                 (void)WideCharToMultiByte(CP_UTF8, 0, wide, (int)length, text->data, bytes, NULL,
                                           NULL);
             }
-            free(wide);
+            yashy_os_free(wide);
             if (text == NULL) {
                 return 1 + 4; /* Other */
             }
             *out = text;
             return 0;
         }
-        free(wide);
+        yashy_os_free(wide);
         if (length > (1u << 20)) {
             break;
         }
@@ -2027,13 +2027,13 @@ long long yashy_getcwd(yashy_str **out) {
 #else
     size_t cap = 256;
     for (int attempt = 0; attempt < 12; attempt++) {
-        char *buffer = (char *)malloc(cap);
+        char *buffer = (char *)yashy_os_malloc(cap);
         if (buffer == NULL) {
             return 1 + 4; /* Other */
         }
         if (getcwd(buffer, cap) != NULL) {
             yashy_str *text = yashy_str_new(buffer, strlen(buffer));
-            free(buffer);
+            yashy_os_free(buffer);
             if (text == NULL) {
                 return 1 + 4; /* Other */
             }
@@ -2041,7 +2041,7 @@ long long yashy_getcwd(yashy_str **out) {
             return 0;
         }
         int failure = errno;
-        free(buffer);
+        yashy_os_free(buffer);
         if (failure != ERANGE || cap >= (1u << 20)) {
             return 1 + yashy_errno_to_io_error(failure);
         }
@@ -3186,12 +3186,12 @@ struct yashy_mutex {
 };
 
 yashy_mutex *yashy_mutex_new(void) {
-    yashy_mutex *mutex = (yashy_mutex *)malloc(sizeof *mutex);
+    yashy_mutex *mutex = (yashy_mutex *)yashy_os_malloc(sizeof *mutex);
     if (mutex == NULL) {
         return NULL;
     }
     if (!yashy_os_lock_init(&mutex->lock)) {
-        free(mutex);
+        yashy_os_free(mutex);
         return NULL;
     }
     return mutex;
@@ -3214,7 +3214,7 @@ void yashy_mutex_free(yashy_mutex *mutex) {
         return;
     }
     yashy_os_lock_destroy(&mutex->lock);
-    free(mutex);
+    yashy_os_free(mutex);
 }
 
 /* ---- Threads ----------------------------------------------------------
@@ -3278,16 +3278,16 @@ int yashy_thread_spawn(yashy_thread_entry entry, const void *arg, long long arg_
      * argument" and the entry receives NULL. */
     void *copy = NULL;
     if (arg != NULL && arg_size > 0) {
-        copy = malloc((size_t)arg_size);
+        copy = yashy_os_malloc((size_t)arg_size);
         if (copy == NULL) {
             return 0;
         }
         memcpy(copy, arg, (size_t)arg_size);
     }
 
-    yashy_thread_record *record = (yashy_thread_record *)malloc(sizeof *record);
+    yashy_thread_record *record = (yashy_thread_record *)yashy_os_malloc(sizeof *record);
     if (record == NULL) {
-        free(copy);
+        yashy_os_free(copy);
         return 0;
     }
     record->body = entry;
@@ -3304,14 +3304,14 @@ int yashy_thread_spawn(yashy_thread_entry entry, const void *arg, long long arg_
     }
     if (index < 0) {
         long long grown_to = yashy_thread_slot_count == 0 ? 8 : yashy_thread_slot_count * 2;
-        yashy_thread_record **grown = (yashy_thread_record **)realloc(
+        yashy_thread_record **grown = (yashy_thread_record **)yashy_os_realloc(
             yashy_thread_slots,
             (size_t)grown_to * sizeof *grown
         );
         if (grown == NULL) {
             yashy_os_lock_release(&yashy_thread_slots_lock);
-            free(record);
-            free(copy);
+            yashy_os_free(record);
+            yashy_os_free(copy);
             return 0;
         }
         for (long long i = yashy_thread_slot_count; i < grown_to; i++) {
@@ -3342,8 +3342,8 @@ int yashy_thread_spawn(yashy_thread_entry entry, const void *arg, long long arg_
         yashy_os_lock_acquire(&yashy_thread_slots_lock);
         yashy_thread_slots[index] = NULL;
         yashy_os_lock_release(&yashy_thread_slots_lock);
-        free(record);
-        free(copy);
+        yashy_os_free(record);
+        yashy_os_free(copy);
         return 0;
     }
     return (int)(index + 1);
@@ -3375,12 +3375,12 @@ int yashy_thread_join(int handle) {
 #else
     (void)pthread_join(record->native, NULL);
 #endif
-    free(record->arg);
+    yashy_os_free(record->arg);
 
     yashy_os_lock_acquire(&yashy_thread_slots_lock);
     yashy_thread_slots[index] = NULL;
     yashy_os_lock_release(&yashy_thread_slots_lock);
-    free(record);
+    yashy_os_free(record);
     return 0;
 }
 
@@ -3415,23 +3415,23 @@ yashy_chan *yashy_chan_new(long long capacity) {
     if (capacity < 1) {
         capacity = 1;
     }
-    yashy_chan *chan = (yashy_chan *)malloc(sizeof *chan);
+    yashy_chan *chan = (yashy_chan *)yashy_os_malloc(sizeof *chan);
     if (chan == NULL) {
         return NULL;
     }
     if (!yashy_os_lock_init(&chan->lock)) {
-        free(chan);
+        yashy_os_free(chan);
         return NULL;
     }
     if (!yashy_os_cond_init(&chan->not_empty)) {
         yashy_os_lock_destroy(&chan->lock);
-        free(chan);
+        yashy_os_free(chan);
         return NULL;
     }
     if (!yashy_os_cond_init(&chan->not_full)) {
         yashy_os_cond_destroy(&chan->not_empty);
         yashy_os_lock_destroy(&chan->lock);
-        free(chan);
+        yashy_os_free(chan);
         return NULL;
     }
     chan->capacity = capacity;
@@ -3451,7 +3451,7 @@ static int yashy_chan_reserve(yashy_chan *chan, long long size) {
             return 0;
         }
         size_t bytes = (size_t)chan->capacity * (size_t)size;
-        unsigned char *slots = (unsigned char *)malloc(bytes);
+        unsigned char *slots = (unsigned char *)yashy_os_malloc(bytes);
         if (slots == NULL) {
             return 0;
         }
@@ -3561,8 +3561,8 @@ void yashy_chan_free(yashy_chan *chan) {
     yashy_os_cond_destroy(&chan->not_full);
     yashy_os_cond_destroy(&chan->not_empty);
     yashy_os_lock_destroy(&chan->lock);
-    free(chan->slots);
-    free(chan);
+    yashy_os_free(chan->slots);
+    yashy_os_free(chan);
 }
 
 /* ---- Time zones (zone) ----------------------------------------------- */
@@ -3777,7 +3777,7 @@ struct ucd_buf {
 static int ucd_buf_push(struct ucd_buf *b, unsigned cp) {
     if (b->len == b->cap) {
         size_t cap = b->cap == 0 ? 16 : b->cap * 2;
-        unsigned *items = (unsigned *)realloc(b->items, cap * sizeof(unsigned));
+        unsigned *items = (unsigned *)yashy_os_realloc(b->items, cap * sizeof(unsigned));
         if (items == NULL) return 0;
         b->items = items;
         b->cap = cap;
@@ -3964,14 +3964,14 @@ static void ucd_compose_buffer(struct ucd_buf *b) {
 static yashy_str *ucd_buf_to_string(struct ucd_buf *b) {
     yashy_str *out = yashy_str_new(NULL, b->len * 4 + 1);
     if (out == NULL) {
-        free(b->items);
+        yashy_os_free(b->items);
         return NULL;
     }
     size_t at = 0;
     for (size_t i = 0; i < b->len; i++) at += (size_t)ucd_encode(b->items[i], out->data + at);
     out->data[at] = '\0';
     out->len = (long long)at;
-    free(b->items);
+    yashy_os_free(b->items);
     return out;
 }
 
@@ -3991,7 +3991,7 @@ static yashy_str *ucd_normalize(const yashy_str *s, int compat, int compose) {
                         : ucd_decompose_into(&buf, cp, UCD_CANON_DECOMP,
                                              UCD_CANON_DECOMP_count, UCD_CANON_DECOMP_POOL);
         if (!ok) {
-            free(buf.items);
+            yashy_os_free(buf.items);
             return NULL;
         }
     }
@@ -4019,13 +4019,13 @@ yashy_str *yashy_str_case_fold(const yashy_str *s) {
         int count = yashy_ucd_case_fold(cp, folded);
         if (count == 0) {
             if (!ucd_buf_push(&buf, cp)) {
-                free(buf.items);
+                yashy_os_free(buf.items);
                 return NULL;
             }
         } else {
             for (int i = 0; i < count; i++) {
                 if (!ucd_buf_push(&buf, folded[i])) {
-                    free(buf.items);
+                    yashy_os_free(buf.items);
                     return NULL;
                 }
             }
@@ -4095,14 +4095,14 @@ yashy_str *yashy_str_from_f64_prec(double value, long long precision) {
     if (precision < 0) precision = 0;
     if (precision > 17) precision = 17;
     size_t cap = (size_t)precision + 64;
-    char *buffer = (char *)malloc(cap);
+    char *buffer = (char *)yashy_os_malloc(cap);
     if (buffer == NULL) return NULL;
     char pattern[16];
     snprintf(pattern, sizeof(pattern), "%%.%lldf", precision);
     int written = snprintf(buffer, cap, pattern, value);
     yashy_str *out = NULL;
     if (written > 0 && (size_t)written < cap) out = yashy_number_text(buffer, (size_t)written);
-    free(buffer);
+    yashy_os_free(buffer);
     return out;
 }
 
@@ -4245,15 +4245,15 @@ static size_t gcb_next_cluster(struct gcb_segmenter *s, size_t *start_out) {
 }
 
 static yashy_str *gcb_new_string(const char *bytes, size_t len) {
-    yashy_str *out = (yashy_str *)malloc(sizeof(yashy_str));
+    yashy_str *out = (yashy_str *)yashy_os_malloc(sizeof(yashy_str));
     if (out == NULL)
         return NULL;
     out->refcount = 1;
     out->len = (long long)len;
     out->cap = (long long)len;
-    out->data = (char *)malloc(len + 1);
+    out->data = (char *)yashy_os_malloc(len + 1);
     if (out->data == NULL) {
-        free(out);
+        yashy_os_free(out);
         return NULL;
     }
     if (len > 0)

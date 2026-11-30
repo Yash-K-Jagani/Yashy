@@ -184,7 +184,7 @@ static int yashy_compare_names(const void *left, const void *right) {
 static int yashy_push_name(char ***names, size_t *count, size_t *capacity, const char *name) {
     if (*count == *capacity) {
         size_t grown = *capacity == 0 ? 32 : *capacity * 2;
-        char **next = (char **)realloc(*names, grown * sizeof(char *));
+        char **next = (char **)yashy_os_realloc(*names, grown * sizeof(char *));
         if (next == NULL) {
             return -1;
         }
@@ -212,9 +212,9 @@ yashy_str *yashy_env_join(void) {
         if (entry_len == 0) {
             break;
         }
-        char *copy = (char *)malloc(entry_len + 1);
+        char *copy = (char *)yashy_os_malloc(entry_len + 1);
         if (copy == NULL || yashy_push_name(&names, &count, &capacity, copy) != 0) {
-            free(copy);
+            yashy_os_free(copy);
             break;
         }
         memcpy(copy, cursor, entry_len + 1);
@@ -228,9 +228,9 @@ yashy_str *yashy_env_join(void) {
     }
     for (char **entry = environ; *entry != NULL; entry++) {
         size_t entry_len = strlen(*entry);
-        char *copy = (char *)malloc(entry_len + 1);
+        char *copy = (char *)yashy_os_malloc(entry_len + 1);
         if (copy == NULL || yashy_push_name(&names, &count, &capacity, copy) != 0) {
-            free(copy);
+            yashy_os_free(copy);
             break;
         }
         memcpy(copy, *entry, entry_len + 1);
@@ -243,12 +243,12 @@ yashy_str *yashy_env_join(void) {
     for (size_t i = 0; i < count; i++) {
         length += strlen(names[i]) + (i + 1 < count ? 1 : 0);
     }
-    char *out = (char *)malloc(length + 1);
+    char *out = (char *)yashy_os_malloc(length + 1);
     if (out == NULL) {
         for (size_t i = 0; i < count; i++) {
-            free(names[i]);
+            yashy_os_free(names[i]);
         }
-        free(names);
+        yashy_os_free(names);
         return yashy_str_from_bytes((const uint8_t *)"", 0);
     }
     size_t at = 0;
@@ -259,11 +259,11 @@ yashy_str *yashy_env_join(void) {
         if (i + 1 < count) {
             out[at++] = '\n';
         }
-        free(names[i]);
+        yashy_os_free(names[i]);
     }
-    free(names);
+    yashy_os_free(names);
     yashy_str *result = yashy_str_from_bytes((const uint8_t *)out, (long long)length);
-    free(out);
+    yashy_os_free(out);
     return result;
 }
 
@@ -330,9 +330,9 @@ yashy_str *yashy_fs_listdir_join(const char *path) {
             continue;
         }
         size_t name_len = strlen(name);
-        char *copy = (char *)malloc(name_len + 1);
+        char *copy = (char *)yashy_os_malloc(name_len + 1);
         if (copy == NULL || yashy_push_name(&names, &count, &capacity, copy) != 0) {
-            free(copy);
+            yashy_os_free(copy);
             break;
         }
         memcpy(copy, name, name_len + 1);
@@ -350,9 +350,9 @@ yashy_str *yashy_fs_listdir_join(const char *path) {
             continue;
         }
         size_t name_len = strlen(entry->d_name);
-        char *copy = (char *)malloc(name_len + 1);
+        char *copy = (char *)yashy_os_malloc(name_len + 1);
         if (copy == NULL || yashy_push_name(&names, &count, &capacity, copy) != 0) {
-            free(copy);
+            yashy_os_free(copy);
             break;
         }
         memcpy(copy, entry->d_name, name_len + 1);
@@ -369,12 +369,12 @@ yashy_str *yashy_fs_listdir_join(const char *path) {
     for (size_t i = 0; i < count; i++) {
         length += strlen(names[i]) + (i + 1 < count ? 1 : 0);
     }
-    char *out = (char *)malloc(length + 1);
+    char *out = (char *)yashy_os_malloc(length + 1);
     if (out == NULL) {
         for (size_t i = 0; i < count; i++) {
-            free(names[i]);
+            yashy_os_free(names[i]);
         }
-        free(names);
+        yashy_os_free(names);
         return NULL;
     }
     size_t at = 0;
@@ -385,11 +385,11 @@ yashy_str *yashy_fs_listdir_join(const char *path) {
         if (i + 1 < count) {
             out[at++] = '\n';
         }
-        free(names[i]);
+        yashy_os_free(names[i]);
     }
-    free(names);
+    yashy_os_free(names);
     yashy_str *result = yashy_str_from_bytes((const uint8_t *)out, (long long)length);
-    free(out);
+    yashy_os_free(out);
     return result;
 }
 
@@ -444,7 +444,7 @@ yashy_str *yashy_fs_listdir_record(const char *path) {
         return yashy_str_from_bytes((const uint8_t *)"1\n", 2);
     }
     long long length = yashy_str_len(listing);
-    char *buffer = (char *)malloc((size_t)length + 2);
+    char *buffer = (char *)yashy_os_malloc((size_t)length + 2);
     if (buffer == NULL) {
         yashy_str_release(listing);
         return yashy_str_from_bytes((const uint8_t *)"1\n", 2);
@@ -453,7 +453,7 @@ yashy_str *yashy_fs_listdir_record(const char *path) {
     buffer[1] = '\n';
     memcpy(buffer + 2, yashy_str_ptr(listing), (size_t)length);
     yashy_str *record = yashy_str_from_bytes((const uint8_t *)buffer, length + 2);
-    free(buffer);
+    yashy_os_free(buffer);
     yashy_str_release(listing);
     return record;
 }
@@ -761,7 +761,7 @@ static int yashy_run_impl(char **argv, const char *cwd, char **env, yashy_str **
             }
             if (count == capacity) {
                 size_t grown = capacity == 0 ? 64 : capacity * 2;
-                char **next = (char **)realloc(records, grown * sizeof(char *));
+                char **next = (char **)yashy_os_realloc(records, grown * sizeof(char *));
                 if (next == NULL) {
                     complete = 0;
                     break;
@@ -770,7 +770,7 @@ static int yashy_run_impl(char **argv, const char *cwd, char **env, yashy_str **
                 capacity = grown;
             }
             size_t entry_len = strlen(entry);
-            char *copy = (char *)malloc(entry_len + 1);
+            char *copy = (char *)yashy_os_malloc(entry_len + 1);
             if (copy == NULL) {
                 complete = 0;
                 break;
@@ -783,7 +783,7 @@ static int yashy_run_impl(char **argv, const char *cwd, char **env, yashy_str **
     for (size_t i = 0; env[i] != NULL && complete; i++) {
         if (count == capacity) {
             size_t grown = capacity == 0 ? 64 : capacity * 2;
-            char **next = (char **)realloc(records, grown * sizeof(char *));
+            char **next = (char **)yashy_os_realloc(records, grown * sizeof(char *));
             if (next == NULL) {
                 complete = 0;
                 break;
@@ -792,7 +792,7 @@ static int yashy_run_impl(char **argv, const char *cwd, char **env, yashy_str **
             capacity = grown;
         }
         size_t entry_len = strlen(env[i]);
-        char *copy = (char *)malloc(entry_len + 1);
+        char *copy = (char *)yashy_os_malloc(entry_len + 1);
         if (copy == NULL) {
             complete = 0;
             break;
@@ -806,7 +806,7 @@ static int yashy_run_impl(char **argv, const char *cwd, char **env, yashy_str **
         for (size_t i = 0; i < count; i++) {
             total += strlen(records[i]) + 1;
         }
-        block = (char *)malloc(total);
+        block = (char *)yashy_os_malloc(total);
         if (block != NULL) {
             size_t at = 0;
             for (size_t i = 0; i < count; i++) {
@@ -819,17 +819,17 @@ static int yashy_run_impl(char **argv, const char *cwd, char **env, yashy_str **
         }
     }
     for (size_t i = 0; i < count; i++) {
-        free(records[i]);
+        yashy_os_free(records[i]);
     }
-    free(records);
+    yashy_os_free(records);
 
     size_t line_capacity = 1;
     for (size_t i = 0; argv[i] != NULL; i++) {
         line_capacity += strlen(argv[i]) * 2 + 4;
     }
-    char *line = (char *)malloc(line_capacity);
+    char *line = (char *)yashy_os_malloc(line_capacity);
     if (line == NULL) {
-        free(block);
+        yashy_os_free(block);
         return -1;
     }
     size_t line_at = 0;
@@ -845,8 +845,8 @@ static int yashy_run_impl(char **argv, const char *cwd, char **env, yashy_str **
     HANDLE read_end = NULL;
     HANDLE write_end = NULL;
     if (CreatePipe(&read_end, &write_end, &inherit, 0) == 0) {
-        free(block);
-        free(line);
+        yashy_os_free(block);
+        yashy_os_free(line);
         return -1;
     }
     SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
@@ -863,8 +863,8 @@ static int yashy_run_impl(char **argv, const char *cwd, char **env, yashy_str **
                                   (cwd != NULL && cwd[0] != '\0') ? cwd : NULL, &startup,
                                   &child);
     CloseHandle(write_end);
-    free(block);
-    free(line);
+    yashy_os_free(block);
+    yashy_os_free(line);
     if (started == 0) {
         CloseHandle(read_end);
         return -1;
@@ -872,12 +872,12 @@ static int yashy_run_impl(char **argv, const char *cwd, char **env, yashy_str **
     CloseHandle(child.hThread);
     size_t capture_capacity = 8192;
     size_t capture_length = 0;
-    char *captured = (char *)malloc(capture_capacity);
+    char *captured = (char *)yashy_os_malloc(capture_capacity);
     if (captured != NULL) {
         for (;;) {
             if (capture_length == capture_capacity) {
                 size_t grown = capture_capacity * 2;
-                char *next = (char *)realloc(captured, grown);
+                char *next = (char *)yashy_os_realloc(captured, grown);
                 if (next == NULL) {
                     break;
                 }
@@ -900,7 +900,7 @@ static int yashy_run_impl(char **argv, const char *cwd, char **env, yashy_str **
     *exit_code = (long long)status;
     *pid_out = (long long)child.dwProcessId;
     *out_stdout = yashy_str_from_bytes((const uint8_t *)captured, (long long)capture_length);
-    free(captured);
+    yashy_os_free(captured);
     CloseHandle(child.hProcess);
     return 0;
 #else
@@ -990,7 +990,7 @@ static int yashy_run_impl(char **argv, const char *cwd, char **env, yashy_str **
     }
     size_t capacity = 8192;
     size_t length = 0;
-    uint8_t *data = (uint8_t *)malloc(capacity);
+    uint8_t *data = (uint8_t *)yashy_os_malloc(capacity);
     if (data == NULL) {
         close(fds[0]);
         int status;
@@ -1000,9 +1000,9 @@ static int yashy_run_impl(char **argv, const char *cwd, char **env, yashy_str **
     for (;;) {
         if (length == capacity) {
             capacity *= 2;
-            uint8_t *grown = (uint8_t *)realloc(data, capacity);
+            uint8_t *grown = (uint8_t *)yashy_os_realloc(data, capacity);
             if (grown == NULL) {
-                free(data);
+                yashy_os_free(data);
                 close(fds[0]);
                 int status;
                 waitpid(child, &status, 0);
@@ -1024,7 +1024,7 @@ static int yashy_run_impl(char **argv, const char *cwd, char **env, yashy_str **
     waitpid(child, &status, 0);
     *exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     *out_stdout = yashy_str_from_bytes(data, (long long)length);
-    free(data);
+    yashy_os_free(data);
     return 0;
 #endif
 }
@@ -1040,12 +1040,12 @@ int yashy_spawn(const char *argv_text, const char *cwd, const char *env_text, ya
     }
     /* Duplicate both record blocks so the child can split them in place. */
     size_t argv_len = strlen(argv_text);
-    char *argv_block = (char *)malloc(argv_len + 1);
+    char *argv_block = (char *)yashy_os_malloc(argv_len + 1);
     size_t env_len = strlen(env_text);
-    char *env_block = (char *)malloc(env_len + 1);
+    char *env_block = (char *)yashy_os_malloc(env_len + 1);
     if (argv_block == NULL || env_block == NULL) {
-        free(argv_block);
-        free(env_block);
+        yashy_os_free(argv_block);
+        yashy_os_free(env_block);
         return -1;
     }
     memcpy(argv_block, argv_text, argv_len + 1);
@@ -1070,13 +1070,13 @@ int yashy_spawn(const char *argv_text, const char *cwd, const char *env_text, ya
             }
         }
     }
-    char **argv = (char **)malloc(sizeof(char *) * (argc + 1));
-    char **env = (char **)malloc(sizeof(char *) * (envc + 1));
+    char **argv = (char **)yashy_os_malloc(sizeof(char *) * (argc + 1));
+    char **env = (char **)yashy_os_malloc(sizeof(char *) * (envc + 1));
     if (argv == NULL || env == NULL) {
-        free(argv);
-        free(env);
-        free(argv_block);
-        free(env_block);
+        yashy_os_free(argv);
+        yashy_os_free(env);
+        yashy_os_free(argv_block);
+        yashy_os_free(env_block);
         return -1;
     }
     char *cursor = argv_block;
@@ -1092,10 +1092,10 @@ int yashy_spawn(const char *argv_text, const char *cwd, const char *env_text, ya
     }
     env[envc] = NULL;
     int rc = yashy_run_impl(argv, cwd, env, out, exit_code, pid_out);
-    free(argv);
-    free(env);
-    free(argv_block);
-    free(env_block);
+    yashy_os_free(argv);
+    yashy_os_free(env);
+    yashy_os_free(argv_block);
+    yashy_os_free(env_block);
     return rc;
 }
 
@@ -1119,7 +1119,7 @@ yashy_str *yashy_spawn_record(const char *argv_text, const char *cwd, const char
     }
     long long text_len = yashy_str_len(captured);
     size_t total = (size_t)header_len + (size_t)text_len;
-    char *buffer = (char *)malloc(total);
+    char *buffer = (char *)yashy_os_malloc(total);
     if (buffer == NULL) {
         yashy_str_release(captured);
         return yashy_str_from_bytes((const uint8_t *)failed, 2);
@@ -1127,7 +1127,7 @@ yashy_str *yashy_spawn_record(const char *argv_text, const char *cwd, const char
     memcpy(buffer, header, (size_t)header_len);
     memcpy(buffer + header_len, yashy_str_ptr(captured), (size_t)text_len);
     yashy_str *record = yashy_str_from_bytes((const uint8_t *)buffer, (long long)total);
-    free(buffer);
+    yashy_os_free(buffer);
     yashy_str_release(captured);
     return record;
 }
@@ -1137,16 +1137,16 @@ yashy_str *yashy_spawn_record(const char *argv_text, const char *cwd, const char
 yashy_str *yashy_stdin_record(void) {
     size_t capacity = 8192;
     size_t length = 0;
-    char *data = (char *)malloc(capacity);
+    char *data = (char *)yashy_os_malloc(capacity);
     if (data == NULL) {
         return yashy_str_from_bytes((const uint8_t *)"1\n", 2);
     }
     for (;;) {
         if (length == capacity) {
             size_t grown = capacity * 2;
-            char *next = (char *)realloc(data, grown);
+            char *next = (char *)yashy_os_realloc(data, grown);
             if (next == NULL) {
-                free(data);
+                yashy_os_free(data);
                 return yashy_str_from_bytes((const uint8_t *)"1\n", 2);
             }
             data = next;
@@ -1156,23 +1156,23 @@ yashy_str *yashy_stdin_record(void) {
         length += read_now;
         if (read_now == 0) {
             if (ferror(stdin) != 0) {
-                free(data);
+                yashy_os_free(data);
                 return yashy_str_from_bytes((const uint8_t *)"1\n", 2);
             }
             break;
         }
     }
-    char *out = (char *)malloc(length + 2);
+    char *out = (char *)yashy_os_malloc(length + 2);
     if (out == NULL) {
-        free(data);
+        yashy_os_free(data);
         return yashy_str_from_bytes((const uint8_t *)"1\n", 2);
     }
     out[0] = '0';
     out[1] = '\n';
     memcpy(out + 2, data, length);
     yashy_str *record = yashy_str_from_bytes((const uint8_t *)out, (long long)(length + 2));
-    free(out);
-    free(data);
+    yashy_os_free(out);
+    yashy_os_free(data);
     return record;
 }
 

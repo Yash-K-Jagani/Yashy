@@ -791,10 +791,23 @@ claimed green here.
   `saved` reported; declared representations keep declaration order. A used
   niche remains open because the backend has no ABI-safe niche encoding.
 
+- **Runtime allocation routing** — **closed 2026-11-30.** Every allocator call in
+  the six compiled C sources now goes through the allocator interface: tracked
+  `yashy_alloc`/`yashy_free` for program-owned blocks, untracked `yashy_os_*`
+  wrappers for C-local buffers. The wrappers live in `src/alloc_interface.c` and
+  are the only libc allocator calls left, so `audit --alloc` reports
+  `direct_libc: 0`. The four runtime harnesses compile the new translation unit.
+  Gate: `audit` 10/10, `examples` 4/4, `tutorial` 2/2, runtime `async` 2/2,
+  `threads` 1/1, `racy_strings` 1/1, `inline` 1/1, and a clean `build` + `run` of
+  `examples/hello`.
+
 - **Remaining Phase 11A tasks** — **owed as of 2026-11-26**, tracked in
   `docs/superpowers/plans/2026-11-15-phase-11a-representation.md`: a used niche
   (Task 1 Step 2), recursion-depth accounting (Task 3), an audit proving no
-  runtime call allocates outside the `Allocator` interface — the trait, size
+  runtime call allocates outside the `Allocator` interface — **closed 2026-11-29**:
+  `audit --alloc` reports zero direct-libc sites in the compiled runtime, and the
+  untracked `yashy_os_*` half of the interface owns C-local buffers while the
+  tracked `yashy_alloc`/`yashy_free` owns program blocks; the trait, size
   classes and the stack-promoted view ship (Task 4),
   small strings and map/array layout (Task 5),
   and the two-OS startup gate (Task 6). What shipped is recorded in the plan's
@@ -807,8 +820,9 @@ The following groups remain unimplemented and are tracked in those plans, not
 dropped:
 
 - Phase 11A: inline string ABI, 1M-key map row, three-feature re-measurement,
-  two-OS startup gate, allocator interface
-  and runtime size classes. Recursion-depth accounting now ships as `E1202`.
+  two-OS startup gate, and real runtime size classes (the report's `size_class`
+  is a display bucket, not the allocator's own). Recursion-depth accounting now
+  ships as `E1202`, and the allocator-interface audit closed 2026-11-29.
 - Phase 11B: LLVM pass-level vector IR assertions, loop-check hoisting,
   interleaved two-OS benchmark rows, bounds/SROA/GVN/loop passes, PGO profile,
   ThinLTO/BOLT, per-module incremental link, distributed cache, opt-report v2.

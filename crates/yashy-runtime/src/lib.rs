@@ -64,6 +64,12 @@ pub const NET_C_SOURCE: &str = include_str!("net.c");
 /// process spawn. A separate translation unit like `net.c`.
 pub const PLATFORM_C_SOURCE: &str = include_str!("platform.c");
 
+/// The untracked half of the allocation interface: the only translation unit
+/// that calls libc's allocator. Every other runtime source goes through
+/// `yashy_alloc`/`yashy_free` (program-owned blocks) or `yashy_os_*` (C-local
+/// buffers), which is what `yashyc audit --alloc` proves.
+pub const ALLOC_INTERFACE_C_SOURCE: &str = include_str!("alloc_interface.c");
+
 /// The header [`RUNTIME_C_SOURCE`] includes, embedded for the same reason.
 pub const RUNTIME_HEADER: &str = include_str!("../include/yashy_runtime.h");
 
@@ -106,6 +112,9 @@ pub const RUNTIME_SOURCE_NAME: &str = "runtime.c";
 
 /// The map source's file name, used when the driver writes it to disk.
 pub const HASHMAP_SOURCE_NAME: &str = "hashmap.c";
+
+/// The allocation interface's file name, used when the driver writes it to disk.
+pub const ALLOC_INTERFACE_SOURCE_NAME: &str = "alloc_interface.c";
 
 /// The executor source's file name, used when the driver writes it to disk.
 pub const EXECUTOR_SOURCE_NAME: &str = "executor.c";

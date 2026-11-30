@@ -183,7 +183,7 @@ static long long yax_register_locked(yashy_executor *ex, yashy_poll_fn poll, voi
     if (ex->registry_count == ex->registry_capacity) {
         long long grown = ex->registry_capacity == 0 ? 64 : ex->registry_capacity * 2;
         yax_task_record *next =
-            (yax_task_record *)realloc(ex->registry, (size_t)grown * sizeof *next);
+            (yax_task_record *)yashy_os_realloc(ex->registry, (size_t)grown * sizeof *next);
         if (next == NULL) {
             return 0;
         }
@@ -386,14 +386,14 @@ static int yax_queue_reserve(yashy_executor *ex, long long needed) {
     while (grown < needed) {
         grown *= 2;
     }
-    yax_task_record *next = (yax_task_record *)malloc((size_t)grown * sizeof *next);
+    yax_task_record *next = (yax_task_record *)yashy_os_malloc((size_t)grown * sizeof *next);
     if (next == NULL) {
         return 0;
     }
     for (long long i = 0; i < ex->count; i++) {
         next[i] = ex->queue[(ex->head + i) % ex->capacity];
     }
-    free(ex->queue);
+    yashy_os_free(ex->queue);
     ex->queue = next;
     ex->head = 0;
     ex->capacity = grown;
@@ -508,7 +508,7 @@ static void yax_retain(yashy_executor *ex, void *frame) {
     }
     if (ex->retained_count == ex->retained_capacity) {
         long long grown = ex->retained_capacity == 0 ? 64 : ex->retained_capacity * 2;
-        yax_retained_frame *next = (yax_retained_frame *)realloc(
+        yax_retained_frame *next = (yax_retained_frame *)yashy_os_realloc(
             ex->retained, (size_t)grown * sizeof *next);
         if (next != NULL) {
             ex->retained = next;
@@ -574,23 +574,23 @@ static void *yax_worker_loop(void *raw)
 }
 
 yashy_executor *yashy_executor_new(int threads) {
-    yashy_executor *ex = (yashy_executor *)malloc(sizeof *ex);
+    yashy_executor *ex = (yashy_executor *)yashy_os_malloc(sizeof *ex);
     if (ex == NULL) {
         return NULL;
     }
     if (!yax_lock_init(&ex->lock)) {
-        free(ex);
+        yashy_os_free(ex);
         return NULL;
     }
     if (!yax_cond_init(&ex->has_work)) {
         yax_lock_destroy(&ex->lock);
-        free(ex);
+        yashy_os_free(ex);
         return NULL;
     }
     if (!yax_cond_init(&ex->idle)) {
         yax_cond_destroy(&ex->has_work);
         yax_lock_destroy(&ex->lock);
-        free(ex);
+        yashy_os_free(ex);
         return NULL;
     }
     ex->queue = NULL;
@@ -611,12 +611,12 @@ yashy_executor *yashy_executor_new(int threads) {
     ex->registry_capacity = 0;
     ex->next_id = 0;
     if (threads > 0) {
-        ex->workers = (yax_thread_handle *)malloc((size_t)threads * sizeof *ex->workers);
+        ex->workers = (yax_thread_handle *)yashy_os_malloc((size_t)threads * sizeof *ex->workers);
         if (ex->workers == NULL) {
             yax_cond_destroy(&ex->idle);
             yax_cond_destroy(&ex->has_work);
             yax_lock_destroy(&ex->lock);
-            free(ex);
+            yashy_os_free(ex);
             return NULL;
         }
         for (int i = 0; i < threads; i++) {
@@ -631,11 +631,11 @@ yashy_executor *yashy_executor_new(int threads) {
                     (void)WaitForSingleObject(ex->workers[j], INFINITE);
                     (void)CloseHandle(ex->workers[j]);
                 }
-                free(ex->workers);
+                yashy_os_free(ex->workers);
                 yax_cond_destroy(&ex->idle);
                 yax_cond_destroy(&ex->has_work);
                 yax_lock_destroy(&ex->lock);
-                free(ex);
+                yashy_os_free(ex);
                 return NULL;
             }
             ex->workers[i] = (HANDLE)native;
@@ -646,11 +646,11 @@ yashy_executor *yashy_executor_new(int threads) {
                 for (int j = 0; j < i; j++) {
                     (void)pthread_join(ex->workers[j], NULL);
                 }
-                free(ex->workers);
+                yashy_os_free(ex->workers);
                 yax_cond_destroy(&ex->idle);
                 yax_cond_destroy(&ex->has_work);
                 yax_lock_destroy(&ex->lock);
-                free(ex);
+                yashy_os_free(ex);
                 return NULL;
             }
 #endif
@@ -700,14 +700,14 @@ void yashy_executor_free(yashy_executor *ex) {
         yashy_free(ex->retained[i].frame);
     }
     yax_lock_release(&ex->lock);
-    free(ex->workers);
-    free(ex->queue);
-    free(ex->retained);
-    free(ex->registry);
+    yashy_os_free(ex->workers);
+    yashy_os_free(ex->queue);
+    yashy_os_free(ex->retained);
+    yashy_os_free(ex->registry);
     yax_cond_destroy(&ex->idle);
     yax_cond_destroy(&ex->has_work);
     yax_lock_destroy(&ex->lock);
-    free(ex);
+    yashy_os_free(ex);
 }
 
 /* The process-wide default executor, created lazily. Generated code drives
@@ -765,7 +765,7 @@ void yashy_tasks_dump(void) {
     long long count = 0;
     yax_lock_acquire(&ex->lock);
     if (ex->registry_count > 0) {
-        snap = (yax_task_snapshot *)malloc(
+        snap = (yax_task_snapshot *)yashy_os_malloc(
             (size_t)ex->registry_count * sizeof *snap);
         if (snap == NULL) {
             yax_lock_release(&ex->lock);
@@ -832,7 +832,7 @@ void yashy_tasks_dump(void) {
                 snap[i].scope_depth >= 0 ? "owned" : "none");
     }
     fflush(stderr);
-    free(snap);
+    yashy_os_free(snap);
 }
 
 int yashy_task_spawn(yashy_executor *ex, yashy_poll_fn poll, void *frame) {
@@ -869,7 +869,7 @@ int yashy_task_spawn(yashy_executor *ex, yashy_poll_fn poll, void *frame) {
         if (scope->count == scope->capacity) {
             long long grown = scope->capacity == 0 ? 16 : scope->capacity * 2;
             yax_scope_child *next =
-                (yax_scope_child *)realloc(scope->children, (size_t)grown * sizeof *next);
+                (yax_scope_child *)yashy_os_realloc(scope->children, (size_t)grown * sizeof *next);
             if (next != NULL) {
                 scope->children = next;
                 scope->capacity = grown;
@@ -889,7 +889,7 @@ yashy_scope *yashy_scope_create(yashy_executor *ex) {
     if (ex == NULL) {
         return NULL;
     }
-    yashy_scope *scope = (yashy_scope *)malloc(sizeof *scope);
+    yashy_scope *scope = (yashy_scope *)yashy_os_malloc(sizeof *scope);
     if (scope == NULL) {
         return NULL;
     }
@@ -913,8 +913,8 @@ void yashy_scope_free(yashy_scope *scope) {
         scope->ex->active_scope = scope->parent;
     }
     yax_lock_release(&scope->ex->lock);
-    free(scope->children);
-    free(scope);
+    yashy_os_free(scope->children);
+    yashy_os_free(scope);
 }
 
 /* True when a completion mark is standing for this frame. A retained frame

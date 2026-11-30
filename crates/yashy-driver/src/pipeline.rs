@@ -44,14 +44,26 @@ use yashy_expand::expand_tokens;
 use yashy_lexer::Lexer;
 use yashy_parser::Parser;
 use yashy_runtime::{
-    EXECUTOR_C_SOURCE, EXECUTOR_SOURCE_NAME, GRAPHEME_DATA_HEADER, GRAPHEME_DATA_HEADER_PATH,
-    HASHMAP_C_SOURCE, HASHMAP_SOURCE_NAME, NET_C_SOURCE, NET_SOURCE_NAME, PLATFORM_C_SOURCE,
-    PLATFORM_SOURCE_NAME, RUNTIME_C_SOURCE, RUNTIME_HEADER, RUNTIME_HEADER_NAME,
-    RUNTIME_SOURCE_NAME, UNICODE_DATA_HEADER, UNICODE_DATA_HEADER_PATH, ZONE_DATA_HEADER,
-    ZONE_DATA_HEADER_PATH,
+    ALLOC_INTERFACE_C_SOURCE, ALLOC_INTERFACE_SOURCE_NAME, EXECUTOR_C_SOURCE,
+    EXECUTOR_SOURCE_NAME, GRAPHEME_DATA_HEADER, GRAPHEME_DATA_HEADER_PATH, HASHMAP_C_SOURCE,
+    HASHMAP_SOURCE_NAME, NET_C_SOURCE, NET_SOURCE_NAME, PLATFORM_C_SOURCE, PLATFORM_SOURCE_NAME,
+    RUNTIME_C_SOURCE, RUNTIME_HEADER, RUNTIME_HEADER_NAME, RUNTIME_SOURCE_NAME, UNICODE_DATA_HEADER,
+    UNICODE_DATA_HEADER_PATH, ZONE_DATA_HEADER, ZONE_DATA_HEADER_PATH,
 };
 use yashy_sema::{check_program_with, CheckOptions, HirItem, HirProgram};
 use yashy_verify::{verify, VerifyOptions, VerifyReport};
+
+/// The runtime's translation units, in link order. The write-to-disk step, the
+/// object cache and the fallback link line all read this one list, so a source
+/// cannot be compiled on one path and forgotten on another.
+const RUNTIME_SOURCE_NAMES: [&str; 6] = [
+    RUNTIME_SOURCE_NAME,
+    HASHMAP_SOURCE_NAME,
+    ALLOC_INTERFACE_SOURCE_NAME,
+    EXECUTOR_SOURCE_NAME,
+    NET_SOURCE_NAME,
+    PLATFORM_SOURCE_NAME,
+];
 
 use crate::modules;
 use crate::toolchain::{find_archiver, Archiver, Toolchain};
@@ -606,6 +618,7 @@ pub(crate) fn runtime_cache_key(tool: &Path, triple: &str, opt: OptLevel, pic: b
     let mut state = FNV_OFFSET_BASIS;
     fnv1a(&mut state, RUNTIME_C_SOURCE.as_bytes());
     fnv1a(&mut state, HASHMAP_C_SOURCE.as_bytes());
+    fnv1a(&mut state, ALLOC_INTERFACE_C_SOURCE.as_bytes());
     fnv1a(&mut state, EXECUTOR_C_SOURCE.as_bytes());
     fnv1a(&mut state, NET_C_SOURCE.as_bytes());
     fnv1a(&mut state, PLATFORM_C_SOURCE.as_bytes());
@@ -757,6 +770,7 @@ fn cache_extras(options: &BuildOptions) -> Vec<(&'static str, String)> {
     for source in [
         RUNTIME_C_SOURCE,
         HASHMAP_C_SOURCE,
+        ALLOC_INTERFACE_C_SOURCE,
         EXECUTOR_C_SOURCE,
         NET_C_SOURCE,
         PLATFORM_C_SOURCE,
@@ -2180,12 +2194,18 @@ pub fn compile_hir_timed(
     ));
     let runtime_source = runtime_dir.join(RUNTIME_SOURCE_NAME);
     let hashmap_source = runtime_dir.join(HASHMAP_SOURCE_NAME);
+    let alloc_source = runtime_dir.join(ALLOC_INTERFACE_SOURCE_NAME);
     let executor_source = runtime_dir.join(EXECUTOR_SOURCE_NAME);
     let net_source = runtime_dir.join(NET_SOURCE_NAME);
     let platform_source = runtime_dir.join(PLATFORM_SOURCE_NAME);
     ensure_dir(&runtime_dir, entry_name)?;
     write_or_report(&runtime_source, RUNTIME_C_SOURCE.as_bytes(), entry_name)?;
     write_or_report(&hashmap_source, HASHMAP_C_SOURCE.as_bytes(), entry_name)?;
+    write_or_report(
+        &alloc_source,
+        ALLOC_INTERFACE_C_SOURCE.as_bytes(),
+        entry_name,
+    )?;
     write_or_report(&executor_source, EXECUTOR_C_SOURCE.as_bytes(), entry_name)?;
     write_or_report(&net_source, NET_C_SOURCE.as_bytes(), entry_name)?;
     write_or_report(&platform_source, PLATFORM_C_SOURCE.as_bytes(), entry_name)?;
@@ -2274,102 +2294,38 @@ pub fn compile_hir_timed(
     // too, because the C consumer may put it inside one. PIC is a compile-time
     // property of the objects, so it has to be decided here, not at link time.
     let pic = options.shared || options.static_library;
-    let runtime_objects = if lto {
+    let runtime_objects: Option<Vec<PathBuf>> = if lto {
         None
     } else {
         runtime_cache_dir().and_then(|cache_dir| {
             let key = runtime_cache_key(&toolchain.llc, target, options.opt, pic);
-            let runtime = cached_runtime_object(
-                &cache_dir,
-                &runtime_source,
-                "runtime",
-                &runtime_dir,
-                key,
-                target,
-                options.opt,
-                toolchain,
-                &{
-                    let mut flags = extra_flags.clone();
-                    if pic {
-                        flags.push("-fPIC".to_string());
-                    }
-                    flags
-                },
-                epoch.as_deref(),
-            )?;
-            let hashmap = cached_runtime_object(
-                &cache_dir,
-                &hashmap_source,
-                "hashmap",
-                &runtime_dir,
-                key,
-                target,
-                options.opt,
-                toolchain,
-                &{
-                    let mut flags = extra_flags.clone();
-                    if pic {
-                        flags.push("-fPIC".to_string());
-                    }
-                    flags
-                },
-                epoch.as_deref(),
-            )?;
-            let executor = cached_runtime_object(
-                &cache_dir,
-                &executor_source,
-                "executor",
-                &runtime_dir,
-                key,
-                target,
-                options.opt,
-                toolchain,
-                &{
-                    let mut flags = extra_flags.clone();
-                    if pic {
-                        flags.push("-fPIC".to_string());
-                    }
-                    flags
-                },
-                epoch.as_deref(),
-            )?;
-            let net = cached_runtime_object(
-                &cache_dir,
-                &net_source,
-                "net",
-                &runtime_dir,
-                key,
-                target,
-                options.opt,
-                toolchain,
-                &{
-                    let mut flags = extra_flags.clone();
-                    if pic {
-                        flags.push("-fPIC".to_string());
-                    }
-                    flags
-                },
-                epoch.as_deref(),
-            )?;
-            let platform = cached_runtime_object(
-                &cache_dir,
-                &platform_source,
-                "platform",
-                &runtime_dir,
-                key,
-                target,
-                options.opt,
-                toolchain,
-                &{
-                    let mut flags = extra_flags.clone();
-                    if pic {
-                        flags.push("-fPIC".to_string());
-                    }
-                    flags
-                },
-                epoch.as_deref(),
-            )?;
-            Some((runtime, hashmap, executor, net, platform))
+            let mut flags = extra_flags.clone();
+            if pic {
+                flags.push("-fPIC".to_string());
+            }
+            let mut objects = Vec::with_capacity(RUNTIME_SOURCE_NAMES.len());
+            for (source, stem) in [
+                (&runtime_source, "runtime"),
+                (&hashmap_source, "hashmap"),
+                (&alloc_source, "alloc"),
+                (&executor_source, "executor"),
+                (&net_source, "net"),
+                (&platform_source, "platform"),
+            ] {
+                objects.push(cached_runtime_object(
+                    &cache_dir,
+                    source,
+                    stem,
+                    &runtime_dir,
+                    key,
+                    target,
+                    options.opt,
+                    toolchain,
+                    &flags,
+                    epoch.as_deref(),
+                )?);
+            }
+            Some(objects)
         })
     };
 
@@ -2402,6 +2358,7 @@ pub fn compile_hir_timed(
         let runtime_sources = [
             runtime_source.as_path(),
             hashmap_source.as_path(),
+            alloc_source.as_path(),
             executor_source.as_path(),
             net_source.as_path(),
             platform_source.as_path(),
@@ -2409,7 +2366,7 @@ pub fn compile_hir_timed(
         archive_static_library(
             toolchain,
             &native_inputs,
-            &runtime_objects,
+            runtime_objects.as_deref(),
             &runtime_sources,
             &runtime_dir,
             entry_name,
@@ -2435,7 +2392,7 @@ pub fn compile_hir_timed(
             toolchain,
             &native_inputs,
             output,
-            &runtime_objects,
+            runtime_objects.as_deref(),
             &runtime_dir,
             extra,
         );
@@ -2519,7 +2476,7 @@ fn link_arguments(
     toolchain: &Toolchain,
     inputs: &[PathBuf],
     out: &Path,
-    runtime_objects: &Option<(PathBuf, PathBuf, PathBuf, PathBuf, PathBuf)>,
+    runtime_objects: Option<&[PathBuf]>,
     runtime_dir: &Path,
     extra: &[String],
 ) -> Vec<String> {
@@ -2575,19 +2532,15 @@ fn link_arguments(
         args.push(display(input));
     }
     match runtime_objects {
-        Some((runtime, hashmap, executor, net, platform)) => {
-            args.push(display(runtime));
-            args.push(display(hashmap));
-            args.push(display(executor));
-            args.push(display(net));
-            args.push(display(platform));
+        Some(objects) => {
+            for object in objects {
+                args.push(display(object));
+            }
         }
         None => {
-            args.push(display(&runtime_dir.join(RUNTIME_SOURCE_NAME)));
-            args.push(display(&runtime_dir.join(HASHMAP_SOURCE_NAME)));
-            args.push(display(&runtime_dir.join(EXECUTOR_SOURCE_NAME)));
-            args.push(display(&runtime_dir.join(NET_SOURCE_NAME)));
-            args.push(display(&runtime_dir.join(PLATFORM_SOURCE_NAME)));
+            for name in RUNTIME_SOURCE_NAMES {
+                args.push(display(&runtime_dir.join(name)));
+            }
             args.push(format!("-I{}", display(runtime_dir)));
         }
     }
@@ -2633,8 +2586,8 @@ fn link_arguments(
 fn archive_static_library(
     toolchain: &Toolchain,
     native_inputs: &[PathBuf],
-    runtime_objects: &Option<(PathBuf, PathBuf, PathBuf, PathBuf, PathBuf)>,
-    runtime_sources: &[&Path; 5],
+    runtime_objects: Option<&[PathBuf]>,
+    runtime_sources: &[&Path],
     runtime_dir: &Path,
     entry_name: &str,
     target: &str,
@@ -2673,13 +2626,7 @@ fn archive_static_library(
         objects.push(object);
     }
     match runtime_objects {
-        Some((runtime, hashmap, executor, net, platform)) => objects.extend([
-            runtime.clone(),
-            hashmap.clone(),
-            executor.clone(),
-            net.clone(),
-            platform.clone(),
-        ]),
+        Some(runtime) => objects.extend(runtime.iter().cloned()),
         None => {
             let include = format!("-I{}", display(runtime_dir));
             for (index, source) in runtime_sources.iter().enumerate() {

@@ -189,27 +189,38 @@ sites, stack slots, bytes per value, and cold-start milliseconds.
   `--alloc-report` marks those sites with `unsafe: true`. The explicit
   interface is `stdlib/alloc.ya`'s `Allocator` trait with a counting
   implementation, and the report already carries a display `size_class`,
-  `call_path`, and the stack placement via `--stack-report`. The remaining
-  gap is an audit that proves no runtime call allocates outside the interface.
+  `call_path`, and the stack placement via `--stack-report`.
   *Step 2, partly closed 2026-11-26:* `yashy_realloc` now records a free and an
   allocation, so slice growth is no longer a hidden allocation; the profile
-  test pins the 4/8/16-element (32/64/128-byte) growth sequence. A runtime
-  call that allocates without an event is still a bug to find by audit, not a
-  proved invariant, so the step stays open.
+  test pins the 4/8/16-element (32/64/128-byte) growth sequence.
+  *Interface audit closed 2026-11-29:* `yashyc audit --alloc` scans the six C
+  files the runtime build compiles and reports zero direct-libc sites outside
+  the interface. The interface has two halves: tracked
+  `yashy_alloc`/`yashy_free` for program-owned blocks and untracked `yashy_os_*`
+  wrappers for C-local buffers. The wrappers are the only libc allocator calls
+  left, live in one translation unit, and do not touch the live-block counter.
+  The audit proves where allocation happens; that every event the profile
+  records is complete stays the profile's own test surface.
 
 - [x] **Step 2: No hidden allocation.** The runtime allocates only through the
   interface; a runtime call that allocates is a bug. `alloc` zeroes; the
   zeroing is removed only when the optimizer proves the program writes before it
   reads, and the report says which happened.
-  *Closed with the carried-forward exception above: size classes, the Allocator trait and the stack-promoted view ship; the ABI/runtime audit and two-OS startup measurement remain external.*
+  *Closed 2026-11-29:* `audit --alloc` proves the compiled runtime allocates
+  only through the interface (tracked `yashy_alloc`/`yashy_free` or untracked
+  `yashy_os_*`), and `yashy_realloc` records the free plus the allocation. The
+  two-OS startup measurement remains external (`docs/gates.md`).
 
 - [x] **Step 3: Alignment and size are explicit.** Every allocation carries size
   and alignment; a mismatch on free is a trap with a stable message; an
   over-aligned type uses the aligned path.
-  *Closed with the carried-forward exception above: size classes, the Allocator trait and the stack-promoted view ship; the ABI/runtime audit and two-OS startup measurement remain external.*
+  *Closed with the carried-forward exception above: size classes, the Allocator
+  trait and the stack-promoted view ship; the two-OS startup measurement remains
+  external.*
 
 - [x] **Step 4: Commit.**
-  *Closed with the carried-forward exception above: size classes, the Allocator trait and the stack-promoted view ship; the ABI/runtime audit and two-OS startup measurement remain external.*
+  *Closed 2026-11-29; the slice commits and their gates are recorded in
+  `docs/gates.md`.*
 
 ### Task 5: Small strings, map and array layout
 

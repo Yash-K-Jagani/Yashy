@@ -1645,12 +1645,17 @@ is matched against the ranges in that feed with its manifest version, and an
 affected package becomes an [E1804](errors/E1804.md) finding naming the
 advisory, the range and the fixed version. A missing feed file is a usage error.
 
-`--alloc` is a different audit: it scans the C runtime's sources and lists each
-direct `malloc`/`calloc`/`realloc`/`free` site with its file and line, naming the
-ones that also go through `yashy_alloc`/`yashy_free`. `--json` reports the same
-inventory with a summary. This is an inventory, not a proof that every runtime
-allocation is routed through the allocator interface; the remaining direct-libc
-sites are the outstanding work that the inventory makes explicit.
+`--alloc` is a different audit: it checks the C runtime's allocation discipline.
+It reads the six C files the runtime's build compiles — from the source tree this
+compiler was built in, so it is a repository check rather than runtime
+introspection — and reports every `malloc`/`calloc`/`realloc`/`free` call with
+its file, line and whether it goes through the allocator interface. `--json`
+prints the same inventory with a summary. Every call goes through one of the
+interface's two halves: the tracked `yashy_alloc`/`yashy_free` for program-owned
+blocks, and the untracked `yashy_os_*` wrappers for C-local buffers. The only
+libc allocator calls left are inside `src/alloc_interface.c`, so `direct_libc` is
+zero. The untracked half deliberately does not touch the live-block counter: an
+OS-local buffer is not a block a program can leak.
 
 `[audit]` in `yashy.toml` tightens the policy: `allowed-licenses` and
 `allowed-packages` are allowlists ([E1807](errors/E1807.md)), and

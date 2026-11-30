@@ -112,8 +112,7 @@ fn an_unknown_builder_is_a_provenance_finding() {
 }
 
 #[test]
-#[test]
-fn audit_alloc_invents_the_runtimes_direct_allocation_sites() {
+fn audit_alloc_proves_the_interface_is_the_only_allocator() {
     let dir = work_dir("audit-alloc");
     let output = cli(&dir, &["audit", "--alloc", "--json"]);
     assert!(output.status.success(), "{output:?}");
@@ -127,14 +126,19 @@ fn audit_alloc_invents_the_runtimes_direct_allocation_sites() {
     ] {
         assert!(text.contains(field), "the {field} field:\n{text}");
     }
-    // The inventory is real: it names at least one direct libc site in the C
-    // shim. Routing those sites is the follow-up change, not a claim here.
+    // Every compiled runtime source now goes through one of the allocator
+    // interface's two halves; the only libc calls left are inside the
+    // interface's own translation unit.
     assert!(text.contains("\"call\": \"free\""), "{text}");
+    assert!(text.contains("\"direct_libc\": 0"), "{text}");
+    assert!(!text.contains("\"through_interface\": false"), "{text}");
+    assert!(text.contains("src/alloc_interface.c"), "{text}");
 
     let human = cli(&dir, &["audit", "--alloc"]);
     assert!(human.status.success(), "{human:?}");
     let text = String::from_utf8_lossy(&human.stdout);
-    assert!(text.contains("direct-libc"), "{text}");
+    assert!(text.contains("allocator"), "{text}");
+    assert!(!text.contains("direct-libc"), "{text}");
 }
 
 fn a_signed_advisory_is_matched_against_the_resolved_project() {

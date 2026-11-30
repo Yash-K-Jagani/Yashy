@@ -56,6 +56,7 @@ fn build_async_program() -> PathBuf {
         root.join("tests").join("async.c"),
         root.join("runtime.c"),
         root.join("hashmap.c"),
+        root.join("src").join("alloc_interface.c"),
         root.join("src").join("executor.c"),
         root.join("src").join("platform.c"),
     ];

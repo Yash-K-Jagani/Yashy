@@ -9,6 +9,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/net.c");
     println!("cargo:rerun-if-changed=src/platform.c");
     println!("cargo:rerun-if-changed=include/yashy_runtime.h");
+    println!("cargo:rerun-if-changed=src/alloc_interface.c");
     println!("cargo:rerun-if-changed=src/grapheme_data.h");
     println!("cargo:rerun-if-changed=src/unicode_data.h");
     println!("cargo:rerun-if-changed=src/zone_data.h");
@@ -37,6 +38,7 @@ fn main() {
 
     cc::Build::new()
         .file("runtime.c")
+        .file("src/alloc_interface.c")
         .file("hashmap.c")
         .file("src/executor.c")
         .file("src/net.c")

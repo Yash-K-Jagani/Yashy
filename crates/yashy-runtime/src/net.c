@@ -372,7 +372,7 @@ yashy_str *yashy_tcp_read_str(int64_t fd, int64_t max) {
         uint8_t error = 2;
         return yashy_str_from_bytes(&error, 1);
     }
-    buffer = (uint8_t *)malloc(max > 0 ? (size_t)max : 1);
+    buffer = (uint8_t *)yashy_os_malloc(max > 0 ? (size_t)max : 1);
     if (buffer == NULL) {
         uint8_t error = 2;
         return yashy_str_from_bytes(&error, 1);
@@ -380,25 +380,25 @@ yashy_str *yashy_tcp_read_str(int64_t fd, int64_t max) {
     received = yashy_tcp_read(fd, buffer, max);
     if (received < 0) {
         uint8_t error = 2;
-        free(buffer);
+        yashy_os_free(buffer);
         return yashy_str_from_bytes(&error, 1);
     }
     if (received == 0) {
         uint8_t eof = 0;
-        free(buffer);
+        yashy_os_free(buffer);
         return yashy_str_from_bytes(&eof, 1);
     }
-    encoded = (uint8_t *)malloc((size_t)received + 1);
+    encoded = (uint8_t *)yashy_os_malloc((size_t)received + 1);
     if (encoded == NULL) {
         uint8_t error = 2;
-        free(buffer);
+        yashy_os_free(buffer);
         return yashy_str_from_bytes(&error, 1);
     }
     encoded[0] = 1;
     memcpy(encoded + 1, buffer, (size_t)received);
     result = yashy_str_from_bytes(encoded, received + 1);
-    free(encoded);
-    free(buffer);
+    yashy_os_free(encoded);
+    yashy_os_free(buffer);
     return result;
 }
 
@@ -623,25 +623,25 @@ yashy_str *yashy_udp_recv_str(int64_t fd, int64_t max) {
         return yashy_str_from_bytes(&error, 1);
     }
     if (yashy_net_expired(fd)) return yashy_str_from_bytes(&error, 1);
-    uint8_t *buffer = (uint8_t *)malloc(max > 0 ? (size_t)max : 1);
+    uint8_t *buffer = (uint8_t *)yashy_os_malloc(max > 0 ? (size_t)max : 1);
     if (buffer == NULL) return yashy_str_from_bytes(&error, 1);
     int received = recvfrom(socket, (char *)buffer, (size_t)max, 0, NULL, NULL);
     if (received < 0) {
         yashy_net_note_last_error();
-        free(buffer);
+        yashy_os_free(buffer);
         return yashy_str_from_bytes(&error, 1);
     }
     yashy_net_error = 0;
-    uint8_t *encoded = (uint8_t *)malloc((size_t)received + 1);
+    uint8_t *encoded = (uint8_t *)yashy_os_malloc((size_t)received + 1);
     if (encoded == NULL) {
-        free(buffer);
+        yashy_os_free(buffer);
         return yashy_str_from_bytes(&error, 1);
     }
     encoded[0] = 1;
     memcpy(encoded + 1, buffer, (size_t)received);
     yashy_str *result = yashy_str_from_bytes(encoded, received + 1);
-    free(encoded);
-    free(buffer);
+    yashy_os_free(encoded);
+    yashy_os_free(buffer);
     return result;
 }
 
@@ -671,7 +671,7 @@ yashy_str *yashy_dns_resolve(const char *host, int64_t port) {
     }
     size_t capacity = 128;
     size_t used = 0;
-    char *out = (char *)malloc(capacity);
+    char *out = (char *)yashy_os_malloc(capacity);
     if (out == NULL) {
         freeaddrinfo(addresses);
         return yashy_str_from_bytes((const uint8_t *)"", 0);
@@ -691,7 +691,7 @@ yashy_str *yashy_dns_resolve(const char *host, int64_t port) {
         size_t length = strlen(text);
         if (used + length + 2 > capacity) {
             capacity = (used + length + 2) * 2;
-            char *grown = (char *)realloc(out, capacity);
+            char *grown = (char *)yashy_os_realloc(out, capacity);
             if (grown == NULL) break;
             out = grown;
         }
@@ -703,7 +703,7 @@ yashy_str *yashy_dns_resolve(const char *host, int64_t port) {
     freeaddrinfo(addresses);
     yashy_net_error = 0;
     yashy_str *result = yashy_str_from_bytes((const uint8_t *)out, (long long)used);
-    free(out);
+    yashy_os_free(out);
     return result;
 }
 

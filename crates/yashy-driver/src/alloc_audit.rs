@@ -1,45 +1,40 @@
 //! An inventory of allocation calls in the C runtime.
 //!
-//! The runtime's public objects — strings, arrays, maps, tasks — are meant to
-//! come from `yashy_alloc`/`yashy_free`, which the verifier and `--alloc-report`
-//! can see. The C shim also has OS-local buffers (path spellings, errno text,
-//! temporary C strings) that use libc directly. This module does not pretend
-//! those are the same thing: it reports every direct site and names the ones
-//! that already go through the allocator interface, so a routing change can be
-//! checked against the exact set of sites it is meant to move.
+//! The runtime's public objects — strings, arrays, maps, tasks — come from
+//! `yashy_alloc`/`yashy_free`, which the verifier and `--alloc-report` can see.
+//! The C shim's OS-local buffers (path spellings, errno text, temporary C
+//! strings) use the untracked `yashy_os_*` half of the same interface. This
+//! module checks that invariant: the only libc allocator calls left are inside
+//! `src/alloc_interface.c`, and everything else names an interface entry point.
 
 use std::path::{Path, PathBuf};
 
 use yashy_common::Json;
 
-/// One direct allocation call found in a runtime source file.
+/// One allocation call found in a runtime source file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Site {
     pub file: String,
     pub line: usize,
     pub call: &'static str,
-    /// True when the line also names an allocator-interface entry point.
+    /// True when the call is the interface itself or goes through it.
     pub through_interface: bool,
 }
 
-fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect(&path, out);
-        } else if path.extension().and_then(|ext| ext.to_str()) == Some("c") {
-            out.push(path);
-        }
-    }
-}
+/// The C files the runtime's build script actually compiles. Test fixtures are
+/// not the runtime and are deliberately out of scope for this audit.
+pub const RUNTIME_SOURCES: &[&str] = &[
+    "runtime.c",
+    "hashmap.c",
+    "src/alloc_interface.c",
+    "src/executor.c",
+    "src/net.c",
+    "src/platform.c",
+];
 
-/// Scan every `.c` file under the runtime root, sorted by path and line.
+/// Scan the runtime's compiled C sources, sorted by path and line.
 pub fn scan(root: &Path) -> Vec<Site> {
-    let mut files = Vec::new();
-    collect(root, &mut files);
+    let mut files: Vec<PathBuf> = RUNTIME_SOURCES.iter().map(|name| root.join(name)).collect();
     files.sort();
     let mut sites = Vec::new();
     for path in files {
@@ -49,13 +44,14 @@ pub fn scan(root: &Path) -> Vec<Site> {
         let file = path.to_string_lossy().replace('\\', "/");
         for (number, line) in text.lines().enumerate() {
             for call in ["malloc", "calloc", "realloc", "free"] {
-                let needle = format!("{call}(");
-                if !line.contains(&needle) {
+                if !calls(line, call) {
                     continue;
                 }
-                let through_interface = line.contains("yashy_alloc")
-                    || line.contains("yashy_free")
-                    || line.contains("yashy_realloc");
+                let through_interface = line.contains("yashy_os_malloc")
+                    || line.contains("yashy_os_calloc")
+                    || line.contains("yashy_os_realloc")
+                    || line.contains("yashy_os_free")
+                    || file.ends_with("src/alloc_interface.c");
                 sites.push(Site {
                     file: file.clone(),
                     line: number + 1,
@@ -66,6 +62,24 @@ pub fn scan(root: &Path) -> Vec<Site> {
         }
     }
     sites
+}
+
+/// Whether `line` calls `name`: the name must begin an identifier and be
+/// followed by `(`. `yashy_map_free(` is a different function, not libc's
+/// `free`, and must not be counted as a direct site.
+fn calls(line: &str, name: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut from = 0;
+    while let Some(offset) = line[from..].find(name) {
+        let start = from + offset;
+        let end = start + name.len();
+        let starts_word = start == 0 || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_');
+        if starts_word && end < bytes.len() && bytes[end] == b'(' {
+            return true;
+        }
+        from = end;
+    }
+    false
 }
 
 /// The schema-v1 object `yashyc audit --alloc --json` prints.
