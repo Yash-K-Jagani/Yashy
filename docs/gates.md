@@ -739,10 +739,21 @@ claimed green here.
 ## Phase 10 — carried forward (2026-11-26)
 
 - **Checkpoint-based backward stepping and trace redaction** — owner:
-  compiler/driver. `record` writes a pinned header and `replay` validates it;
-  step-back over a checkpoint, redaction of I/O buffers and the compiler
-  archive hash remain. Closes when a debugger can step backward from a trace
-  and a trace contains no credential by default.
+  compiler/driver. `record` writes a pinned header and `replay` validates it.
+  **Closed 2026-12-01 (redaction + compiler hash):** the trace header now pins
+  the compiler content hash (`record::compiler_hash`, FNV-1a over the running
+  `yashyc` executable) and `replay` refuses a trace produced by a different
+  compiler build with a named mismatch; a legacy schema-1 trace with no
+  compiler hash is read as the `unreadable` sentinel and refused rather than
+  trusted. Every recorded event line passes `record::redact`, which scrubs the
+  value of any `password`/`secret`/`token`/`authorization`/`api_key`/
+  `credential` field and any long hex/base64 blob, so a trace carries no
+  credential by default (unit-tested in `record.rs`, and `replay.rs` pins the
+  header and the legacy refusal). Still carried forward: step-back over a
+  checkpoint (the runtime records no heap/lock/channel snapshot yet) and the
+  *toolchain archive* hash (no pinned toolchain archive exists on this host).
+  Closes fully when a debugger can step backward from a trace and the header
+  names a toolchain archive.
 
 - **Single-threaded deterministic event loop** — owner: compiler/runtime.
   `run --deterministic` fixes the clock and seed, and the harness compares two

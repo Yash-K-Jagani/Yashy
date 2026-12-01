@@ -3846,13 +3846,21 @@ fn record_cmd(args: &[String]) -> ExitCode {
         return exit_code(EXIT_INTERNAL);
     }
     let events = match std::fs::read_to_string(&events_path) {
-        Ok(text) => text.lines().map(record::normalise).collect::<Vec<_>>(),
+        Ok(text) => text
+            .lines()
+            .map(|line| record::redact(&record::normalise(line)))
+            .collect::<Vec<_>>(),
         Err(error) => {
             eprintln!("error: cannot read {}: {error}", events_path.display());
             return exit_code(EXIT_INTERNAL);
         }
     };
-    match record::write(&record::program_hash(&text), &events, &output) {
+    match record::write(
+        &record::program_hash(&text),
+        &record::compiler_hash(),
+        &events,
+        &output,
+    ) {
         Ok(()) => {
             println!("recorded {}", output.display());
             exit_code(EXIT_OK)
@@ -3915,8 +3923,9 @@ fn replay_cmd(args: &[String]) -> ExitCode {
     }
     if json {
         println!(
-            "{{\"schema_version\":1,\"tool\":\"replay\",\"program_hash\":\"{}\",\"target\":\"{}\",\"events\":{}}}",
+            "{{\"schema_version\":1,\"tool\":\"replay\",\"program_hash\":\"{}\",\"compiler_hash\":\"{}\",\"target\":\"{}\",\"events\":{}}}",
             trace.program_hash,
+            trace.compiler_hash,
             trace.target,
             trace.events.len()
         );

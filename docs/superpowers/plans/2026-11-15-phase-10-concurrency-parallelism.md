@@ -236,6 +236,10 @@ the AI phase's reproducible agent runs.
   program. `crates/yashy-driver/tests/replay.rs` pins both. Checkpoint-based
   backward stepping, I/O redaction and the compiler/toolchain archive hash are
   carried forward in `docs/gates.md`.
+  *Update 2026-12-01:* I/O redaction (`record::redact`, on by default) and the
+  compiler content hash in the header (with a matching refusal in `replay`) are
+  now closed and tested; only checkpoint backward stepping and the toolchain
+  archive hash remain, both in `docs/gates.md`.
 - [x] **Step 2: A trace is a program, not a log.** Replay drives the same runtime
   through recorded nondeterminism (scheduler choices, syscall results, clock,
   RNG, address-space layout) and asserts that unrecorded nondeterminism is
