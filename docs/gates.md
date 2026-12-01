@@ -822,9 +822,9 @@ claimed green here.
   slot, and heap strings share their count in the eight bytes before the data
   so a by-value copy cannot double free. `benchmarks/baselines/sso-byvalue-linux.bench`
   records the interleaved A/B against commit `ebf89a6` (one-allocation inline
-  layout): candidate median **33.949 ms**, p95 34.893 ms, 9 samples, 0
-  discarded; baseline median **49.339 ms**, same host/flags as the row above,
-  both binaries print `1288890`. That is a ~31% drop on this host. Runtime tests
+  layout): candidate median **33.740 ms**, p95 34.617 ms, 9 samples, 0
+  discarded; baseline median **44.895 ms**, same host/flags as the row above,
+  both binaries print `1288890`. That is a ~25% drop on this host. Runtime tests
   prove a short `from_i64` does not move the header-allocation counter and that
   a long copied string is freed once; the full runtime suite, examples 4/4,
   tutorial 2/2, codegen goldens and a real `build` + `run` of `examples/hello`

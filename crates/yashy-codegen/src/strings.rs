@@ -35,6 +35,18 @@ pub fn unpack_str(ctx: &mut FnCtx<'_>, ptr: &str) -> String {
     value
 }
 
+/// Move a pointer-API string result into a value slot.
+///
+/// A constructor without an `_into` counterpart still returns a heap header
+/// from C. `yashy_str_take` copies the struct and frees only that header;
+/// loading the pointer directly would leak one allocation per result.
+pub fn take_str(ctx: &mut FnCtx<'_>, pointer: &str) -> String {
+    let slot = ctx.alloc_slot();
+    ctx.push_alloca(format!("{slot} = alloca %yashy_str"));
+    ctx.push(format!("call void @yashy_str_take(i8* {pointer}, ptr {slot})"));
+    unpack_str(ctx, &slot)
+}
+
 /// Call a runtime entry point whose arguments are already IR operands.
 /// A string result is loaded back into the by-value representation.
 pub fn call_raw_str(ctx: &mut FnCtx<'_>, ret_ty: &str, name: &str, args: &[&str]) -> String {
@@ -44,7 +56,7 @@ pub fn call_raw_str(ctx: &mut FnCtx<'_>, ret_ty: &str, name: &str, args: &[&str]
         args.join(", ")
     ));
     if ret_ty == "i8*" {
-        unpack_str(ctx, &result)
+        take_str(ctx, &result)
     } else {
         result
     }
@@ -99,7 +111,7 @@ pub fn call_str1(ctx: &mut FnCtx<'_>, ret_ty: &str, name: &str, value: &str) -> 
     let result = ctx.tmp();
     ctx.push(format!("{result} = call {ret_ty} @{name}(ptr {slot})"));
     if ret_ty == "i8*" {
-        unpack_str(ctx, &result)
+        take_str(ctx, &result)
     } else {
         result
     }
@@ -120,7 +132,7 @@ pub fn call_str2(
         "{result} = call {ret_ty} @{name}(ptr {left_slot}, ptr {right_slot})"
     ));
     if ret_ty == "i8*" {
-        unpack_str(ctx, &result)
+        take_str(ctx, &result)
     } else {
         result
     }
@@ -302,7 +314,7 @@ pub fn gen_str_grapheme_at(ctx: &mut FnCtx<'_>, args: &[yashy_sema::HirExpr]) ->
     ctx.push(format!(
         "{cluster} = call i8* @yashy_str_grapheme_at(ptr {slot}, i64 {index})"
     ));
-    let cluster = unpack_str(ctx, &cluster);
+    let cluster = take_str(ctx, &cluster);
     ctx.release_owned(&value);
     ctx.mark_owned(&cluster, RefKind::Str);
     GenValue {
@@ -339,7 +351,7 @@ pub fn gen_str_grapheme_slice(ctx: &mut FnCtx<'_>, args: &[yashy_sema::HirExpr])
     ctx.push(format!(
         "{sliced} = call i8* @yashy_str_grapheme_slice(ptr {slot}, i64 {start}, i64 {end})"
     ));
-    let sliced = unpack_str(ctx, &sliced);
+    let sliced = take_str(ctx, &sliced);
     ctx.release_owned(&value);
     ctx.mark_owned(&sliced, RefKind::Str);
     GenValue {

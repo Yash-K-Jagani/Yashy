@@ -2715,7 +2715,7 @@ fn gen_lowered_call(
         arg_list.join(", ")
     ));
     let value = if str_result {
-        crate::strings::unpack_str(ctx, &tmp)
+        crate::strings::take_str(ctx, &tmp)
     } else {
         tmp
     };

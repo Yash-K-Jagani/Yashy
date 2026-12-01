@@ -135,6 +135,17 @@ fn a_string_value_is_staged_for_a_runtime_call() {
 }
 
 #[test]
+fn pointer_only_constructors_move_their_header_into_the_value() {
+    let ir = ir_of(
+        "fn main() { let s = str_from_f64(1.5); print(s); }",
+    );
+    assert!(
+        ir.contains("call void @yashy_str_take("),
+        "a pointer-returning constructor must transfer its header, not drop it:\n{ir}"
+    );
+}
+
+#[test]
 fn missing_main_is_a_diagnostic_not_a_link_failure() {
     let program = check_source("fn helper() -> int { return 1; }");
     assert!(find_main(&program.items).is_none());

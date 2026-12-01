@@ -513,6 +513,37 @@ fn a_short_string_builds_in_caller_storage_without_a_header_allocation() {
     }
 }
 
+/// A boxed map key is a pointer-API owner: retain for the table, release the
+/// temporary box reference, then release the table's reference. All three
+/// references must end with the box header freed.
+#[test]
+fn a_boxed_string_key_is_freed_when_its_last_reference_goes() {
+    extern "C" {
+        fn yashy_str_box(value: *const YashyStr) -> *mut YashyStr;
+        fn yashy_str_retain(s: *mut YashyStr) -> *mut YashyStr;
+        fn yashy_str_release(s: *mut YashyStr);
+        fn yashy_str_header_allocations_here() -> i64;
+    }
+    unsafe {
+        let text = Static::new("key");
+        let before = yashy_str_header_allocations_here();
+        let boxed = yashy_str_box(text.ptr());
+        assert_eq!(
+            yashy_str_header_allocations_here(),
+            before + 1,
+            "the box is a heap header"
+        );
+        yashy_str_retain(boxed);
+        yashy_str_release(boxed);
+        yashy_str_release(boxed);
+        assert_eq!(
+            yashy_str_header_allocations_here(),
+            before,
+            "the box header is freed at zero, even for a static or inline key"
+        );
+    }
+}
+
 /// Growing an inline string past the boundary moves the bytes into a block of
 /// their own; the inline bytes cannot be reallocated in place.
 #[test]

@@ -254,8 +254,8 @@ sites, stack slots, bytes per value, and cold-start milliseconds.
   `append` and `slice` have `*_into` entry points that build short results in
   the caller's stack slot with no allocation, pinned by a runtime test on the
   header-allocation counter. The interleaved row
-  `benchmarks/baselines/sso-byvalue-linux.bench` measures 33.949 ms against
-  49.339 ms for the one-allocation layout (9 samples, 1 warmup, 0 discarded).
+  `benchmarks/baselines/sso-byvalue-linux.bench` measures 33.740 ms against
+  44.895 ms for the one-allocation layout (9 samples, 1 warmup, 0 discarded).
   The remaining constructors, boxed map keys and `map[string]string`
   values stay on the pointer path and are named exceptions in `docs/gates.md`.
 

@@ -211,6 +211,7 @@ entry:
 %slot25 = alloca %yashy_str
 %slot26 = alloca %yashy_str
 %slot27 = alloca %yashy_str
+%slot28 = alloca %yashy_str
 %t0 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 1, i64 2)
 %t1 = extractvalue { i64, i1 } %t0, 0
 %t2 = extractvalue { i64, i1 } %t0, 1
@@ -318,8 +319,9 @@ call void @yashy_print_line_str(ptr %slot24)
 store %yashy_str %t37, ptr %slot25
 call void @yashy_str_release_value(ptr %slot25)
 %t38 = call i8* @yashy_str_from_f64(double 1.0)
-%t39 = load %yashy_str, ptr %t38
-store %yashy_str %t39, ptr %slot26
-call void @yashy_print_line_str(ptr %slot26)
+call void @yashy_str_take(i8* %t38, ptr %slot26)
+%t39 = load %yashy_str, ptr %slot26
 store %yashy_str %t39, ptr %slot27
-call void @yashy_str_release_value(ptr %slot27)
+call void @yashy_print_line_str(ptr %slot27)
+store %yashy_str %t39, ptr %slot28
+call void @yashy_str_release_value(ptr %slot28)

@@ -983,6 +983,8 @@ void yashy_str_release(yashy_str *s) {
         }
         yashy_os_free(s);
         yashy_count_add(&yashy_live_allocations, -1);
+        yashy_count_add(&yashy_str_header_allocations, -1);
+        yashy_str_thread_headers--;
     }
 }
 
@@ -1036,6 +1038,8 @@ void yashy_str_release_atomic(yashy_str *s) {
         }
         yashy_os_free(s);
         yashy_count_add(&yashy_live_allocations, -1);
+        yashy_count_add(&yashy_str_header_allocations, -1);
+        yashy_str_thread_headers--;
     }
 }
 
@@ -1068,6 +1072,8 @@ void yashy_str_release_atomic(yashy_str *s) {
         }
         yashy_os_free(s);
         yashy_count_add(&yashy_live_allocations, -1);
+        yashy_count_add(&yashy_str_header_allocations, -1);
+        yashy_str_thread_headers--;
     }
 }
 
@@ -1615,11 +1621,24 @@ yashy_str *yashy_str_box(const yashy_str *value) {
     if (copy == NULL) {
         return NULL;
     }
-    memcpy(copy, value, sizeof(yashy_str));
-    long long *count = yashy_str_count_ptr(copy);
-    if (count != NULL) {
-        (*count)++;
-        copy->refcount = *count;
+    if (value->refcount <= 0 || value->cap == YASHY_STR_INLINE || value->cap == -1) {
+        /* A literal or inline value has no shared count and possibly no
+         * prefix before its bytes. Materialise a real inline string in the
+         * box so the pointer API can retain/release it as one owner. */
+        yashy_str_init_into(
+            copy,
+            yashy_str_data(value),
+            (size_t)yashy_str_len_of(value)
+        );
+    } else {
+        /* A heap string shares its count with the box: the box is one more
+         * owner, and the map's retain/release pair balances it. */
+        memcpy(copy, value, sizeof(yashy_str));
+        long long *count = yashy_str_count_ptr(copy);
+        if (count != NULL) {
+            (*count)++;
+            copy->refcount = *count;
+        }
     }
     yashy_count_add(&yashy_live_allocations, 1);
     yashy_count_add(&yashy_str_header_allocations, 1);
