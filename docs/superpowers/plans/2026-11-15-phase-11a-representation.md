@@ -256,8 +256,13 @@ sites, stack slots, bytes per value, and cold-start milliseconds.
   header-allocation counter. The interleaved row
   `benchmarks/baselines/sso-byvalue-linux.bench` measures 33.740 ms against
   44.895 ms for the one-allocation layout (9 samples, 1 warmup, 0 discarded).
-  The remaining constructors, boxed map keys and `map[string]string`
-  values stay on the pointer path and are named exceptions in `docs/gates.md`.
+  *Closed for every constructor 2026-12-01:* `from_f64`, `from_f64_prec`,
+  the normalization family, `case_fold`, `to_upper`/`to_lower`, the trim
+  family, `replace`, `repeat`, `pad`, the grapheme pair and `debug`/`debug_char`
+  gained `*_into` twins, so a short result from any of them allocates no header.
+  Boxed map keys stay on the pointer path (one box per string-keyed map call)
+  and are the remaining named exception in `docs/gates.md`; a string map value
+  is refused by the checker rather than mis-stored.
 
 - [x] **Step 2: The layout is the optimisation.** Small-string inline storage,
   a map with one probe sequence and a documented load factor, and array growth

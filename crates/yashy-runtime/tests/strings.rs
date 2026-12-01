@@ -513,6 +513,138 @@ fn a_short_string_builds_in_caller_storage_without_a_header_allocation() {
     }
 }
 
+/// Every fresh-string constructor has a by-value twin, and a short result from
+/// one writes into the caller's slot without allocating a header. This is the
+/// rule that closes the constructor exception in the by-value ABI slice:
+/// formatting, normalising or padding a short string costs no allocation at
+/// all.
+#[test]
+fn every_short_constructor_builds_in_caller_storage() {
+    extern "C" {
+        fn yashy_str_from_f64_into(out: *mut YashyStr, value: f64);
+        fn yashy_str_from_f64_prec_into(out: *mut YashyStr, value: f64, precision: i64);
+        fn yashy_str_nfc_into(out: *mut YashyStr, s: *const YashyStr);
+        fn yashy_str_case_fold_into(out: *mut YashyStr, s: *const YashyStr);
+        fn yashy_str_to_upper_into(out: *mut YashyStr, s: *const YashyStr);
+        fn yashy_str_trim_into(out: *mut YashyStr, s: *const YashyStr);
+        fn yashy_str_replace_into(
+            out: *mut YashyStr,
+            s: *const YashyStr,
+            old: *const YashyStr,
+            new_text: *const YashyStr,
+        );
+        fn yashy_str_repeat_into(out: *mut YashyStr, s: *const YashyStr, count: i64);
+        fn yashy_str_pad_into(
+            out: *mut YashyStr,
+            text: *const YashyStr,
+            width: i64,
+            align: i64,
+            fill: *const YashyStr,
+        );
+        fn yashy_str_grapheme_at_into(out: *mut YashyStr, s: *const YashyStr, index: i64);
+        fn yashy_str_debug_into(out: *mut YashyStr, s: *const YashyStr);
+        fn yashy_str_header_allocations_here() -> i64;
+        fn yashy_str_release_value(s: *mut YashyStr);
+    }
+
+    unsafe fn expect_short(before: i64, ptr: *mut YashyStr, expected: &str) {
+        unsafe {
+            assert_eq!(
+                yashy_str_header_allocations_here(),
+                before,
+                "a short constructor result must not allocate a header"
+            );
+            let value = &*ptr;
+            assert_eq!(value.cap, yashy_runtime::YASHY_STR_INLINE);
+            assert_eq!(
+                CStr::from_ptr(value.bytes()).to_str().expect("valid UTF-8"),
+                expected
+            );
+            yashy_str_release_value(ptr);
+        }
+    }
+
+    unsafe {
+        let before = yashy_str_header_allocations_here();
+        let mut slot = std::mem::MaybeUninit::<YashyStr>::uninit();
+        let ptr = slot.as_mut_ptr();
+
+        yashy_str_from_f64_into(ptr, 1.5);
+        expect_short(before, ptr, "1.5");
+
+        yashy_str_from_f64_prec_into(ptr, 1.5, 2);
+        expect_short(before, ptr, "1.50");
+
+        let combining = Static::new("e\u{301}");
+        yashy_str_nfc_into(ptr, combining.ptr());
+        expect_short(before, ptr, "\u{e9}");
+
+        let upper = Static::new("A");
+        yashy_str_case_fold_into(ptr, upper.ptr());
+        expect_short(before, ptr, "a");
+
+        let lower = Static::new("a");
+        yashy_str_to_upper_into(ptr, lower.ptr());
+        expect_short(before, ptr, "A");
+
+        let padded = Static::new(" a ");
+        yashy_str_trim_into(ptr, padded.ptr());
+        expect_short(before, ptr, "a");
+
+        let text = Static::new("ab");
+        let old = Static::new("a");
+        let new_text = Static::new("x");
+        yashy_str_replace_into(ptr, text.ptr(), old.ptr(), new_text.ptr());
+        expect_short(before, ptr, "xb");
+
+        yashy_str_repeat_into(ptr, text.ptr(), 2);
+        expect_short(before, ptr, "abab");
+
+        let body = Static::new("x");
+        let fill = Static::new(" ");
+        yashy_str_pad_into(ptr, body.ptr(), 3, 1, fill.ptr());
+        expect_short(before, ptr, "  x");
+
+        let abc = Static::new("abc");
+        yashy_str_grapheme_at_into(ptr, abc.ptr(), 1);
+        expect_short(before, ptr, "b");
+
+        yashy_str_debug_into(ptr, lower.ptr());
+        expect_short(before, ptr, "\"a\"");
+    }
+}
+
+/// A long result still needs a byte buffer of its own, but never a header: the
+/// caller's slot is the header, so the counter is unchanged and the buffer is
+/// released with the value.
+#[test]
+fn a_long_constructor_result_allocates_only_its_buffer() {
+    extern "C" {
+        fn yashy_str_repeat_into(out: *mut YashyStr, s: *const YashyStr, count: i64);
+        fn yashy_str_header_allocations_here() -> i64;
+        fn yashy_str_release_value(s: *mut YashyStr);
+    }
+    unsafe {
+        let text = Static::new("abcdefghij");
+        let before = yashy_str_header_allocations_here();
+        let mut slot = std::mem::MaybeUninit::<YashyStr>::uninit();
+        let ptr = slot.as_mut_ptr();
+        yashy_str_repeat_into(ptr, text.ptr(), 4);
+        assert_eq!(
+            yashy_str_header_allocations_here(),
+            before,
+            "the header is the caller's slot, not an allocation"
+        );
+        let value = &*ptr;
+        assert_ne!(value.cap, yashy_runtime::YASHY_STR_INLINE);
+        assert_eq!(
+            CStr::from_ptr(value.bytes()).to_str().expect("valid UTF-8"),
+            "abcdefghijabcdefghijabcdefghijabcdefghij"
+        );
+        yashy_str_release_value(ptr);
+    }
+}
+
 /// A boxed map key is a pointer-API owner: retain for the table, release the
 /// temporary box reference, then release the table's reference. All three
 /// references must end with the box header freed.

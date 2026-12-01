@@ -1144,6 +1144,25 @@ impl Module {
         out.push_str("declare void @yashy_str_concat_into(ptr, i8*, i8*)\n");
         out.push_str("declare void @yashy_str_append_into(ptr, i8*, i8*)\n");
         out.push_str("declare void @yashy_str_slice_into(ptr, i8*, i64, i64)\n");
+        out.push_str("declare void @yashy_str_from_f64_into(ptr, double)\n");
+        out.push_str("declare void @yashy_str_from_f64_prec_into(ptr, double, i64)\n");
+        out.push_str("declare void @yashy_str_nfc_into(ptr, i8*)\n");
+        out.push_str("declare void @yashy_str_nfd_into(ptr, i8*)\n");
+        out.push_str("declare void @yashy_str_nfkc_into(ptr, i8*)\n");
+        out.push_str("declare void @yashy_str_nfkd_into(ptr, i8*)\n");
+        out.push_str("declare void @yashy_str_case_fold_into(ptr, i8*)\n");
+        out.push_str("declare void @yashy_str_to_upper_into(ptr, i8*)\n");
+        out.push_str("declare void @yashy_str_to_lower_into(ptr, i8*)\n");
+        out.push_str("declare void @yashy_str_trim_into(ptr, i8*)\n");
+        out.push_str("declare void @yashy_str_trim_start_into(ptr, i8*)\n");
+        out.push_str("declare void @yashy_str_trim_end_into(ptr, i8*)\n");
+        out.push_str("declare void @yashy_str_replace_into(ptr, i8*, i8*, i8*)\n");
+        out.push_str("declare void @yashy_str_repeat_into(ptr, i8*, i64)\n");
+        out.push_str("declare void @yashy_str_pad_into(ptr, i8*, i64, i64, i8*)\n");
+        out.push_str("declare void @yashy_str_grapheme_at_into(ptr, i8*, i64)\n");
+        out.push_str("declare void @yashy_str_grapheme_slice_into(ptr, i8*, i64, i64)\n");
+        out.push_str("declare void @yashy_str_debug_into(ptr, i8*)\n");
+        out.push_str("declare void @yashy_str_debug_char_into(ptr, i8)\n");
         out.push_str("declare i64 @yashy_str_header_allocations_now()\n");
         // The closure environment (M13 Task 9): a reference-counted block
         // holding the values a closure captured.

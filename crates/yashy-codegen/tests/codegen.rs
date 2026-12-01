@@ -135,13 +135,27 @@ fn a_string_value_is_staged_for_a_runtime_call() {
 }
 
 #[test]
-fn pointer_only_constructors_move_their_header_into_the_value() {
-    let ir = ir_of(
-        "fn main() { let s = str_from_f64(1.5); print(s); }",
+fn every_fresh_string_constructor_builds_in_the_value_slot() {
+    let ir = ir_of("fn main() { let s = str_from_f64(1.5); print(s); }");
+    assert!(
+        ir.contains("call void @yashy_str_from_f64_into("),
+        "a constructor with a by-value twin must write into the slot:\n{ir}"
     );
     assert!(
-        ir.contains("call void @yashy_str_take("),
-        "a pointer-returning constructor must transfer its header, not drop it:\n{ir}"
+        !ir.contains("call i8* @yashy_str_from_f64("),
+        "the pointer form must not be called when a twin exists:\n{ir}"
+    );
+
+    let ir = ir_of("fn main() { let s = normalize_nfc(\"e\"); print(s); }");
+    assert!(
+        ir.contains("call void @yashy_str_nfc_into("),
+        "normalization must use its by-value twin:\n{ir}"
+    );
+
+    let ir = ir_of("fn main() { let s = str_pad(\"x\", 3, 1, \" \"); print(s); }");
+    assert!(
+        ir.contains("call void @yashy_str_pad_into("),
+        "padding must use its by-value twin:\n{ir}"
     );
 }
 
@@ -477,8 +491,12 @@ fn the_number_to_string_conversions_call_the_runtime() {
         "the integer conversion builds the value in its own slot:\n{ir_text}"
     );
     assert!(
-        ir_text.contains("call i8* @yashy_str_from_f64(double "),
+        ir_text.contains("call void @yashy_str_from_f64_into(ptr "),
         "and so is the float one:\n{ir_text}"
+    );
+    assert!(
+        ir_text.contains("double "),
+        "the float operand keeps its type:\n{ir_text}"
     );
     // The bool takes a different path: the runtime declares an `i64` because C
     // has no one-bit type, so the `i1` is widened first rather than handed over
@@ -525,8 +543,8 @@ fn the_debug_form_of_a_string_calls_the_runtime() {
     // so it is the runtime's entry point rather than a synthesized printer.
     let ir_text = ir_of("fn main() { const s = \"a\"; print(\"${s:?}\"); }");
     assert!(
-        ir_text.contains("call i8* @yashy_str_debug(ptr "),
-        "the quoted form is a runtime call on a staged value:\n{ir_text}"
+        ir_text.contains("call void @yashy_str_debug_into(ptr "),
+        "the quoted form is a by-value runtime call on a staged value:\n{ir_text}"
     );
 }
 

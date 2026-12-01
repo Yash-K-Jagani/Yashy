@@ -390,8 +390,10 @@ yashy_str *yashy_str_from_char(unsigned char value);
  * bytes is written into `out` with no allocation; a longer one allocates only
  * its byte buffer. `*_release_value` is the matching release: it frees that
  * buffer but never the caller's header, so it is safe on a stack slot. */
-/* Box a by-value string into a heap header. Closure environments and other
- * pointer-based consumers keep their existing ownership contract this way. */
+/* Box a by-value string into a heap header. A pointer-based consumer that must
+ * own the header (the map key table, and C callers) gets one this way. A
+ * literal or inline value is materialised as a real inline string so the
+ * pointer API's retain/release pair frees the box at zero. */
 yashy_str *yashy_str_box(const yashy_str *value);
 /* Transfer a pointer API result into a by-value slot, freeing only its header. */
 void yashy_str_take(yashy_str *s, yashy_str *out);
@@ -401,6 +403,28 @@ void yashy_str_from_char_into(yashy_str *out, unsigned char value);
 void yashy_str_concat_into(yashy_str *out, const yashy_str *a, const yashy_str *b);
 void yashy_str_append_into(yashy_str *out, const yashy_str *a, const yashy_str *b);
 void yashy_str_slice_into(yashy_str *out, const yashy_str *s, long long start, long long end);
+void yashy_str_from_f64_into(yashy_str *out, double value);
+void yashy_str_from_f64_prec_into(yashy_str *out, double value, long long precision);
+void yashy_str_nfc_into(yashy_str *out, const yashy_str *s);
+void yashy_str_nfd_into(yashy_str *out, const yashy_str *s);
+void yashy_str_nfkc_into(yashy_str *out, const yashy_str *s);
+void yashy_str_nfkd_into(yashy_str *out, const yashy_str *s);
+void yashy_str_case_fold_into(yashy_str *out, const yashy_str *s);
+void yashy_str_to_upper_into(yashy_str *out, const yashy_str *s);
+void yashy_str_to_lower_into(yashy_str *out, const yashy_str *s);
+void yashy_str_trim_into(yashy_str *out, const yashy_str *s);
+void yashy_str_trim_start_into(yashy_str *out, const yashy_str *s);
+void yashy_str_trim_end_into(yashy_str *out, const yashy_str *s);
+void yashy_str_replace_into(yashy_str *out, const yashy_str *s,
+                            const yashy_str *old, const yashy_str *new_text);
+void yashy_str_repeat_into(yashy_str *out, const yashy_str *s, long long count);
+void yashy_str_pad_into(yashy_str *out, const yashy_str *text, long long width,
+                        long long align, const yashy_str *fill);
+void yashy_str_grapheme_at_into(yashy_str *out, const yashy_str *s, long long index);
+void yashy_str_grapheme_slice_into(yashy_str *out, const yashy_str *s,
+                                   long long start_index, long long end_index);
+void yashy_str_debug_into(yashy_str *out, const yashy_str *s);
+void yashy_str_debug_char_into(yashy_str *out, unsigned char value);
 void yashy_str_release_value(yashy_str *s);
 void yashy_str_release_value_atomic(yashy_str *s);
 /* Headers the pointer API allocated. A by-value slot never moves this count. */

@@ -828,10 +828,18 @@ claimed green here.
   prove a short `from_i64` does not move the header-allocation counter and that
   a long copied string is freed once; the full runtime suite, examples 4/4,
   tutorial 2/2, codegen goldens and a real `build` + `run` of `examples/hello`
-  and `examples/json-report` pass. Exceptions, not omissions: `from_f64` and
-  the normalization/pad/replace constructors still allocate a header; captured
-  string keys passed to a map are boxed per call; `map[string]string` values stay pointer-shaped.
-  Windows and the 1M-key map row stay external.
+  and `examples/json-report` pass.
+  **Every fresh-string constructor now has a by-value twin (2026-12-01):**
+  `from_f64`, `from_f64_prec`, `nfc`/`nfd`/`nfkc`/`nfkd`, `case_fold`,
+  `to_upper`/`to_lower`, `trim`/`trim_start`/`trim_end`, `replace`, `repeat`,
+  `pad`, `grapheme_at`/`grapheme_slice` and `debug`/`debug_char` write a short
+  result into the caller's slot, so `tests/strings.rs` asserts a short result
+  from each family leaves the header-allocation counter untouched and a long
+  result allocates only its byte buffer. Exceptions, not omissions: captured
+  string keys passed to a map are boxed per call. A string *map value* is not a
+  path the checker allows (`a map value must be a number or bool for now`), so
+  the pointer stride is unreachable rather than a wrong-value path. Windows and
+  the 1M-key map row stay external.
 
 - **Remaining Phase 11A tasks** — **owed as of 2026-11-26**, tracked in
   `docs/superpowers/plans/2026-11-15-phase-11a-representation.md`: a used niche
@@ -854,13 +862,13 @@ Every checkbox in the active plans now has a closing note naming its condition.
 The following groups remain unimplemented and are tracked in those plans, not
 dropped:
 
-- Phase 11A: the remaining by-value constructors (`from_f64`, normalization,
-  pad/replace), boxed closure captures and `map[string]string` values, the
-  1M-key map row, three-feature re-measurement, two-OS startup gate, and real
-  runtime size classes (the report's `size_class` is a display bucket, not the
-  allocator's own). Short strings built by `*_into` constructors now allocate
-  nothing; recursion-depth accounting ships as `E1202`, and the
-  allocator-interface audit closed 2026-11-29.
+- Phase 11A: the 1M-key map row, three-feature re-measurement, two-OS startup
+  gate, and real runtime size classes (the report's `size_class` is a display
+  bucket, not the allocator's own). Every fresh-string constructor now has an
+  `*_into` twin, so a short result allocates nothing (closed 2026-12-01);
+  closure captures already use by-value environment payloads, and the checker
+  refuses a string map value. Recursion-depth accounting ships as `E1202`, and
+  the allocator-interface audit closed 2026-11-29.
 - Phase 11B: LLVM pass-level vector IR assertions, loop-check hoisting,
   interleaved two-OS benchmark rows, bounds/SROA/GVN/loop passes, PGO profile,
   ThinLTO/BOLT, per-module incremental link, distributed cache, opt-report v2.

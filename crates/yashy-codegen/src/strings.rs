@@ -62,6 +62,19 @@ pub fn call_raw_str(ctx: &mut FnCtx<'_>, ret_ty: &str, name: &str, args: &[&str]
     }
 }
 
+/// Call a runtime entry point, writing a fresh string into the caller's slot
+/// when the entry point has a by-value twin.
+///
+/// `args` are already-formatted IR operands; the out pointer is prepended.
+pub fn call_ctor(ctx: &mut FnCtx<'_>, name: &str, args: &[String]) -> String {
+    if into_symbol(name).is_some() {
+        let operands: Vec<&str> = args.iter().map(String::as_str).collect();
+        return call_str_into(ctx, name, &operands);
+    }
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    call_raw_str(ctx, "i8*", name, &refs)
+}
+
 /// The pointer constructor whose result has a by-value `_into` counterpart.
 /// Only constructors that can build their header in the caller's slot are
 /// listed; the rest keep the pointer path and still allocate a header.
@@ -70,9 +83,28 @@ pub fn into_symbol(name: &str) -> Option<&'static str> {
         "yashy_str_from_i64" => Some("yashy_str_from_i64_into"),
         "yashy_str_from_bool" => Some("yashy_str_from_bool_into"),
         "yashy_str_from_char" => Some("yashy_str_from_char_into"),
+        "yashy_str_from_f64" => Some("yashy_str_from_f64_into"),
+        "yashy_str_from_f64_prec" => Some("yashy_str_from_f64_prec_into"),
         "yashy_str_concat" => Some("yashy_str_concat_into"),
         "yashy_str_append" => Some("yashy_str_append_into"),
         "yashy_str_slice" => Some("yashy_str_slice_into"),
+        "yashy_str_nfc" => Some("yashy_str_nfc_into"),
+        "yashy_str_nfd" => Some("yashy_str_nfd_into"),
+        "yashy_str_nfkc" => Some("yashy_str_nfkc_into"),
+        "yashy_str_nfkd" => Some("yashy_str_nfkd_into"),
+        "yashy_str_case_fold" => Some("yashy_str_case_fold_into"),
+        "yashy_str_to_upper" => Some("yashy_str_to_upper_into"),
+        "yashy_str_to_lower" => Some("yashy_str_to_lower_into"),
+        "yashy_str_trim" => Some("yashy_str_trim_into"),
+        "yashy_str_trim_start" => Some("yashy_str_trim_start_into"),
+        "yashy_str_trim_end" => Some("yashy_str_trim_end_into"),
+        "yashy_str_replace" => Some("yashy_str_replace_into"),
+        "yashy_str_repeat" => Some("yashy_str_repeat_into"),
+        "yashy_str_pad" => Some("yashy_str_pad_into"),
+        "yashy_str_grapheme_at" => Some("yashy_str_grapheme_at_into"),
+        "yashy_str_grapheme_slice" => Some("yashy_str_grapheme_slice_into"),
+        "yashy_str_debug" => Some("yashy_str_debug_into"),
+        "yashy_str_debug_char" => Some("yashy_str_debug_char_into"),
         _ => None,
     }
 }
@@ -108,6 +140,9 @@ pub fn call_str_into2(ctx: &mut FnCtx<'_>, name: &str, left: &str, right: &str) 
 /// and the constructors (`i8*`), and a name table would hide that here.
 pub fn call_str1(ctx: &mut FnCtx<'_>, ret_ty: &str, name: &str, value: &str) -> String {
     let slot = stage_str(ctx, value);
+    if ret_ty == "i8*" && into_symbol(name).is_some() {
+        return call_str_into(ctx, name, &[&format!("ptr {slot}")]);
+    }
     let result = ctx.tmp();
     ctx.push(format!("{result} = call {ret_ty} @{name}(ptr {slot})"));
     if ret_ty == "i8*" {
@@ -127,6 +162,16 @@ pub fn call_str2(
 ) -> String {
     let left_slot = stage_str(ctx, left);
     let right_slot = stage_str(ctx, right);
+    if ret_ty == "i8*" && into_symbol(name).is_some() {
+        return call_str_into(
+            ctx,
+            name,
+            &[
+                &format!("ptr {left_slot}"),
+                &format!("ptr {right_slot}"),
+            ],
+        );
+    }
     let result = ctx.tmp();
     ctx.push(format!(
         "{result} = call {ret_ty} @{name}(ptr {left_slot}, ptr {right_slot})"
@@ -310,11 +355,11 @@ pub fn gen_str_grapheme_at(ctx: &mut FnCtx<'_>, args: &[yashy_sema::HirExpr]) ->
         .map(|v| v.value)
         .unwrap_or_else(|| "0".to_string());
     let slot = stage_str(ctx, &value);
-    let cluster = ctx.tmp();
-    ctx.push(format!(
-        "{cluster} = call i8* @yashy_str_grapheme_at(ptr {slot}, i64 {index})"
-    ));
-    let cluster = take_str(ctx, &cluster);
+    let cluster = call_ctor(
+        ctx,
+        "yashy_str_grapheme_at",
+        &[format!("ptr {slot}"), format!("i64 {index}")],
+    );
     ctx.release_owned(&value);
     ctx.mark_owned(&cluster, RefKind::Str);
     GenValue {
@@ -347,11 +392,15 @@ pub fn gen_str_grapheme_slice(ctx: &mut FnCtx<'_>, args: &[yashy_sema::HirExpr])
         .map(|v| v.value)
         .unwrap_or_else(|| "0".to_string());
     let slot = stage_str(ctx, &value);
-    let sliced = ctx.tmp();
-    ctx.push(format!(
-        "{sliced} = call i8* @yashy_str_grapheme_slice(ptr {slot}, i64 {start}, i64 {end})"
-    ));
-    let sliced = take_str(ctx, &sliced);
+    let sliced = call_ctor(
+        ctx,
+        "yashy_str_grapheme_slice",
+        &[
+            format!("ptr {slot}"),
+            format!("i64 {start}"),
+            format!("i64 {end}"),
+        ],
+    );
     ctx.release_owned(&value);
     ctx.mark_owned(&sliced, RefKind::Str);
     GenValue {

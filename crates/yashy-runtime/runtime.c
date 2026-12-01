@@ -190,9 +190,16 @@ static void yashy_stdout_binary(void) {
  * every later `println` would not -- the same program, two conventions. The
  * entry point calls this once, so the program's stdout is byte-exact from its
  * first byte whichever way the bytes are written. */
+/* Armed here rather than on the first counted allocation: a program whose only
+ * blocks come from an arena (which is released all at once and is deliberately
+ * not counted) still has to say "0 live allocations" at exit. Without the line
+ * a leak test cannot tell "everything came back" from "the report never ran". */
+static void yashy_leak_arm(void);
+
 void yashy_runtime_init(void) {
     yashy_stdout_binary();
     yashy_sample_configure();
+    yashy_leak_arm();
     if (getenv("YASHY_RC_FILE") != NULL) {
         atexit(yashy_rc_flush);
     }
@@ -390,12 +397,11 @@ long long yashy_live_allocations_now(void) {
     return yashy_live_allocations;
 }
 
-/* Registers the report the first time anything countable is allocated. Doing it
- * lazily rather than from a constructor keeps the C side free of per-compiler
- * startup attributes; a program that allocates nothing has nothing to report.
- * The first allocation in a program is on its main thread in every case the
- * language can express today, so the unguarded flag is not a race worth a lock
- * on the allocation path. */
+/* Registers the report. `yashy_runtime_init` calls this once at program entry,
+ * and the allocation paths call it too so a runtime test that links the
+ * allocator without the entry point still gets the line. The flag makes the
+ * extra calls free, so the unguarded read is not a race worth a lock on the
+ * allocation path. */
 static void yashy_leak_arm(void) {
     if (yashy_leak_report_armed) {
         return;
@@ -1360,11 +1366,29 @@ static void yashy_str_trim_bounds(const yashy_str *s, long long *start,
     *end = last;
 }
 
+void yashy_str_trim_into(yashy_str *out, const yashy_str *s) {
+    long long start = 0;
+    long long end = 0;
+    yashy_str_trim_bounds(s, &start, &end);
+    yashy_str_slice_into(out, s, start, end);
+}
+
 yashy_str *yashy_str_trim(const yashy_str *s) {
     long long start = 0;
     long long end = 0;
     yashy_str_trim_bounds(s, &start, &end);
     return yashy_str_slice(s, start, end);
+}
+
+void yashy_str_trim_start_into(yashy_str *out, const yashy_str *s) {
+    long long start = 0;
+    long long end = s == NULL ? 0 : yashy_str_len_of(s);
+    if (s != NULL) {
+        while (start < end && yashy_str_is_space((unsigned char)yashy_str_data(s)[start])) {
+            start++;
+        }
+    }
+    yashy_str_slice_into(out, s, start, end);
 }
 
 yashy_str *yashy_str_trim_start(const yashy_str *s) {
@@ -1378,6 +1402,17 @@ yashy_str *yashy_str_trim_start(const yashy_str *s) {
     return yashy_str_slice(s, start, end);
 }
 
+void yashy_str_trim_end_into(yashy_str *out, const yashy_str *s) {
+    long long start = 0;
+    long long end = s == NULL ? 0 : yashy_str_len_of(s);
+    if (s != NULL) {
+        while (end > start && yashy_str_is_space((unsigned char)yashy_str_data(s)[end - 1])) {
+            end--;
+        }
+    }
+    yashy_str_slice_into(out, s, start, end);
+}
+
 yashy_str *yashy_str_trim_end(const yashy_str *s) {
     long long start = 0;
     long long end = s == NULL ? 0 : yashy_str_len_of(s);
@@ -1387,6 +1422,23 @@ yashy_str *yashy_str_trim_end(const yashy_str *s) {
         }
     }
     return yashy_str_slice(s, start, end);
+}
+
+void yashy_str_to_upper_into(yashy_str *out, const yashy_str *s) {
+    long long len = s == NULL ? 0 : yashy_str_len_of(s);
+    if (!yashy_str_init_into(out, NULL, (size_t)len)) {
+        yashy_str_empty_into(out);
+        return;
+    }
+    char *dest = yashy_str_data(out);
+    for (long long index = 0; index < len; index++) {
+        unsigned char byte = (unsigned char)yashy_str_data(s)[index];
+        if (byte >= 'a' && byte <= 'z') {
+            byte = (unsigned char)(byte - ('a' - 'A'));
+        }
+        dest[index] = (char)byte;
+    }
+    dest[len] = '\0';
 }
 
 yashy_str *yashy_str_to_upper(const yashy_str *s) {
@@ -1405,6 +1457,23 @@ yashy_str *yashy_str_to_upper(const yashy_str *s) {
     return out;
 }
 
+void yashy_str_to_lower_into(yashy_str *out, const yashy_str *s) {
+    long long len = s == NULL ? 0 : yashy_str_len_of(s);
+    if (!yashy_str_init_into(out, NULL, (size_t)len)) {
+        yashy_str_empty_into(out);
+        return;
+    }
+    char *dest = yashy_str_data(out);
+    for (long long index = 0; index < len; index++) {
+        unsigned char byte = (unsigned char)yashy_str_data(s)[index];
+        if (byte >= 'A' && byte <= 'Z') {
+            byte = (unsigned char)(byte + ('a' - 'A'));
+        }
+        dest[index] = (char)byte;
+    }
+    dest[len] = '\0';
+}
+
 yashy_str *yashy_str_to_lower(const yashy_str *s) {
     long long len = s == NULL ? 0 : yashy_str_len_of(s);
     yashy_str *out = yashy_str_new(NULL, (size_t)len);
@@ -1419,6 +1488,56 @@ yashy_str *yashy_str_to_lower(const yashy_str *s) {
         yashy_str_data(out)[index] = (char)byte;
     }
     return out;
+}
+
+void yashy_str_replace_into(yashy_str *out, const yashy_str *s,
+                            const yashy_str *old, const yashy_str *new_text) {
+    long long len = s == NULL ? 0 : yashy_str_len_of(s);
+    long long old_len = old == NULL ? 0 : yashy_str_len_of(old);
+    long long new_len = new_text == NULL ? 0 : yashy_str_len_of(new_text);
+    if (old_len == 0) {
+        yashy_str_init_into(out, s == NULL ? "" : yashy_str_data(s), (size_t)len);
+        return;
+    }
+    long long count = 0;
+    for (long long index = 0; index + old_len <= len;) {
+        if (memcmp(yashy_str_data(s) + index, yashy_str_data(old), (size_t)old_len) == 0) {
+            count++;
+            index += old_len;
+        } else {
+            index++;
+        }
+    }
+    long long total = len;
+    if (new_len >= old_len) {
+        long long growth = new_len - old_len;
+        if (growth != 0 && count > (LLONG_MAX - len) / growth) {
+            yashy_str_init_into(out, "", 0);
+            return;
+        }
+        total += count * growth;
+    } else {
+        total -= count * (old_len - new_len);
+    }
+    if (!yashy_str_init_into(out, NULL, (size_t)total)) {
+        yashy_str_empty_into(out);
+        return;
+    }
+    char *dest = yashy_str_data(out);
+    long long source = 0;
+    long long target = 0;
+    while (source < len) {
+        if (source + old_len <= len &&
+            memcmp(yashy_str_data(s) + source, yashy_str_data(old), (size_t)old_len) == 0) {
+            if (new_len > 0) {
+                memcpy(dest + target, yashy_str_data(new_text), (size_t)new_len);
+            }
+            source += old_len;
+            target += new_len;
+        } else {
+            dest[target++] = yashy_str_data(s)[source++];
+        }
+    }
 }
 
 yashy_str *yashy_str_replace(const yashy_str *s, const yashy_str *old,
@@ -1467,6 +1586,27 @@ yashy_str *yashy_str_replace(const yashy_str *s, const yashy_str *old,
         }
     }
     return out;
+}
+
+void yashy_str_repeat_into(yashy_str *out, const yashy_str *s, long long count) {
+    if (count <= 0 || s == NULL || yashy_str_len_of(s) == 0) {
+        yashy_str_init_into(out, "", 0);
+        return;
+    }
+    if (yashy_str_len_of(s) > LLONG_MAX / count) {
+        yashy_str_init_into(out, "", 0);
+        return;
+    }
+    long long piece = yashy_str_len_of(s);
+    long long total = piece * count;
+    if (!yashy_str_init_into(out, NULL, (size_t)total)) {
+        yashy_str_empty_into(out);
+        return;
+    }
+    char *dest = yashy_str_data(out);
+    for (long long index = 0; index < count; index++) {
+        memcpy(dest + index * piece, yashy_str_data(s), (size_t)piece);
+    }
 }
 
 yashy_str *yashy_str_repeat(const yashy_str *s, long long count) {
@@ -1677,20 +1817,21 @@ void yashy_str_append_into(yashy_str *out, const yashy_str *a, const yashy_str *
 /* Defined with the format-engine primitives below; the default float spelling
  * rewrites the locale's decimal separator through it. */
 static yashy_str *yashy_number_text(const char *text, size_t len);
+static void yashy_number_text_into(yashy_str *out, const char *text, size_t len);
 
-yashy_str *yashy_str_from_f64(double value) {
-    /* The shortest `%g` precision that reads back as the same double. 17 is
-     * the most significant digits a double can need, and 512 bytes holds the
-     * widest fixed-form candidate the exponent rule below can choose. */
-    char buffer[512];
+/* The shortest `%g` precision that reads back as the same double. 17 is the
+ * most significant digits a double can need, and 512 bytes holds the widest
+ * fixed-form candidate the exponent rule below can choose. Writes into
+ * `buffer` and returns the length, or -1 when the value does not fit. */
+static int yashy_format_f64(char *buffer, size_t cap, double value) {
     int precision = 1;
     for (; precision < 17; precision++) {
-        int written = snprintf(buffer, sizeof(buffer), "%.*g", precision, value);
-        if (written < 0 || (size_t)written >= sizeof(buffer)) return NULL;
+        int written = snprintf(buffer, cap, "%.*g", precision, value);
+        if (written < 0 || (size_t)written >= cap) return -1;
         if (strtod(buffer, NULL) == value) break;
     }
-    int written = snprintf(buffer, sizeof(buffer), "%.*g", precision, value);
-    if (written < 0 || (size_t)written >= sizeof(buffer)) return NULL;
+    int written = snprintf(buffer, cap, "%.*g", precision, value);
+    if (written < 0 || (size_t)written >= cap) return -1;
     /* `%g` switches to exponent form once the exponent leaves its window.
      * Keep a plain decimal for ordinary magnitudes, as a reader expects, and
      * leave exponent form for very large or very small values. */
@@ -1700,10 +1841,27 @@ yashy_str *yashy_str_from_f64(double value) {
         if (exp10 >= -5 && exp10 <= 15) {
             int decimals = precision - 1 - exp10;
             if (decimals < 0) decimals = 0;
-            written = snprintf(buffer, sizeof(buffer), "%.*f", decimals, value);
-            if (written < 0 || (size_t)written >= sizeof(buffer)) return NULL;
+            written = snprintf(buffer, cap, "%.*f", decimals, value);
+            if (written < 0 || (size_t)written >= cap) return -1;
         }
     }
+    return written;
+}
+
+void yashy_str_from_f64_into(yashy_str *out, double value) {
+    char buffer[512];
+    int written = yashy_format_f64(buffer, sizeof(buffer), value);
+    if (written < 0) {
+        yashy_str_empty_into(out);
+        return;
+    }
+    yashy_number_text_into(out, buffer, (size_t)written);
+}
+
+yashy_str *yashy_str_from_f64(double value) {
+    char buffer[512];
+    int written = yashy_format_f64(buffer, sizeof(buffer), value);
+    if (written < 0) return NULL;
     return yashy_number_text(buffer, (size_t)written);
 }
 
@@ -1757,6 +1915,85 @@ unsigned char yashy_char_from_int(long long value) {
  * `\n`, `\r`, `\t`, `\0`) plus `\xNN` for the remaining control bytes. Bytes
  * at or above 0x80 are copied unchanged: they are part of a UTF-8 sequence,
  * and escaping them would turn readable text into a byte dump. */
+
+/* The escaped length of one byte in the debug form. */
+static size_t yashy_str_debug_byte_len(unsigned char byte) {
+    switch (byte) {
+    case '"':
+    case '\\':
+    case '\n':
+    case '\r':
+    case '\t':
+    case '\0':
+        return 2;
+    default:
+        return (byte < 0x20 || byte == 0x7f) ? 4 : 1;
+    }
+}
+
+void yashy_str_debug_into(yashy_str *out, const yashy_str *s) {
+    static const char hex[] = "0123456789abcdef";
+    if (s == NULL) {
+        yashy_str_init_into(out, "\"\"", 2);
+        return;
+    }
+    size_t length = (size_t)yashy_str_len_of(s);
+    if (length > (SIZE_MAX - 3) / 4) {
+        yashy_str_init_into(out, "\"\"", 2);
+        return;
+    }
+    size_t total = 2;
+    for (size_t i = 0; i < length; i++) {
+        total += yashy_str_debug_byte_len((unsigned char)yashy_str_data(s)[i]);
+    }
+    if (!yashy_str_init_into(out, NULL, total)) {
+        yashy_str_empty_into(out);
+        return;
+    }
+    char *dest = yashy_str_data(out);
+    size_t at = 0;
+    dest[at++] = '"';
+    for (size_t i = 0; i < length; i++) {
+        unsigned char byte = (unsigned char)yashy_str_data(s)[i];
+        switch (byte) {
+        case '"':
+            dest[at++] = '\\';
+            dest[at++] = '"';
+            break;
+        case '\\':
+            dest[at++] = '\\';
+            dest[at++] = '\\';
+            break;
+        case '\n':
+            dest[at++] = '\\';
+            dest[at++] = 'n';
+            break;
+        case '\r':
+            dest[at++] = '\\';
+            dest[at++] = 'r';
+            break;
+        case '\t':
+            dest[at++] = '\\';
+            dest[at++] = 't';
+            break;
+        case '\0':
+            dest[at++] = '\\';
+            dest[at++] = '0';
+            break;
+        default:
+            if (byte < 0x20 || byte == 0x7f) {
+                dest[at++] = '\\';
+                dest[at++] = 'x';
+                dest[at++] = hex[byte >> 4];
+                dest[at++] = hex[byte & 0x0f];
+            } else {
+                dest[at++] = (char)byte;
+            }
+        }
+    }
+    dest[at++] = '"';
+    dest[at] = '\0';
+}
 
 yashy_str *yashy_str_debug(const yashy_str *s) {
     static const char hex[] = "0123456789abcdef";
@@ -1823,6 +2060,50 @@ yashy_str *yashy_str_debug(const yashy_str *s) {
 /* The debug form of a char: `'A'`, with the same escapes the string form uses
  * and `'\xNN'` for a byte that has no printable spelling. The quotes are single
  * so that the text could be typed back into a program as a char literal. */
+void yashy_str_debug_char_into(yashy_str *out, unsigned char value) {
+    static const char hex[] = "0123456789abcdef";
+    char buffer[8];
+    size_t at = 0;
+    buffer[at++] = '\'';
+    switch (value) {
+    case '\'':
+        buffer[at++] = '\\';
+        buffer[at++] = '\'';
+        break;
+    case '\\':
+        buffer[at++] = '\\';
+        buffer[at++] = '\\';
+        break;
+    case '\n':
+        buffer[at++] = '\\';
+        buffer[at++] = 'n';
+        break;
+    case '\r':
+        buffer[at++] = '\\';
+        buffer[at++] = 'r';
+        break;
+    case '\t':
+        buffer[at++] = '\\';
+        buffer[at++] = 't';
+        break;
+    case '\0':
+        buffer[at++] = '\\';
+        buffer[at++] = '0';
+        break;
+    default:
+        if (value < 0x20 || value >= 0x7f) {
+            buffer[at++] = '\\';
+            buffer[at++] = 'x';
+            buffer[at++] = hex[value >> 4];
+            buffer[at++] = hex[value & 0x0f];
+        } else {
+            buffer[at++] = (char)value;
+        }
+    }
+    buffer[at++] = '\'';
+    yashy_str_init_into(out, buffer, at);
+}
+
 yashy_str *yashy_str_debug_char(unsigned char value) {
     static const char hex[] = "0123456789abcdef";
     char buffer[8];
@@ -4297,6 +4578,25 @@ static void ucd_compose_buffer(struct ucd_buf *b) {
     b->len = comp_pos;
 }
 
+/* Writes a code-point buffer into `out` and releases the buffer. The encoded
+ * length is measured first, so a short result is stored inline with no heap
+ * allocation at all. */
+static int ucd_buf_into(struct ucd_buf *b, yashy_str *out) {
+    char scratch[4];
+    size_t total = 0;
+    for (size_t i = 0; i < b->len; i++) total += (size_t)ucd_encode(b->items[i], scratch);
+    if (!yashy_str_init_into(out, NULL, total)) {
+        yashy_os_free(b->items);
+        return 0;
+    }
+    char *dest = yashy_str_data(out);
+    size_t at = 0;
+    for (size_t i = 0; i < b->len; i++) at += (size_t)ucd_encode(b->items[i], dest + at);
+    dest[at] = '\0';
+    yashy_os_free(b->items);
+    return 1;
+}
+
 /* Builds an owned string from a code-point buffer, releasing the buffer. */
 static yashy_str *ucd_buf_to_string(struct ucd_buf *b) {
     yashy_str *out = yashy_str_new(NULL, b->len * 4 + 1);
@@ -4337,10 +4637,77 @@ static yashy_str *ucd_normalize(const yashy_str *s, int compat, int compose) {
     return ucd_buf_to_string(&buf);
 }
 
+/* NFC/NFD/NFKC/NFKD into the caller's slot. */
+static void ucd_normalize_into(yashy_str *out, const yashy_str *s, int compat, int compose) {
+    if (s == NULL) {
+        yashy_str_init_into(out, "", 0);
+        return;
+    }
+    const unsigned char *bytes = (const unsigned char *)yashy_str_data(s);
+    size_t len = (size_t)yashy_str_len_of(s);
+    struct ucd_buf buf = {0};
+    size_t pos = 0;
+    while (pos < len) {
+        unsigned cp;
+        (void)ucd_decode(bytes, len, &pos, &cp);
+        int ok = compat ? ucd_decompose_into(&buf, cp, UCD_COMPAT_DECOMP,
+                                             UCD_COMPAT_DECOMP_count, UCD_COMPAT_DECOMP_POOL)
+                        : ucd_decompose_into(&buf, cp, UCD_CANON_DECOMP,
+                                             UCD_CANON_DECOMP_count, UCD_CANON_DECOMP_POOL);
+        if (!ok) {
+            yashy_os_free(buf.items);
+            yashy_str_empty_into(out);
+            return;
+        }
+    }
+    ucd_reorder(buf.items, buf.len);
+    if (compose) ucd_compose_buffer(&buf);
+    if (!ucd_buf_into(&buf, out)) yashy_str_empty_into(out);
+}
+
 yashy_str *yashy_str_nfc(const yashy_str *s) { return ucd_normalize(s, 0, 1); }
 yashy_str *yashy_str_nfd(const yashy_str *s) { return ucd_normalize(s, 0, 0); }
 yashy_str *yashy_str_nfkc(const yashy_str *s) { return ucd_normalize(s, 1, 1); }
 yashy_str *yashy_str_nfkd(const yashy_str *s) { return ucd_normalize(s, 1, 0); }
+void yashy_str_nfc_into(yashy_str *out, const yashy_str *s) { ucd_normalize_into(out, s, 0, 1); }
+void yashy_str_nfd_into(yashy_str *out, const yashy_str *s) { ucd_normalize_into(out, s, 0, 0); }
+void yashy_str_nfkc_into(yashy_str *out, const yashy_str *s) { ucd_normalize_into(out, s, 1, 1); }
+void yashy_str_nfkd_into(yashy_str *out, const yashy_str *s) { ucd_normalize_into(out, s, 1, 0); }
+
+/* Full case folding of every code point (so `ß` becomes `ss`), into the
+ * caller's slot. */
+void yashy_str_case_fold_into(yashy_str *out, const yashy_str *s) {
+    if (s == NULL) {
+        yashy_str_init_into(out, "", 0);
+        return;
+    }
+    const unsigned char *bytes = (const unsigned char *)yashy_str_data(s);
+    size_t len = (size_t)yashy_str_len_of(s);
+    struct ucd_buf buf = {0};
+    size_t pos = 0;
+    while (pos < len) {
+        unsigned cp;
+        (void)ucd_decode(bytes, len, &pos, &cp);
+        unsigned folded[3];
+        int count = yashy_ucd_case_fold(cp, folded);
+        if (count == 0) {
+            if (!ucd_buf_push(&buf, cp)) {
+                yashy_os_free(buf.items);
+                yashy_str_empty_into(out);
+                return;
+            }
+        } else {
+            for (int i = 0; i < count; i++) {
+                if (!ucd_buf_push(&buf, folded[i])) {
+                    yashy_os_free(buf.items);
+                    yashy_str_empty_into(out);
+                    return;
+                }
+            }
+        }
+    }
+    if (!ucd_buf_into(&buf, out)) yashy_str_empty_into(out);
+}
 
 /* Full case folding of every code point (so `ß` becomes `ss`). */
 yashy_str *yashy_str_case_fold(const yashy_str *s) {
@@ -4400,6 +4767,29 @@ static char yashy_decimal_separator(void) {
     return probe[1];
 }
 
+static void yashy_number_text_into(yashy_str *out, const char *text, size_t len) {
+    char sep = yashy_decimal_separator();
+    if (sep == '.') {
+        yashy_str_init_into(out, text, len);
+        return;
+    }
+    /* The separator is one byte, so the length does not change. A short result
+     * is rewritten in a stack buffer before it reaches the caller's slot. */
+    if (len <= YASHY_STR_INLINE_CAP) {
+        char scratch[YASHY_STR_INLINE_CAP + 1];
+        for (size_t i = 0; i < len; i++) scratch[i] = text[i] == sep ? '.' : text[i];
+        yashy_str_init_into(out, scratch, len);
+        return;
+    }
+    if (!yashy_str_init_into(out, NULL, len)) {
+        yashy_str_empty_into(out);
+        return;
+    }
+    char *dest = yashy_str_data(out);
+    for (size_t i = 0; i < len; i++) dest[i] = text[i] == sep ? '.' : text[i];
+    dest[len] = '\0';
+}
+
 static yashy_str *yashy_number_text(const char *text, size_t len) {
     char sep = yashy_decimal_separator();
     if (sep == '.') return yashy_str_new(text, len);
@@ -4428,6 +4818,22 @@ long long yashy_f64_round_to(double value, long long mode) {
 
 /* Fixed precision, with the decimal point pinned to '.'. The checker caps
  * precision at 17, the number of significant digits a double round-trips. */
+void yashy_str_from_f64_prec_into(yashy_str *out, double value, long long precision) {
+    if (precision < 0) precision = 0;
+    if (precision > 17) precision = 17;
+    /* The checker caps precision at 17, so 128 bytes holds every fixed-form
+     * result this entry point can produce. */
+    char buffer[128];
+    char pattern[16];
+    snprintf(pattern, sizeof(pattern), "%%.%lldf", precision);
+    int written = snprintf(buffer, sizeof(buffer), pattern, value);
+    if (written <= 0 || (size_t)written >= sizeof(buffer)) {
+        yashy_str_empty_into(out);
+        return;
+    }
+    yashy_number_text_into(out, buffer, (size_t)written);
+}
+
 yashy_str *yashy_str_from_f64_prec(double value, long long precision) {
     if (precision < 0) precision = 0;
     if (precision > 17) precision = 17;
@@ -4446,6 +4852,55 @@ yashy_str *yashy_str_from_f64_prec(double value, long long precision) {
 /* Pad `text` to `width` display cells. `align` is 0 (left), 1 (right) or 2
  * (centre); `fill` is a single code point. A right-aligned numeric fill of '0'
  * keeps the leading sign ahead of the zeroes. */
+void yashy_str_pad_into(yashy_str *out, const yashy_str *text, long long width,
+                        long long align, const yashy_str *fill) {
+    if (text == NULL) {
+        yashy_str_init_into(out, "", 0);
+        return;
+    }
+    long long have = yashy_str_display_width(text);
+    if (width <= have) {
+        yashy_str_init_into(out, yashy_str_data(text), (size_t)yashy_str_len_of(text));
+        return;
+    }
+
+    unsigned fill_cp = 0x20u;
+    char fill_bytes[4] = {' ', 0, 0, 0};
+    int fill_len = 1;
+    if (fill != NULL && yashy_str_len_of(fill) > 0) {
+        size_t at = 0;
+        (void)ucd_decode((const unsigned char *)yashy_str_data(fill), (size_t)yashy_str_len_of(fill), &at, &fill_cp);
+        fill_len = ucd_encode(fill_cp, fill_bytes);
+    }
+    long long missing = width - have;
+    long long left = align == 0 ? 0 : (align == 2 ? missing / 2 : missing);
+    long long right = missing - left;
+    int sign = fill_cp == '0' && align == 1 && yashy_str_len_of(text) > 0 &&
+               (yashy_str_data(text)[0] == '-' || yashy_str_data(text)[0] == '+' || yashy_str_data(text)[0] == ' ');
+
+    size_t cap = (size_t)yashy_str_len_of(text) + (size_t)(left + right) * (size_t)fill_len + 2;
+    if (!yashy_str_init_into(out, NULL, cap)) {
+        yashy_str_empty_into(out);
+        return;
+    }
+    char *dest = yashy_str_data(out);
+    size_t at = 0;
+    if (sign) dest[at++] = yashy_str_data(text)[0];
+    for (long long i = 0; i < left; i++) {
+        memcpy(dest + at, fill_bytes, (size_t)fill_len);
+        at += (size_t)fill_len;
+    }
+    size_t body = (size_t)yashy_str_len_of(text) - (sign ? 1u : 0u);
+    memcpy(dest + at, yashy_str_data(text) + (sign ? 1 : 0), body);
+    at += body;
+    for (long long i = 0; i < right; i++) {
+        memcpy(dest + at, fill_bytes, (size_t)fill_len);
+        at += (size_t)fill_len;
+    }
+    dest[at] = '\0';
+    out->len = (long long)at;
+}
+
 yashy_str *yashy_str_pad(const yashy_str *text, long long width, long long align,
                          const yashy_str *fill) {
     if (text == NULL) return yashy_str_new("", 0);
@@ -4585,6 +5040,62 @@ static yashy_str *gcb_new_string(const char *bytes, size_t len) {
     /* One constructor for every string, so the inline-storage rule cannot
      * drift between the grapheme code and the rest of the runtime. */
     return yashy_str_new(bytes, len);
+}
+
+void yashy_str_grapheme_at_into(yashy_str *out, const yashy_str *s, long long index) {
+    if (s == NULL) {
+        yashy_str_init_into(out, "", 0);
+        return;
+    }
+    struct gcb_segmenter seg = { (const unsigned char *)yashy_str_data(s), (size_t)yashy_str_len_of(s), 0, CLS_OTHER, 0, 0, 0, 0 };
+    long long count = 0;
+    size_t start = 0;
+    while (gcb_next_cluster(&seg, &start) > 0) {
+        if (count == index) {
+            yashy_str_init_into(out, yashy_str_data(s) + start, seg.pos - start);
+            return;
+        }
+        count += 1;
+    }
+    fflush(stdout);
+    fprintf(stderr, "panic: grapheme index %lld out of range (string has %lld clusters)\n",
+            index, count);
+    fflush(stderr);
+    exit(1);
+}
+
+void yashy_str_grapheme_slice_into(yashy_str *out, const yashy_str *s,
+                                   long long start_index, long long end_index) {
+    if (s == NULL) {
+        yashy_str_init_into(out, "", 0);
+        return;
+    }
+    if (start_index < 0)
+        start_index = 0;
+    if (end_index <= start_index) {
+        yashy_str_init_into(out, "", 0);
+        return;
+    }
+    struct gcb_segmenter seg = { (const unsigned char *)yashy_str_data(s), (size_t)yashy_str_len_of(s), 0, CLS_OTHER, 0, 0, 0, 0 };
+    long long count = 0;
+    size_t slice_start = 0, slice_end = 0;
+    size_t start = 0;
+    while (gcb_next_cluster(&seg, &start) > 0) {
+        if (count == start_index)
+            slice_start = start;
+        if (count == end_index) {
+            slice_end = start;
+            break;
+        }
+        count += 1;
+    }
+    if (count < end_index)
+        slice_end = seg.pos;
+    if (slice_end <= slice_start) {
+        yashy_str_init_into(out, "", 0);
+        return;
+    }
+    yashy_str_init_into(out, yashy_str_data(s) + slice_start, slice_end - slice_start);
 }
 
 long long yashy_str_grapheme_count(const yashy_str *s) {

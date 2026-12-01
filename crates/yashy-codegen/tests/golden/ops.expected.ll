@@ -132,6 +132,25 @@ declare void @yashy_str_from_char_into(ptr, i8)
 declare void @yashy_str_concat_into(ptr, i8*, i8*)
 declare void @yashy_str_append_into(ptr, i8*, i8*)
 declare void @yashy_str_slice_into(ptr, i8*, i64, i64)
+declare void @yashy_str_from_f64_into(ptr, double)
+declare void @yashy_str_from_f64_prec_into(ptr, double, i64)
+declare void @yashy_str_nfc_into(ptr, i8*)
+declare void @yashy_str_nfd_into(ptr, i8*)
+declare void @yashy_str_nfkc_into(ptr, i8*)
+declare void @yashy_str_nfkd_into(ptr, i8*)
+declare void @yashy_str_case_fold_into(ptr, i8*)
+declare void @yashy_str_to_upper_into(ptr, i8*)
+declare void @yashy_str_to_lower_into(ptr, i8*)
+declare void @yashy_str_trim_into(ptr, i8*)
+declare void @yashy_str_trim_start_into(ptr, i8*)
+declare void @yashy_str_trim_end_into(ptr, i8*)
+declare void @yashy_str_replace_into(ptr, i8*, i8*, i8*)
+declare void @yashy_str_repeat_into(ptr, i8*, i64)
+declare void @yashy_str_pad_into(ptr, i8*, i64, i64, i8*)
+declare void @yashy_str_grapheme_at_into(ptr, i8*, i64)
+declare void @yashy_str_grapheme_slice_into(ptr, i8*, i64, i64)
+declare void @yashy_str_debug_into(ptr, i8*)
+declare void @yashy_str_debug_char_into(ptr, i8)
 declare i64 @yashy_str_header_allocations_now()
 declare i8* @yashy_env_new(i64, i64, i64)
 declare i8* @yashy_env_retain(i8*)
@@ -318,10 +337,9 @@ store %yashy_str %t37, ptr %slot24
 call void @yashy_print_line_str(ptr %slot24)
 store %yashy_str %t37, ptr %slot25
 call void @yashy_str_release_value(ptr %slot25)
-%t38 = call i8* @yashy_str_from_f64(double 1.0)
-call void @yashy_str_take(i8* %t38, ptr %slot26)
-%t39 = load %yashy_str, ptr %slot26
-store %yashy_str %t39, ptr %slot27
+call void @yashy_str_from_f64_into(ptr %slot26, double 1.0)
+%t38 = load %yashy_str, ptr %slot26
+store %yashy_str %t38, ptr %slot27
 call void @yashy_print_line_str(ptr %slot27)
-store %yashy_str %t39, ptr %slot28
+store %yashy_str %t38, ptr %slot28
 call void @yashy_str_release_value(ptr %slot28)
