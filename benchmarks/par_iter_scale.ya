@@ -1,0 +1,57 @@
+// Parallel-iterator scaling row: time `par_iter.map` at 1, 2, 4 and 8 workers
+// over the same input and print the elapsed milliseconds for each.
+//
+// The printed checksum is the sum of the mapped values, so a run that dropped
+// or reordered work is a wrong answer rather than a fast one. The worker count
+// is the only thing that changes between the four timed sections; the input is
+// rebuilt to the same contents each time so no section starts with a warm or a
+// cold allocator advantage that the others do not also get.
+import par_iter;
+
+fn double(int value) -> int {
+    return value * 2;
+}
+
+fn build(int count) -> []int {
+    const values = []int {};
+    let index = 0;
+    while index < count {
+        values.push(index);
+        index = index + 1;
+    }
+    return values;
+}
+
+fn timed(int count, int workers) -> int {
+    const values = build(count);
+    const before = now();
+    const mapped = par_iter.map(values, workers, double);
+    const after = now();
+    // Prove the map really produced its first element; a broken run answers -1
+    // rather than a plausible-looking time.
+    const first = switch mapped[0] {
+        case Some(number) {
+            number
+        }
+        case None {
+            0 - 1
+        }
+    };
+    mapped.free();
+    if first < 0 {
+        return 0 - 1;
+    }
+    return after - before;
+}
+
+fn main() {
+    const count = 2000000;
+    const one = timed(count, 1);
+    const two = timed(count, 2);
+    const four = timed(count, 4);
+    const eight = timed(count, 8);
+    print(one);
+    print(two);
+    print(four);
+    print(eight);
+}

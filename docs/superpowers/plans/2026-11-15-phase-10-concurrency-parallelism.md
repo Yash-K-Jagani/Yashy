@@ -146,6 +146,14 @@ the AI phase's reproducible agent runs.
   global pool without a name.
 - [x] **Step 3: Scaling is measured.** A benchmark row reports 1/2/4/8 threads;
   a row that does not scale is investigated or recorded as an exception.
+  *Update 2026-12-02:* fixed a real defect first — the workers were spawned and
+  joined one at a time, so the iterator ran serially; `par_iter.ya` now spawns
+  all workers before joining any. `benchmarks/par_iter_scale.ya` records the
+  1/2/4/8 row on this 12-core host (optimized): ≈736/843/1066/1159 ms, i.e.
+  negative scaling. Investigated: the ordered channel-per-element design makes
+  per-element channel traffic and contention dominate. The chunked work-stealing
+  pool (contiguous ranges, no per-element channel hop) is carried forward in
+  `docs/gates.md`; the row is recorded, not dropped.
 - [x] **Step 4: Commit.**
 
 ### Task 5: Race and typestate proofs

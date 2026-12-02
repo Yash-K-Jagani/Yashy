@@ -39,6 +39,11 @@ pub fn map([]int values, int workers, fn (int) -> int transform) -> []int {
     }
     values.free();
 
+    // Spawn every worker before joining any: joining inside the loop would
+    // run the workers one at a time and the "parallel" iterator would not
+    // parallelise at all. The handles are kept in a slice and joined in a
+    // second pass, so all workers pull from the shared job channel at once.
+    const handles = []int {};
     let spawned = 0;
     while spawned < workers {
         let int extra = 0;
@@ -47,9 +52,24 @@ pub fn map([]int values, int workers, fn (int) -> int transform) -> []int {
         }
         const items = count / workers + extra;
         const handle = thread_spawn(map_worker, jobs, out, transform, items);
-        thread_join(handle);
+        handles.push(handle);
         spawned = spawned + 1;
     }
+    let joined = 0;
+    while joined < workers {
+        const slot = handles[joined];
+        const handle = switch slot {
+            case Some(number) {
+                number
+            }
+            case None {
+                0
+            }
+        };
+        thread_join(handle);
+        joined = joined + 1;
+    }
+    handles.free();
 
     const packed = []int {};
     let received = 0;
@@ -143,6 +163,7 @@ pub fn filter([]int values, int workers, fn (int) -> bool keep) -> []int {
     }
     values.free();
 
+    const handles = []int {};
     let spawned = 0;
     while spawned < workers {
         let int extra = 0;
@@ -151,9 +172,24 @@ pub fn filter([]int values, int workers, fn (int) -> bool keep) -> []int {
         }
         const items = count / workers + extra;
         const handle = thread_spawn(filter_worker, jobs, out, keep, items);
-        thread_join(handle);
+        handles.push(handle);
         spawned = spawned + 1;
     }
+    let joined = 0;
+    while joined < workers {
+        const slot = handles[joined];
+        const handle = switch slot {
+            case Some(number) {
+                number
+            }
+            case None {
+                0
+            }
+        };
+        thread_join(handle);
+        joined = joined + 1;
+    }
+    handles.free();
 
     const packed = []int {};
     let finished = 0;
@@ -223,6 +259,7 @@ pub fn par_fold([]int values, int workers, int initial, fn (int, int) -> int com
     }
     values.free();
 
+    const handles = []int {};
     let spawned = 0;
     while spawned < workers {
         let int extra = 0;
@@ -231,9 +268,24 @@ pub fn par_fold([]int values, int workers, int initial, fn (int, int) -> int com
         }
         const items = count / workers + extra;
         const handle = thread_spawn(fold_worker, jobs, out, combine, items, initial);
-        thread_join(handle);
+        handles.push(handle);
         spawned = spawned + 1;
     }
+    let joined = 0;
+    while joined < workers {
+        const slot = handles[joined];
+        const handle = switch slot {
+            case Some(number) {
+                number
+            }
+            case None {
+                0
+            }
+        };
+        thread_join(handle);
+        joined = joined + 1;
+    }
+    handles.free();
     let total = 0;
     let received = 0;
     while received < workers {

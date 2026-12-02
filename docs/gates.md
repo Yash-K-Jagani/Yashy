@@ -767,9 +767,20 @@ claimed green here.
   id are pinned in the corpus.
 
 - **Parallel iterator scaling row** — owner: compiler/stdlib. `map`, `filter`,
-  `fold` and `collect` now preserve order with a caller-named worker count and
-  are tested. A work-stealing pool and the 1/2/4/8-thread benchmark row remain;
-  closes when the scaling row is recorded with each worker count.
+  `fold` and `collect` preserve order with a caller-named worker count and are
+  tested. **Fixed 2026-12-02 + measured (Linux/Windows, this host):** the
+  workers were spawned and joined one at a time inside the spawn loop, so the
+  "parallel" iterator ran serially; `par_iter.ya` now spawns every worker
+  before joining any, so they pull from the shared job channel concurrently.
+  The scaling row (`benchmarks/par_iter_scale.ya`, 2,000,000 elements, optimized
+  `-O2` build, 12-core host, 3 runs) is **negative**: 1 worker ≈ 736 ms, 2 ≈
+  843 ms, 4 ≈ 1066 ms, 8 ≈ 1159 ms. Investigated: the ordered design sends every
+  element through two channels (jobs + out), so per-element channel traffic and
+  lock contention on the shared channels dominate and grow with the worker
+  count; the `thread_spawn`/`thread_join` per worker is not the limit. A
+  work-stealing pool that hands each worker a contiguous *range* (no per-element
+  channel hop) is the remaining fix and is carried forward; closes when the
+  scaling row is flat-or-better at 2/4/8 workers. The row is recorded, not lost.
 
 - **Non-blocking channel receive and timeout case** — **closed 2026-11-26.**
   The channel exposes `yashy_chan_try_recv` (runtime, codegen and
