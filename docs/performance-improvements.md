@@ -290,6 +290,32 @@ every translation unit at once, a `--pgo` build asks the compiler for different
 instrumentation on its two passes, and a `--debug` build annotates one text at a
 time. Those keep the whole-program emission, as does a one-file program.
 
+## Startup before `main`
+
+`yashyc run --startup` prints what the runtime costs between the process
+constructor and the first line of user code. On this host `examples/hello`
+reports **0.076 ms** on Windows and **0.031 ms** on Linux (WSL, same machine):
+init is 0.067 / 0.025 ms and args is 0.009 / 0.006 ms, with a 397,312 /
+378,088-byte binary. Init is stdio and the leak-report arm; the timezone,
+Unicode and locale tables are read on first use, so a program that does not use
+them does not pay. The report is opt-in (`YASHY_STARTUP=1`, which the flag
+sets), and an ordinary run pays one `getenv` in the constructor and one branch
+per mark. The two `benchmarks/baselines/startup-<os>.bench` rows keep the number
+honest: `cargo test -p yashy-driver --test startup` fails a move that is both
+over 10% and over 20 us from the baseline (20 us is below one clock slice here,
+so the percentage alone would flap on the timer).
+
+## The three feature rows
+
+`cargo test -p yashy-driver --test feature_rows` interleaves each row with its
+Rust reference (minimum of seven runs, one process lock) and compares the
+printed answer first. On this host: `map_array` 1.85× Windows / 1.27× Linux,
+`debug_format` 1.22× / 1.46×, `map_scan` 1.96× / 2.11×. The 1.3× budget is met
+by `map_array` on Linux only; the other two stay feature-row budget items with
+their ratios in `benchmarks/baselines/features-<os>.bench`, so the gap is
+visible rather than re-argued. Building the Rust reference on a clang-only host
+needs `CC` set, because `rustc`'s default linker is literally `cc`.
+
 ## Measured and deliberately not done
 
 Each of these was measured in the form it would ship, and the measurement said

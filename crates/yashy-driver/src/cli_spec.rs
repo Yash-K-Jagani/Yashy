@@ -48,11 +48,12 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "run",
         summary: "build and run a program",
-        usage: "yashyc run <file.ya> [--debug] [--sandbox] [--json] [-- <args>...]",
+        usage: "yashyc run <file.ya> [--debug] [--sandbox] [--json] [--startup] [-- <args>...]",
         flags: &[
             "--debug",
             "--sandbox",
             "--json",
+            "--startup",
             "--timings",
             "--debug-info",
             "--jobs",

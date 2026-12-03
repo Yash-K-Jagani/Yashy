@@ -91,6 +91,10 @@ pub const PLATFORM_C_SOURCE: &str = include_str!("platform.c");
 /// `YASHY_DETERMINISTIC=1`. A separate translation unit like `net.c`.
 pub const SCHED_C_SOURCE: &str = include_str!("sched.c");
 
+/// The startup accounting source (phase 11A, Task 6): constructor and exit
+/// handler that time the runtime's own entry work when `YASHY_STARTUP=1`.
+pub const STARTUP_C_SOURCE: &str = include_str!("startup.c");
+
 /// The scheduler's header, embedded so the driver writes it beside `sched.c`;
 /// `runtime.c` includes it by its short name.
 pub const SCHED_HEADER: &str = include_str!("../include/yashy_sched.h");
@@ -158,6 +162,9 @@ pub const PLATFORM_SOURCE_NAME: &str = "platform.c";
 
 /// The scheduler source's file name, used when the driver writes it to disk.
 pub const SCHED_SOURCE_NAME: &str = "sched.c";
+
+/// The startup accounting source's file name.
+pub const STARTUP_SOURCE_NAME: &str = "startup.c";
 
 /// The scheduler header's file name, written beside `sched.c`.
 pub const SCHED_HEADER_NAME: &str = "yashy_sched.h";

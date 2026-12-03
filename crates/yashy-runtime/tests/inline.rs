@@ -55,6 +55,7 @@ fn build_inline_program() -> PathBuf {
         root.join("src").join("executor.c"),
         root.join("src").join("platform.c"),
         root.join("src").join("sched.c"),
+        root.join("src").join("startup.c"),
     ];
 
     let compiler = cc::Build::new().cargo_metadata(false).get_compiler();

@@ -289,6 +289,49 @@ fn growth_keeps_every_entry_across_rehashes() {
 }
 
 #[test]
+fn a_million_keys_survive_every_rehash_exactly_once() {
+    // The phase 11A map row: a 1,000,000-key table keeps its load factor (the
+    // runtime grows at 70% occupancy, so this crosses seventeen doublings) and
+    // its iteration order is a total function of the table, not a sequence that
+    // loses or repeats an entry along the way.
+    const N: i64 = 1_000_000;
+    unsafe {
+        let map = table(0, 8);
+        for key in 0..N {
+            put(map, key, key * 3);
+        }
+        assert_eq!(yashy_map_len(map), N, "every insert is one entry");
+
+        // A sample from across the table, not just the newest keys: a rehash
+        // that dropped the early entries would still pass a last-key check.
+        for key in [0, 1, 2, N / 3, N / 2, N - 2, N - 1] {
+            assert_eq!(
+                get(map, key),
+                Some(key * 3),
+                "key {key} survived the growth"
+            );
+        }
+
+        let mut keys = YashySlice {
+            data: null_mut(),
+            len: 0,
+            cap: 0,
+        };
+        yashy_map_keys(&mut keys, map);
+        assert_eq!(keys.len, N, "the key array has one element per entry");
+        let mut elements = i64_elements(&mut keys);
+        elements.sort_unstable();
+        assert_eq!(
+            elements,
+            (0..N).collect::<Vec<i64>>(),
+            "iteration visits every key exactly once"
+        );
+        yashy_slice_free(&mut keys);
+        yashy_map_free(map);
+    }
+}
+
+#[test]
 fn null_and_invalid_tables_are_rejected_without_crashing() {
     unsafe {
         assert_eq!(yashy_map_len(std::ptr::null()), 0);

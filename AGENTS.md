@@ -26,6 +26,8 @@ cargo test -p yashy-driver --test explain
 cargo test -p yashy-driver --test diagnostics_json
 cargo test -p yashy-driver --test docs
 cargo test -p yashy-driver --test agents
+cargo test -p yashy-driver --test startup
+cargo test -p yashy-driver --test feature_rows
 cargo fmt --all
 ```
 

@@ -58,6 +58,7 @@ then run it a second time; use `build --pgo` and run the resulting binary.
 | Option | Meaning |
 |---|---|
 | `--debug` | Run the child with `YASHY_DEBUG=1`: a panic or an arithmetic fault also prints every live task (id, async function and resume index) before the process ends. See [`yashyc tasks`](#yashyc-tasks-fileya). |
+| `--startup` | Run the child with `YASHY_STARTUP=1`: the runtime reports what it cost before `main`. See [`yashyc run --startup`](#yashyc-run---startup). |
 | `--target <triple>` | Build for this platform rather than the host. See [`cfg` and `--target`](#cfg-and---target). |
 
 ## `yashyc tasks <file.ya>`
@@ -1337,6 +1338,27 @@ the program's own code, so a script can read either the envelope or `$?`.
 ```
 
 `limit_breached` is `null` for a run inside every limit.
+
+## `yashyc run --startup`
+
+Runs the program with `YASHY_STARTUP=1` and prints one line to standard error
+after it exits:
+
+```text
+startup 0.070 ms  (init 0.060 ms, args 0.009 ms)
+```
+
+The numbers come from the runtime, not from the compiler: a process
+constructor opens the clock, `yashy_runtime_init` closes the init stage and
+`yashy_args_init` closes the args stage, so the total is the runtime's own
+entry work. Process creation and dynamic linking happen before the
+constructor and are excluded — they are the loader's cost. `init` is stdio
+and the leak-report arm; the timezone, Unicode and locale tables are read on
+first use, so a program that does not use them does not pay for them. The
+report is opt-in, and an ordinary run pays one `getenv` and one branch per
+mark. [`tests/startup.rs`](../crates/yashy-driver/tests/startup.rs) holds
+`hello` under 2 ms on both OSes and fails a regression over 10% of the
+checked-in baseline.
 
 ## `yashyc run --deterministic`
 

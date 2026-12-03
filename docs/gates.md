@@ -840,7 +840,7 @@ claimed green here.
   `yashy_alloc`/`yashy_free` for program-owned blocks, untracked `yashy_os_*`
   wrappers for C-local buffers. The wrappers live in `src/alloc_interface.c` and
   are the only libc allocator calls left, so `audit --alloc` reports
-  `direct_libc: 0`. The four runtime harnesses compile the new translation unit.
+  `direct_libc: 0`. The runtime harnesses compile the new translation unit.
   Gate: `audit` 10/10, `examples` 4/4, `tutorial` 2/2, runtime `async` 2/2,
   `threads` 1/1, `racy_strings` 1/1, `inline` 1/1, and a clean `build` + `run` of
   `examples/hello`.
@@ -916,20 +916,55 @@ claimed green here.
   violation, interleaved bytes, a quadratic copy or a wrong value, and the full
   `e2e` suite is the regression proof.
 
-- **Remaining Phase 11A tasks** — **owed as of 2026-11-26**, tracked in
-  `docs/superpowers/plans/2026-11-15-phase-11a-representation.md`: a used niche
-  (Task 1 Step 2), recursion-depth accounting (Task 3), an audit proving no
-  runtime call allocates outside the `Allocator` interface — **closed 2026-11-29**:
-  `audit --alloc` reports zero direct-libc sites in the compiled runtime, and the
-  untracked `yashy_os_*` half of the interface owns C-local buffers while the
-  tracked `yashy_alloc`/`yashy_free` owns program blocks; the trait, size
-  classes and the stack-promoted view ship (Task 4),
-  the 1M-key map row (Task 5: the header carries 24 bytes of inline storage and
-  a `string` is now a by-value `%yashy_str`, so a short string built by an
-  `*_into` constructor allocates nothing; the 1M-key map row and the remaining
-  constructors still need their own slices),
-  and the two-OS startup gate (Task 6). What shipped is recorded in the plan's
-  closing notes and the dated rows above; no owed item is silently dropped.
+- **Startup row** — **measured 2026-12-03 on both OSes.** `yashyc run --startup`
+  sets `YASHY_STARTUP=1`; `crates/yashy-runtime/src/startup.c` timestamps the
+  process constructor, the end of `yashy_runtime_init` and the end of
+  `yashy_args_init`, and prints `startup X ms  (init Y ms, args Z ms)` from an
+  exit handler. `crates/yashy-driver/tests/startup.rs` builds
+  `examples/hello`, requires under 2 ms, checks that the two stages partition
+  the total, records the binary size, and fails on more than 10% over the
+  checked-in median (with a 20 µs absolute floor, below one scheduler slice of
+  the clock). `benchmarks/baselines/startup-windows.bench` records **0.076 ms**
+  startup (0.067 init, 0.009 args) and a 397,312-byte binary;
+  `startup-linux.bench` records **0.031 ms** (0.025, 0.006) and 378,088 bytes.
+  Init is stdio and the leak-report arm; the timezone, Unicode and locale
+  tables are read lazily, so a program that does not use them does not pay.
+  With `YASHY_STARTUP` unset the constructor reads the variable once and every
+  mark is one branch.
+
+- **1M-key map row** — **measured 2026-12-03.** `crates/yashy-runtime/tests/maps.rs`
+  inserts 1,000,000 integer keys, checks the length equals the insert count,
+  samples keys from the start, middle and end for their values, and sorts the
+  `keys()` array back to `0..1_000_000`, so a rehash that dropped or repeated
+  an entry fails. The table grows at 70% occupancy (seventeen doublings from
+  the initial eight slots); the test finishes in 1.75 s on this host.
+
+- **Feature rows** — **measured 2026-12-03 on both OSes.**
+  `crates/yashy-driver/tests/feature_rows.rs` interleaves each Yashy row with
+  its Rust reference under one process lock, compares the printed answer before
+  believing either time, and gates the recorded ratio and Yashy time plus 20%
+  (minimum of seven interleaved runs). Windows: `map_array` **1.85×** (191.7 vs
+  103.4 ms), `debug_format` **1.22×** (620.3 vs 508.2), `map_scan` **1.96×**
+  (1091.5 vs 557.3). Linux: `map_array` **1.27×** (197.9 vs 155.5),
+  `debug_format` **1.46×** (467.8 vs 321.2), `map_scan` **2.11×** (1138.9 vs
+  532.6). The plan's 1.3× budget is met by `map_array` on Linux only;
+  `debug_format` and `map_scan` stay feature-row budget items with their ratios
+  recorded so they cannot drift. Baselines are per OS
+  (`benchmarks/baselines/features-windows.bench`, `features-linux.bench`).
+  The Linux run also exposed an environment assumption: `rustc`'s default
+  linker is `cc`, which a clang-only host does not ship, so the reference build
+  now honours `CC`.
+
+- **Remaining Phase 11A tasks** — **closed 2026-12-03 with named exceptions.**
+  Recursion-depth accounting ships as `E1202`; the allocator-interface audit
+  closed 2026-11-29 (`audit --alloc` reports zero direct-libc sites); the
+  trait, size classes and the stack-promoted view ship; the 1M-key map row and
+  the two-OS startup gate have the dated rows above. Still owed and named, not
+  dropped: a used niche (Task 1 Step 2, the backend has no ABI-safe niche
+  encoding), real runtime size classes (the report's `size_class` is a display
+  bucket and there is no sized free), and the three feature rows' 1.3x budget
+  (recorded below with a remedy each). What shipped is recorded in the plan's
+  closing notes and the dated rows; no owed item is silently dropped.
 
 ## Plan obligations deferred with exceptions (2026-11-26)
 
@@ -937,13 +972,16 @@ Every checkbox in the active plans now has a closing note naming its condition.
 The following groups remain unimplemented and are tracked in those plans, not
 dropped:
 
-- Phase 11A: the 1M-key map row, three-feature re-measurement, two-OS startup
-  gate, and real runtime size classes (the report's `size_class` is a display
-  bucket, not the allocator's own). Every fresh-string constructor now has an
-  `*_into` twin, so a short result allocates nothing (closed 2026-12-01);
-  closure captures already use by-value environment payloads, and the checker
-  refuses a string map value. Recursion-depth accounting ships as `E1202`, and
-  the allocator-interface audit closed 2026-11-29.
+- Phase 11A: real runtime size classes (the report's `size_class` is a display
+  bucket, not the allocator's own) and a used niche (no ABI-safe encoding), plus
+  the three feature rows' 1.3x budget (`map_array` is 1.27x on Linux but
+  `debug_format` is 1.22x/1.46x and `map_scan` 1.96x/2.11x; the ratios are
+  recorded so the gap is visible, not re-argued). Everything else closed: every
+  fresh-string constructor has an `*_into` twin so a short result allocates
+  nothing (2026-12-01); closure captures use by-value environment payloads and
+  the checker refuses a string map value; recursion-depth accounting ships as
+  `E1202`; the allocator-interface audit closed 2026-11-29; the 1M-key map row
+  and the two-OS startup gate have dated rows above (2026-12-03).
 - Aggregate ownership (a language-soundness item, not a phase row): a struct,
   object or enum field of an owned handle (`*mut T`, `*T`, `Mutex`, `Channel`,
   `Task`, or an `Option`/`Result`/fixed array/tuple that contains one) is

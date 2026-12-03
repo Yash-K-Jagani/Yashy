@@ -147,6 +147,11 @@ static void yashy_trace_flush(void) {
  * section. */
 void yashy_str_release(yashy_str *s);
 
+/* The startup accounting marks, defined in `startup.c`. They record a
+ * timestamp only when `YASHY_STARTUP=1`; an ordinary run pays one branch. */
+void yashy_startup_mark_init(void);
+void yashy_startup_mark_args(void);
+
 /* Thread-local storage, which the runtime uses wherever a `static` would
  * otherwise be shared mutable state:
  *
@@ -224,6 +229,9 @@ void yashy_runtime_init(void) {
     if (getenv("YASHY_RC_FILE") != NULL) {
         atexit(yashy_rc_flush);
     }
+    /* Phase 11A's startup row: the init stage ends here, before the scheduler
+     * loop or user code can run. The mark is a no-op unless YASHY_STARTUP=1. */
+    yashy_startup_mark_init();
 }
 
 /* The observability sink: one JSON object per line on stderr, with a
@@ -2635,6 +2643,9 @@ void yashy_args_init(int argc, char **argv) {
     }
     yashy_argc = argc;
     yashy_argv = argv;
+    /* The last runtime work before `main`. A recursive `main` returns above,
+     * so the mark is not overwritten with a second, later stage. */
+    yashy_startup_mark_args();
 }
 
 /* Fills `out` with owned strings for `argv[1..argc]`. A failed push releases

@@ -2680,6 +2680,7 @@ fn run_as(args: &[String], mode: RunMode) -> ExitCode {
     let mut after_separator = false;
     let mut debug = false;
     let mut deterministic = false;
+    let mut startup = false;
     let mut sandbox = false;
     let mut json = false;
     let mut allow_read: Vec<PathBuf> = Vec::new();
@@ -2713,6 +2714,7 @@ fn run_as(args: &[String], mode: RunMode) -> ExitCode {
                 debug = true;
             }
             "--deterministic" => deterministic = true,
+            "--startup" => startup = true,
             "--sandbox" => sandbox = true,
             "--json" => json = true,
             "--allow-read" | "--allow-write" => {
@@ -2858,6 +2860,12 @@ fn run_as(args: &[String], mode: RunMode) -> ExitCode {
             "YASHY_DETERMINISTIC_SEED".to_string(),
             "1700000000000".to_string(),
         ));
+    }
+    if startup {
+        // The runtime measures its own entry work and prints the breakdown to
+        // stderr after the program exits. The flag only turns the report on;
+        // the timestamps come from the runtime, not from this process.
+        child_env.push(("YASHY_STARTUP".to_string(), "1".to_string()));
     }
     if debug {
         // The debugger workflow is a generated command file, not a live

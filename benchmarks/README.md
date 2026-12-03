@@ -17,6 +17,23 @@ one allocation) and `baselines/sso-byvalue-linux.bench` (by-value construction,
 no allocation for a short result); the human and JSON renderings both report
 the comparison median.
 
+Two phase 11A rows live in their own per-OS baselines and are asserted by Rust
+tests rather than by `ci.ps1`:
+
+- `baselines/startup-<os>.bench` - `cargo test -p yashy-driver --test startup`
+  builds `examples/hello`, requires under 2 ms of runtime startup measured by
+  `yashyc run --startup`, checks that the stages add up to the total, and fails
+  on more than 10% over `hello_startup_ms` or `hello_binary_bytes`.
+- `baselines/features-<os>.bench` - `cargo test -p yashy-driver --test feature_rows`
+  interleaves `map_array`, `debug_format` and `map_scan` with their Rust
+  references, compares the printed answer before believing either time, and
+  fails on a ratio or a Yashy run more than 20% past the recorded row (the
+  `runtime` percent in `thresholds.bench`).
+
+Both re-record with `-- --ignored record_baseline` on the host being measured;
+the Yashy times are the minimum of seven interleaved runs, because noise only
+adds time.
+
 Everything is reproducible from the repository root after
 `cargo build --release --workspace`:
 
