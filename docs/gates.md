@@ -795,6 +795,14 @@ claimed green here.
   work-stealing pool that hands each worker a contiguous *range* (no per-element
   channel hop) is the remaining fix and is carried forward; closes when the
   scaling row is flat-or-better at 2/4/8 workers. The row is recorded, not lost.
+  *Update 2026-12-03:* the range pool is blocked by the ownership rules rather
+  than by an unmeasured optimization. A pool's shared state is a `*mut`, `[]T`
+  or `Map` (each linear); an array cannot hold a linear element ("an array of
+  `Channel[int]` is not supported yet"); and `thread_spawn` refuses a linear
+  argument, including one hidden inside a struct (`crates/yashy-sema/tests/
+  threads.rs`). Without aggregate ownership the per-element channel hop is the
+  only shape the checker accepts, so the pool stays an exception until that
+  lands.
 
 - **Non-blocking channel receive and timeout case** — **closed 2026-11-26.**
   The channel exposes `yashy_chan_try_recv` (runtime, codegen and
@@ -876,6 +884,37 @@ claimed green here.
   path the checker allows (`a map value must be a number or bool for now`), so
   the pointer stride is unreachable rather than a wrong-value path. Windows and
   the 1M-key map row stay external.
+  *Update 2026-12-03:* running the whole `e2e` suite found the places where a
+  string value still crossed into the C pointer ABI unchanged. `yashy_panic`
+  and the comparison-assert message were fixed with `strings::stage_str`;
+  `eprint` (`yashy_print_line_stderr`) and the string slice search
+  (`yashy_slice_index_of_string`) now stage too, because `gen_lowered_call`
+  decides "string pointer" from `string_pointer_abi` — every `yashy_*` symbol
+  except the program's own `yashy_fn_*` functions — instead of the
+  `yashy_str_` prefix; and `map_contains_key` now boxes a `string` key like
+  `insert`/`get`/`remove` do. The declared C boundary had the same hole: a
+  declared `string` parameter/return was spelled `%yashy_str` by value, so
+  `env`, `crypto`, `fs` and `io` read a header out of a pointer. `ffi::c_type`
+  and `gen_ffi_call` now stage/load the header and `gen_extern_decl` spells the
+  pointer; `* const u8` keeps its NUL-terminated copy. `crates/yashy-stdlib/
+  native/sync_shim.c` was rebuilt on SRW locks (Windows) and pthreads instead of
+  C11 `<threads.h>`, which the mingw sysroot lacks, so `sync.ya` links on both
+  OSes. One find was not a string issue: `print`'s text and newline were two
+  stdio calls, so `arc.ya`'s three worker lines could share a newline; the
+  runtime now holds the stream lock across both writes and
+  `crates/yashy-runtime/tests/print.rs` proves 800 concurrent lines stay intact.
+  The gate then exposed a performance bug in the same by-value string ABI:
+  `yashy_str_append_into` (the form generated code calls for `s = s + piece`)
+  delegated to `concat_into`, so every append copied the whole string. A 1 MiB
+  `text.hex_encode` took over 109 s and `crypto.ya` over 20 min; the function
+  now delegates to the in-place `yashy_str_append` and the probe and
+  `crypto.ya` run in 0.43 s and 1.1 s. `crates/yashy-runtime/tests/strings.rs`
+  pins the allocation count for 10,000 appends. The `map_contains_key` fix also
+  corrected `Set.insert`: the `set.ya` golden had pinned `len 3` for a set built
+  from `2, 3, 2`, which was the broken `contains_key` admitting the duplicate;
+  it now records the documented `len 2`. All of these were invalid IR, an access
+  violation, interleaved bytes, a quadratic copy or a wrong value, and the full
+  `e2e` suite is the regression proof.
 
 - **Remaining Phase 11A tasks** — **owed as of 2026-11-26**, tracked in
   `docs/superpowers/plans/2026-11-15-phase-11a-representation.md`: a used niche
@@ -905,6 +944,17 @@ dropped:
   closure captures already use by-value environment payloads, and the checker
   refuses a string map value. Recursion-depth accounting ships as `E1202`, and
   the allocator-interface audit closed 2026-11-29.
+- Aggregate ownership (a language-soundness item, not a phase row): a struct,
+  object or enum field of an owned handle (`*mut T`, `*T`, `Mutex`, `Channel`,
+  `Task`, or an `Option`/`Result`/fixed array/tuple that contains one) is
+  refused at the declaration (2026-12-03), because the aggregate is copied by
+  value with no destructor and two copies would free one handle; an `int`
+  handle is the supported spelling. `thread_spawn` also looks through an
+  aggregate, so a struct that hides an array or pointer cannot cross a thread
+  boundary. An array or map field is still a non-owning header by design
+  (`docs/tutorial/04-structs.md`), so copying that header and freeing through
+  both copies is not caught; closing it needs aggregate ownership with
+  borrow-by-default receivers and field-level moves.
 - Phase 11B: LLVM pass-level vector IR assertions, loop-check hoisting,
   interleaved two-OS benchmark rows, bounds/SROA/GVN/loop passes, PGO profile,
   ThinLTO/BOLT, per-module incremental link, distributed cache, opt-report v2.
