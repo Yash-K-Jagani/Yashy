@@ -47,7 +47,8 @@ use yashy_runtime::{
     ALLOC_INTERFACE_C_SOURCE, ALLOC_INTERFACE_SOURCE_NAME, EXECUTOR_C_SOURCE,
     EXECUTOR_SOURCE_NAME, GRAPHEME_DATA_HEADER, GRAPHEME_DATA_HEADER_PATH, HASHMAP_C_SOURCE,
     HASHMAP_SOURCE_NAME, NET_C_SOURCE, NET_SOURCE_NAME, PLATFORM_C_SOURCE, PLATFORM_SOURCE_NAME,
-    RUNTIME_C_SOURCE, RUNTIME_HEADER, RUNTIME_HEADER_NAME, RUNTIME_SOURCE_NAME, UNICODE_DATA_HEADER,
+    RUNTIME_C_SOURCE, RUNTIME_HEADER, RUNTIME_HEADER_NAME, RUNTIME_SOURCE_NAME, SCHED_C_SOURCE,
+    SCHED_HEADER, SCHED_HEADER_NAME, SCHED_SOURCE_NAME, UNICODE_DATA_HEADER,
     UNICODE_DATA_HEADER_PATH, ZONE_DATA_HEADER, ZONE_DATA_HEADER_PATH,
 };
 use yashy_sema::{check_program_with, CheckOptions, HirItem, HirProgram};
@@ -56,13 +57,14 @@ use yashy_verify::{verify, VerifyOptions, VerifyReport};
 /// The runtime's translation units, in link order. The write-to-disk step, the
 /// object cache and the fallback link line all read this one list, so a source
 /// cannot be compiled on one path and forgotten on another.
-const RUNTIME_SOURCE_NAMES: [&str; 6] = [
+const RUNTIME_SOURCE_NAMES: [&str; 7] = [
     RUNTIME_SOURCE_NAME,
     HASHMAP_SOURCE_NAME,
     ALLOC_INTERFACE_SOURCE_NAME,
     EXECUTOR_SOURCE_NAME,
     NET_SOURCE_NAME,
     PLATFORM_SOURCE_NAME,
+    SCHED_SOURCE_NAME,
 ];
 
 use crate::modules;
@@ -622,7 +624,9 @@ pub(crate) fn runtime_cache_key(tool: &Path, triple: &str, opt: OptLevel, pic: b
     fnv1a(&mut state, EXECUTOR_C_SOURCE.as_bytes());
     fnv1a(&mut state, NET_C_SOURCE.as_bytes());
     fnv1a(&mut state, PLATFORM_C_SOURCE.as_bytes());
+    fnv1a(&mut state, SCHED_C_SOURCE.as_bytes());
     fnv1a(&mut state, RUNTIME_HEADER.as_bytes());
+    fnv1a(&mut state, SCHED_HEADER.as_bytes());
     // The Unicode tables are compiled into the runtime object too, so a table
     // change has to invalidate it rather than leave a stale object behind.
     fnv1a(&mut state, GRAPHEME_DATA_HEADER.as_bytes());
@@ -774,6 +778,7 @@ fn cache_extras(options: &BuildOptions) -> Vec<(&'static str, String)> {
         EXECUTOR_C_SOURCE,
         NET_C_SOURCE,
         PLATFORM_C_SOURCE,
+        SCHED_C_SOURCE,
         GRAPHEME_DATA_HEADER,
         UNICODE_DATA_HEADER,
         ZONE_DATA_HEADER,
@@ -2198,6 +2203,7 @@ pub fn compile_hir_timed(
     let executor_source = runtime_dir.join(EXECUTOR_SOURCE_NAME);
     let net_source = runtime_dir.join(NET_SOURCE_NAME);
     let platform_source = runtime_dir.join(PLATFORM_SOURCE_NAME);
+    let sched_source = runtime_dir.join(SCHED_SOURCE_NAME);
     ensure_dir(&runtime_dir, entry_name)?;
     write_or_report(&runtime_source, RUNTIME_C_SOURCE.as_bytes(), entry_name)?;
     write_or_report(&hashmap_source, HASHMAP_C_SOURCE.as_bytes(), entry_name)?;
@@ -2209,9 +2215,15 @@ pub fn compile_hir_timed(
     write_or_report(&executor_source, EXECUTOR_C_SOURCE.as_bytes(), entry_name)?;
     write_or_report(&net_source, NET_C_SOURCE.as_bytes(), entry_name)?;
     write_or_report(&platform_source, PLATFORM_C_SOURCE.as_bytes(), entry_name)?;
+    write_or_report(&sched_source, SCHED_C_SOURCE.as_bytes(), entry_name)?;
     write_or_report(
         &runtime_dir.join(RUNTIME_HEADER_NAME),
         RUNTIME_HEADER.as_bytes(),
+        entry_name,
+    )?;
+    write_or_report(
+        &runtime_dir.join(SCHED_HEADER_NAME),
+        SCHED_HEADER.as_bytes(),
         entry_name,
     )?;
     // `runtime.c` includes the Unicode tables at `src/grapheme_data.h`, so the
@@ -2311,6 +2323,7 @@ pub fn compile_hir_timed(
                 (&executor_source, "executor"),
                 (&net_source, "net"),
                 (&platform_source, "platform"),
+                (&sched_source, "sched"),
             ] {
                 objects.push(cached_runtime_object(
                     &cache_dir,

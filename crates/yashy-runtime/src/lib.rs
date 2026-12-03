@@ -86,6 +86,15 @@ pub const NET_C_SOURCE: &str = include_str!("net.c");
 /// process spawn. A separate translation unit like `net.c`.
 pub const PLATFORM_C_SOURCE: &str = include_str!("platform.c");
 
+/// The deterministic cooperative scheduler (phase 10, Task 6): single-threaded
+/// fibers with a recorded wake order and a virtual clock, used when
+/// `YASHY_DETERMINISTIC=1`. A separate translation unit like `net.c`.
+pub const SCHED_C_SOURCE: &str = include_str!("sched.c");
+
+/// The scheduler's header, embedded so the driver writes it beside `sched.c`;
+/// `runtime.c` includes it by its short name.
+pub const SCHED_HEADER: &str = include_str!("../include/yashy_sched.h");
+
 /// The untracked half of the allocation interface: the only translation unit
 /// that calls libc's allocator. Every other runtime source goes through
 /// `yashy_alloc`/`yashy_free` (program-owned blocks) or `yashy_os_*` (C-local
@@ -146,6 +155,12 @@ pub const NET_SOURCE_NAME: &str = "net.c";
 
 /// The platform source's file name, used when the driver writes it to disk.
 pub const PLATFORM_SOURCE_NAME: &str = "platform.c";
+
+/// The scheduler source's file name, used when the driver writes it to disk.
+pub const SCHED_SOURCE_NAME: &str = "sched.c";
+
+/// The scheduler header's file name, written beside `sched.c`.
+pub const SCHED_HEADER_NAME: &str = "yashy_sched.h";
 
 // The IR says `i64`. If a target ever gave `long long` a different width, the
 // generated IR and the compiled runtime would disagree silently, so refuse to

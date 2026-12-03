@@ -8,6 +8,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/executor.c");
     println!("cargo:rerun-if-changed=src/net.c");
     println!("cargo:rerun-if-changed=src/platform.c");
+    println!("cargo:rerun-if-changed=src/sched.c");
     println!("cargo:rerun-if-changed=include/yashy_runtime.h");
     println!("cargo:rerun-if-changed=src/alloc_interface.c");
     println!("cargo:rerun-if-changed=src/grapheme_data.h");
@@ -43,6 +44,7 @@ fn main() {
         .file("src/executor.c")
         .file("src/net.c")
         .file("src/platform.c")
+        .file("src/sched.c")
         .include("include")
         .warnings(true)
         .compile("yashy_runtime");

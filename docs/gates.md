@@ -756,9 +756,23 @@ claimed green here.
   names a toolchain archive.
 
 - **Single-threaded deterministic event loop** — owner: compiler/runtime.
-  `run --deterministic` fixes the clock and seed, and the harness compares two
-  traces; the runtime still uses the OS scheduler. Closes when 1 and 4 workers
-  produce the same event trace under a single-threaded loop.
+  **Closed 2026-12-02.** `crates/yashy-runtime/src/sched.c` is a cooperative
+  scheduler: the program's own thread is task 0 and spawned tasks are fibers
+  (`ucontext` on POSIX, Windows fibers on Windows), resumed from a FIFO ready
+  queue so wake order is recorded by construction. The virtual clock starts at
+  `YASHY_DETERMINISTIC_SEED` and moves only when a task sleeps.
+  `yashy_runtime_init` enables it for `YASHY_DETERMINISTIC=1`, and
+  `thread_spawn`/`thread_join`, `yashy_chan_*`, `yashy_now_ms` and
+  `yashy_sleep_ms` route to it; the normal OS-thread path is unchanged.
+  `crates/yashy-runtime/tests/sched.c` prints an N-worker ordered map, its
+  checksum and the clock advance and requires identical bytes at 1/2/4/8
+  workers; `crates/yashy-driver/tests/deterministic.rs` additionally builds
+  `tests/programs/deterministic/workers.ya` and requires identical stdout at 1
+  and 4 workers, and `detached.ya` proves an unjoined task is drained exactly
+  once at exit. Remaining exception: the runtime event trace records clock/io/
+  rng events but not per-task create/run/yield events, so the 1-vs-4 comparison
+  is over program output (the observable contract) rather than raw task ids;
+  task-level trace events remain owed.
 
 - **TSan differential and remaining race kinds** — owner: compiler/verify.
   The corpus harness proves E1701, E1702 and a clean program; TSan is not

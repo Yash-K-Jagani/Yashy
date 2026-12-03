@@ -1,0 +1,11 @@
+// A worker that main never joins. In deterministic mode the run loop drains it
+// at process exit, so main's line comes first and the worker's line exactly
+// once after it.
+fn worker(int id) {
+    print(id);
+}
+
+fn main() {
+    thread_spawn(worker, 1);
+    print("main");
+}

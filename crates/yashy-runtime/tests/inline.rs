@@ -54,6 +54,7 @@ fn build_inline_program() -> PathBuf {
         root.join("src").join("alloc_interface.c"),
         root.join("src").join("executor.c"),
         root.join("src").join("platform.c"),
+        root.join("src").join("sched.c"),
     ];
 
     let compiler = cc::Build::new().cargo_metadata(false).get_compiler();
@@ -73,7 +74,10 @@ fn build_inline_program() -> PathBuf {
         command.arg(format!("-I{}", include.display()));
         command.args(&sources);
         command.arg("-o").arg(&executable);
-        if !cfg!(windows) {
+        if cfg!(windows) {
+            // platform.c's entropy uses BCryptGenRandom via bcrypt.dll.
+            command.arg("-lbcrypt");
+        } else {
             command.arg("-lm");
         }
     }

@@ -5,6 +5,7 @@
 #endif
 
 #include "yashy_runtime.h"
+#include "yashy_sched.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -196,10 +197,30 @@ static void yashy_stdout_binary(void) {
  * a leak test cannot tell "everything came back" from "the report never ran". */
 static void yashy_leak_arm(void);
 
+/* Drain any task still runnable when the program exits. */
+static void yashy_sched_exit(void) {
+    yashy_sched_run();
+}
+
 void yashy_runtime_init(void) {
     yashy_stdout_binary();
     yashy_sample_configure();
     yashy_leak_arm();
+    /* Opt-in deterministic mode: one thread, cooperative tasks and a virtual
+     * clock. Normal runs keep the OS scheduler. */
+    const char *deterministic = getenv("YASHY_DETERMINISTIC");
+    if (deterministic != NULL && deterministic[0] == '1') {
+        const char *seed = getenv("YASHY_DETERMINISTIC_SEED");
+        long long base = seed != NULL && seed[0] != '\0' ? atoll(seed) : 1700000000000LL;
+        yashy_sched_init(base);
+        if (yashy_sched_active()) {
+            /* Main drives the loop only while it blocks, so a program that
+             * returns without joining its tasks would otherwise drop them.
+             * `yashy_sched_run` stops on a genuine deadlock, so this cannot
+             * hang on a detached task that no one can wake. */
+            (void)atexit(yashy_sched_exit);
+        }
+    }
     if (getenv("YASHY_RC_FILE") != NULL) {
         atexit(yashy_rc_flush);
     }
@@ -2857,6 +2878,11 @@ long long yashy_now_ms(void) {
     if (!yashy_capability_has("clock")) {
         yashy_capability_deny("clock");
     }
+    /* In deterministic mode the virtual clock is the only clock a program
+     * sees; it starts at the seed and moves only when a task sleeps. */
+    if (yashy_sched_active()) {
+        return yashy_sched_now_ms();
+    }
     /* The clock is a capability: `--deterministic` fixes it to the same seed
      * the entropy source and the log sink use. A reader is named in
      * `yashyc trace --events` so a program that looks at the clock can be
@@ -2892,6 +2918,10 @@ long long yashy_now_ms(void) {
  * `Sleep` call into chunks. */
 void yashy_sleep_ms(long long ms) {
     if (ms <= 0) {
+        return;
+    }
+    if (yashy_sched_active()) {
+        yashy_sched_sleep(ms);
         return;
     }
 #if defined(_WIN32)
@@ -3890,6 +3920,9 @@ int yashy_thread_spawn(yashy_thread_entry entry, const void *arg, long long arg_
     if (entry == NULL) {
         return 0;
     }
+    if (yashy_sched_active()) {
+        return yashy_sched_spawn(entry, arg, arg_size);
+    }
 
     /* The caller's frame may be gone before the thread is scheduled, so the
      * argument is copied now. A null argument or a zero size means "no
@@ -3971,6 +4004,9 @@ int yashy_thread_join(int handle) {
     if (handle <= 0) {
         return 1;
     }
+    if (yashy_sched_active()) {
+        return yashy_sched_join(handle);
+    }
     long long index = (long long)handle - 1;
 
     yashy_os_lock_acquire(&yashy_thread_slots_lock);
@@ -4018,6 +4054,8 @@ int yashy_thread_join(int handle) {
  */
 
 struct yashy_chan {
+    sched_chan *sched; /* non-NULL in deterministic mode; then the OS fields
+                        * below are unused */
     yashy_os_lock lock;
     yashy_os_cond not_empty;
     yashy_os_cond not_full;
@@ -4037,6 +4075,21 @@ yashy_chan *yashy_chan_new(long long capacity) {
     if (chan == NULL) {
         return NULL;
     }
+    if (yashy_sched_active()) {
+        chan->sched = yashy_sched_chan_new(capacity);
+        if (chan->sched == NULL) {
+            yashy_os_free(chan);
+            return NULL;
+        }
+        chan->capacity = capacity;
+        chan->slot_size = 0;
+        chan->slots = NULL;
+        chan->head = 0;
+        chan->count = 0;
+        chan->closed = 0;
+        return chan;
+    }
+    chan->sched = NULL;
     if (!yashy_os_lock_init(&chan->lock)) {
         yashy_os_free(chan);
         return NULL;
@@ -4084,6 +4137,9 @@ char yashy_chan_send(yashy_chan *chan, const void *item, long long size) {
     if (chan == NULL || item == NULL || size <= 0) {
         return 0;
     }
+    if (chan->sched != NULL) {
+        return yashy_sched_chan_send(chan->sched, item, size);
+    }
 
     yashy_os_lock_acquire(&chan->lock);
     while (chan->count == chan->capacity && !chan->closed) {
@@ -4109,6 +4165,9 @@ char yashy_chan_send(yashy_chan *chan, const void *item, long long size) {
 char yashy_chan_recv(yashy_chan *chan, void *out_item, long long size) {
     if (chan == NULL || out_item == NULL || size <= 0) {
         return 0;
+    }
+    if (chan->sched != NULL) {
+        return yashy_sched_chan_recv(chan->sched, out_item, size);
     }
 
     yashy_os_lock_acquire(&chan->lock);
@@ -4142,6 +4201,9 @@ char yashy_chan_try_recv(yashy_chan *chan, void *out_item, long long size) {
     if (chan == NULL || out_item == NULL || size <= 0) {
         return 0;
     }
+    if (chan->sched != NULL) {
+        return yashy_sched_chan_try_recv(chan->sched, out_item, size);
+    }
 
     yashy_os_lock_acquire(&chan->lock);
     if (chan->count == 0) {
@@ -4165,6 +4227,10 @@ void yashy_chan_close(yashy_chan *chan) {
     if (chan == NULL) {
         return;
     }
+    if (chan->sched != NULL) {
+        yashy_sched_chan_close(chan->sched);
+        return;
+    }
     yashy_os_lock_acquire(&chan->lock);
     chan->closed = 1;
     yashy_os_cond_broadcast(&chan->not_empty);
@@ -4174,6 +4240,11 @@ void yashy_chan_close(yashy_chan *chan) {
 
 void yashy_chan_free(yashy_chan *chan) {
     if (chan == NULL) {
+        return;
+    }
+    if (chan->sched != NULL) {
+        yashy_sched_chan_free(chan->sched);
+        yashy_os_free(chan);
         return;
     }
     yashy_os_cond_destroy(&chan->not_full);

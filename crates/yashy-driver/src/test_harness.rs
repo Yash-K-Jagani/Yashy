@@ -22,8 +22,8 @@ use yashy_runtime::{
     EXECUTOR_C_SOURCE, EXECUTOR_SOURCE_NAME, GRAPHEME_DATA_HEADER, GRAPHEME_DATA_HEADER_PATH,
     HASHMAP_C_SOURCE, HASHMAP_SOURCE_NAME, NET_C_SOURCE, NET_SOURCE_NAME, PLATFORM_C_SOURCE,
     PLATFORM_SOURCE_NAME, RUNTIME_C_SOURCE, RUNTIME_HEADER, RUNTIME_HEADER_NAME,
-    RUNTIME_SOURCE_NAME, UNICODE_DATA_HEADER, UNICODE_DATA_HEADER_PATH, ZONE_DATA_HEADER,
-    ZONE_DATA_HEADER_PATH,
+    RUNTIME_SOURCE_NAME, SCHED_C_SOURCE, SCHED_HEADER, SCHED_HEADER_NAME, SCHED_SOURCE_NAME,
+    UNICODE_DATA_HEADER, UNICODE_DATA_HEADER_PATH, ZONE_DATA_HEADER, ZONE_DATA_HEADER_PATH,
 };
 
 /// Markers the harness prints around each test invocation.
@@ -780,12 +780,13 @@ fn link_harness(
     let mut runtime_inputs: Vec<PathBuf> = Vec::new();
     if let Some(cache_dir) = crate::pipeline::runtime_cache_dir() {
         let key = crate::pipeline::runtime_cache_key(&toolchain.llc, target, *opt, false);
-        let sources: [(&str, &str); 5] = [
+        let sources: [(&str, &str); 6] = [
             (RUNTIME_SOURCE_NAME, "runtime"),
             (HASHMAP_SOURCE_NAME, "hashmap"),
             (EXECUTOR_SOURCE_NAME, "executor"),
             (NET_SOURCE_NAME, "net"),
             (PLATFORM_SOURCE_NAME, "platform"),
+            (SCHED_SOURCE_NAME, "sched"),
         ];
         let mut complete = true;
         for (name, stem) in sources {
@@ -830,6 +831,7 @@ fn link_harness(
             EXECUTOR_SOURCE_NAME,
             NET_SOURCE_NAME,
             PLATFORM_SOURCE_NAME,
+            SCHED_SOURCE_NAME,
         ] {
             inputs.push(runtime_dir.join(name).to_string_lossy().into_owned());
         }
@@ -1142,7 +1144,9 @@ fn write_runtime_sources(dir: &Path) -> std::io::Result<PathBuf> {
     fs::write(dir.join(EXECUTOR_SOURCE_NAME), EXECUTOR_C_SOURCE.as_bytes())?;
     fs::write(dir.join(NET_SOURCE_NAME), NET_C_SOURCE.as_bytes())?;
     fs::write(dir.join(PLATFORM_SOURCE_NAME), PLATFORM_C_SOURCE.as_bytes())?;
+    fs::write(dir.join(SCHED_SOURCE_NAME), SCHED_C_SOURCE.as_bytes())?;
     fs::write(dir.join(RUNTIME_HEADER_NAME), RUNTIME_HEADER.as_bytes())?;
+    fs::write(dir.join(SCHED_HEADER_NAME), SCHED_HEADER.as_bytes())?;
     fs::write(
         dir.join(GRAPHEME_DATA_HEADER_PATH),
         GRAPHEME_DATA_HEADER.as_bytes(),

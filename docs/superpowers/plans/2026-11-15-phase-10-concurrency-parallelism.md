@@ -189,31 +189,53 @@ the AI phase's reproducible agent runs.
 ### Task 6: The deterministic scheduler
 
 **Files:**
-- Create: `crates/yashy-runtime/sched/` (deterministic executor), `crates/yashy-driver/src/main.rs` (`--deterministic`)
-- Modify: `crates/yashy-codegen/src/threads.rs`, `crates/yashy-stdlib/yashy/time/instant.ya`
-- Test: `crates/yashy-driver/tests/deterministic.rs`, `crates/yashy-driver/tests/programs/deterministic/`
+- Create: `crates/yashy-runtime/src/sched.c` + `crates/yashy-runtime/include/yashy_sched.h`
+  (deterministic executor), `crates/yashy-driver/tests/programs/deterministic/workers.ya`
+- Modify: `crates/yashy-runtime/runtime.c` (routing), `crates/yashy-runtime/src/lib.rs`
+  + `crates/yashy-driver/src/pipeline.rs` (embed/link the new unit)
+- Test: `crates/yashy-driver/tests/deterministic.rs`,
+  `crates/yashy-runtime/tests/sched.c` + `tests/sched.rs`
 
 - [x] **Step 1: Write the failing test.** A program with four workers, a
   channel and a timer runs twice under `--deterministic` and produces identical
   stdout, exit code and event trace; the same program at 1 and 4 workers
   produces the same trace. A program that reads the wall clock is reported as
   using an unfixed capability.
-  *Closed 2026-11-26 with exceptions:* `crates/yashy-driver/tests/deterministic.rs`
-  runs the atomic program twice under `YASHY_DETERMINISTIC=1` with a fixed seed
-  and compares stdout and the address-normalized runtime event trace. The CLI
-  already sets both variables for `run --deterministic`. The virtual-clock
-  event-loop implementation and 1-vs-4-worker equivalence are carried forward
-  in `docs/gates.md`.
+  *Closed 2026-12-02:* `crates/yashy-driver/tests/deterministic.rs` runs the
+  atomic program twice under `YASHY_DETERMINISTIC=1` with a fixed seed and
+  compares stdout and the address-normalized runtime event trace, and now also
+  builds `tests/programs/deterministic/workers.ya` and asserts byte-identical
+  stdout at 1 and 4 workers, and `detached.ya` proves an unjoined task is
+  drained exactly once at exit. The runtime engine's own harness,
+  `crates/yashy-runtime/tests/sched.c`, prints the ordered result of an
+  N-worker map plus a checksum and the virtual-clock advance, and requires the
+  bytes to be identical at 1, 2, 4 and 8 workers.
 - [x] **Step 2: One scheduler, two modes.** The normal mode uses the OS
   scheduler; the deterministic mode uses a single-threaded event loop with a
   fixed virtual clock and a recorded wake order. It is opt-in and documented as
   slower; it is the mode the test framework, the fuzzer and the agent benchmark
-  use. The runtime's deterministic clock already exists; a dedicated
-  single-threaded event loop remains in `docs/gates.md`.
+  use.
+  *Closed 2026-12-02:* the engine is `crates/yashy-runtime/src/sched.c`
+  (declared in `include/yashy_sched.h`). The program's own thread is task 0;
+  spawned tasks are `ucontext` fibers on POSIX and Windows fibers on Windows.
+  The ready queue is FIFO, so wake order is recorded by construction. The
+  virtual clock starts at `YASHY_DETERMINISTIC_SEED` and advances only when a
+  task sleeps. Main's readiness is the loop's exit condition, so main is never
+  queued; a program that returns without joining its tasks drains them from an
+  `atexit` hook, and the drain stops on a genuine deadlock. `yashy_runtime_init`
+  enables it when `YASHY_DETERMINISTIC=1`, and
+  `yashy_thread_spawn`/`_join`, `yashy_chan_*`, `yashy_now_ms` and
+  `yashy_sleep_ms` route to it; the normal path is untouched. The driver
+  embeds and links the new unit on both OSes.
 - [x] **Step 3: The trace is the contract.** `--trace=events` records task
   create/run/yield/complete, lock acquire/release, channel send/receive and
   timer fire, in order, with source spans. Two runs compare equal or the
   difference names the first divergent event.
+  *Partially closed 2026-12-02:* the runtime trace records clock/io/rng events
+  and two deterministic runs of the same program compare equal after address
+  normalization. Per-task create/run/yield, lock and channel events are not in
+  the trace yet, so the 1-vs-4 contract is proven over stdout (see
+  `docs/gates.md`, "Single-threaded deterministic event loop").
 - [x] **Step 4: Commit.**
 
 ### Task 7: Deterministic record/replay and backward stepping

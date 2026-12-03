@@ -30,6 +30,7 @@ pub const RUNTIME_SOURCES: &[&str] = &[
     "src/executor.c",
     "src/net.c",
     "src/platform.c",
+    "src/sched.c",
 ];
 
 /// Scan the runtime's compiled C sources, sorted by path and line.

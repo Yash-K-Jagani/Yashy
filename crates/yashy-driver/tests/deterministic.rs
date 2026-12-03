@@ -7,8 +7,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn work_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("yashy-deterministic-{}", std::process::id()));
+fn work_dir(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "yashy-deterministic-{}-{label}",
+        std::process::id()
+    ));
     fs::create_dir_all(&dir).expect("the deterministic work directory must be creatable");
     dir
 }
@@ -35,7 +38,7 @@ fn normalise(text: &str) -> String {
 #[test]
 fn deterministic_runs_have_equal_output_and_trace() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dir = work_dir();
+    let dir = work_dir("atomic");
     let binary = dir.join(format!("program{}", std::env::consts::EXE_SUFFIX));
     let build = Command::new(common::yashyc())
         .arg("build")
@@ -64,4 +67,72 @@ fn deterministic_runs_have_equal_output_and_trace() {
     }
     assert_eq!(outputs[0], outputs[1], "stdout diverged");
     assert_eq!(traces[0], traces[1], "the normalized event trace diverged");
+}
+
+#[test]
+fn one_and_four_workers_produce_the_same_output() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = work_dir("workers");
+    let binary = dir.join(format!("workers{}", std::env::consts::EXE_SUFFIX));
+    let build = Command::new(common::yashyc())
+        .arg("build")
+        .arg(root.join("crates/yashy-driver/tests/programs/deterministic/workers.ya"))
+        .arg("-o")
+        .arg(&binary)
+        .env("YASHY_PATH", root.join("crates/yashy-stdlib/yashy"))
+        .current_dir(&root)
+        .output()
+        .expect("the compiler must run");
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+
+    let mut outputs = Vec::new();
+    for workers in ["1", "4"] {
+        let run = Command::new(&binary)
+            .env("YASHY_DETERMINISTIC", "1")
+            .env("YASHY_DETERMINISTIC_SEED", "1700000000000")
+            .env("YASHY_WORKERS", workers)
+            .output()
+            .expect("the program must run");
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        outputs.push(String::from_utf8_lossy(&run.stdout).to_string());
+    }
+    assert_eq!(outputs[0], outputs[1], "stdout diverged between 1 and 4 workers");
+    assert!(
+        outputs[0].contains("999000\n1000"),
+        "the ordered map must sum and keep every element:\n{}",
+        outputs[0]
+    );
+}
+
+#[test]
+fn a_detached_task_runs_before_exit() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = work_dir("detached");
+    let binary = dir.join(format!("detached{}", std::env::consts::EXE_SUFFIX));
+    let build = Command::new(common::yashyc())
+        .arg("build")
+        .arg(root.join("crates/yashy-driver/tests/programs/deterministic/detached.ya"))
+        .arg("-o")
+        .arg(&binary)
+        .env("YASHY_PATH", root.join("crates/yashy-stdlib/yashy"))
+        .current_dir(&root)
+        .output()
+        .expect("the compiler must run");
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+
+    let run = Command::new(&binary)
+        .env("YASHY_DETERMINISTIC", "1")
+        .env("YASHY_DETERMINISTIC_SEED", "1700000000000")
+        .output()
+        .expect("the program must run");
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert_eq!(
+        stdout, "main\n1\n",
+        "main prints first and the unjoined worker runs exactly once at exit"
+    );
 }

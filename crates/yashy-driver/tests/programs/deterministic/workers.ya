@@ -1,0 +1,53 @@
+// Ordered parallel map whose worker count comes from YASHY_WORKERS, so the
+// deterministic harness can compare one worker against four. The printed
+// values are a pure function of the input: the parallel iterator restores
+// input order, so the same bytes come out at every worker count.
+import par_iter;
+
+fn twice(int value) -> int {
+    return value * 2;
+}
+
+fn main() {
+    const workers = switch getenv("YASHY_WORKERS") {
+        case Some(text) {
+            switch text.parse_i64() {
+                case Some(number) {
+                    number
+                }
+                case None {
+                    1
+                }
+            }
+        }
+        case None {
+            1
+        }
+    };
+
+    let values = []int {};
+    let index = 0;
+    while index < 1000 {
+        values.push(index);
+        index = index + 1;
+    }
+
+    const mapped = par_iter.map(values, workers, twice);
+    let total = 0;
+    let position = 0;
+    while position < mapped.len() {
+        const slot = mapped[position];
+        const value = switch slot {
+            case Some(number) {
+                number
+            }
+            case None {
+                0
+            }
+        };
+        total = total + value;
+        position = position + 1;
+    }
+    print(total);
+    print(mapped.len());
+}
