@@ -789,7 +789,11 @@ pub fn annotate(ir: &str, hir: &HirProgram, sources: &SourceMap) -> String {
     let string_type = char_pointer + 1;
     let array_subrange = string_type + 1;
     let array_type = array_subrange + 1;
-    let empty_expression = array_type + 1;
+    // The inline buffer is a member too, so it needs its own id after the
+    // array type it points at; reusing the pointer's id makes LLVM reject the
+    // whole module with "Metadata id is already used".
+    let inline_member = array_type + 1;
+    let empty_expression = inline_member + 1;
     // Every `llvm.dbg.declare` needs a location: LLVM's record form carries one
     // and a record with a null location is discarded, taking the whole
     // function's variable list with it. A function's own first line is the
@@ -1048,8 +1052,9 @@ pub fn annotate(ir: &str, hir: &HirProgram, sources: &SourceMap) -> String {
         char_base = basic_base + 3
     ));
     out.push(format!(
-        "!{} = !DIDerivedType(tag: DW_TAG_member, name: inline_bytes, scope: !{}, file: !4, baseType: !{}, size: 192, offset: 256)",
-        string_member + 4,
+        "!{} = !DIDerivedType(tag: DW_TAG_member, name: {}, scope: !{}, file: !4, baseType: !{}, size: 192, offset: 256)",
+        inline_member,
+        llvm_string("inline_bytes"),
         string_type,
         array_type
     ));
@@ -1060,7 +1065,7 @@ pub fn annotate(ir: &str, hir: &HirProgram, sources: &SourceMap) -> String {
         string_member + 1,
         string_member + 2,
         string_member + 3,
-        string_member + 4
+        inline_member
     ));
     out.push(format!("!{empty_expression} = !DIExpression()"));
     for (index, function) in functions.iter().enumerate() {
@@ -1339,8 +1344,9 @@ mod tests {
             "the printer reads `data`: {annotated}"
         );
         assert!(
-            annotated.contains("name: inline_bytes") && annotated.contains("count: 24"),
-            "the LLDB summary reads inline bytes from the header: {annotated}"
+            annotated.contains("name: \"inline_bytes\"") && annotated.contains("count: 24"),
+            "the LLDB summary reads inline bytes from the header, and every metadata \
+             string is quoted: {annotated}"
         );
         assert!(
             !annotated.contains("DW_OP_deref"),
@@ -1359,7 +1365,27 @@ mod tests {
             .lines()
             .find(|line| line.contains("llvm.dbg.declare(metadata ptr %slot0"))
             .expect("the declare call");
-        assert!(declare.contains(&format!("metadata !{id})")), "{annotated}");
+        assert!(
+            declare.contains(&format!("metadata !{id})")),
+            "{annotated}"
+        );
+
+        // Every row that defines a metadata node must use a fresh id. A member
+        // that reuses the pointer type's id makes clang reject the module with
+        // "Metadata id is already used", which no unit test of the text alone
+        // would notice.
+        let mut seen = std::collections::HashSet::new();
+        for line in annotated.lines().filter(|line| line.starts_with('!')) {
+            let id = line
+                .trim_start_matches('!')
+                .split(' ')
+                .next()
+                .expect("a metadata id");
+            assert!(
+                seen.insert(id.to_string()),
+                "metadata id !{id} is defined twice:\n{annotated}"
+            );
+        }
     }
 
     #[test]

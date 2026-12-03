@@ -200,6 +200,46 @@ pub fn find_tool(name: &str, clang: &Path, env_name: &str) -> Option<PathBuf> {
     None
 }
 
+/// The profile runtime `clang` instruments with, if this installation ships
+/// one for `target`.
+///
+/// `llvm-cov` and `llvm-profdata` are not enough: the instrumented link needs
+/// `clang_rt.profile`, and a distribution that leaves it out (the LLVM Windows
+/// installers do) fails at link time with a path no Yashy source mentions.
+/// Asking clang for the file is the same lookup the link performs, so this
+/// answers exactly whether coverage can run.
+pub fn profile_runtime(clang: &Path, target: &str) -> Option<PathBuf> {
+    let arch = target.split('-').next()?;
+    let candidates = if target.contains("msvc") {
+        vec![format!("clang_rt.profile-{arch}.lib")]
+    } else if target.contains("apple") {
+        vec![format!("libclang_rt.profile_{arch}.a")]
+    } else {
+        vec![format!("libclang_rt.profile-{arch}.a")]
+    };
+    for name in candidates {
+        let output = Command::new(clang)
+            .arg(format!("--target={target}"))
+            .arg(format!("-print-file-name={name}"))
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+        if path.is_absolute() && path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Whether a machine can produce a coverage report for `target`: both LLVM
+/// report tools and the profile runtime the instrumented objects link against.
+pub fn available(toolchain: &crate::toolchain::Toolchain, target: &str) -> bool {
+    find_tool("llvm-profdata", &toolchain.llc, "YASHY_LLVM_PROFDATA").is_some()
+        && find_tool("llvm-cov", &toolchain.llc, "YASHY_LLVM_COV").is_some()
+        && profile_runtime(&toolchain.llc, target).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

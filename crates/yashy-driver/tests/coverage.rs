@@ -10,9 +10,7 @@ fn coverage_tools_available() -> bool {
     let Ok(toolchain) = yashy_driver::toolchain::detect() else {
         return false;
     };
-    yashy_driver::coverage::find_tool("llvm-profdata", &toolchain.llc, "YASHY_LLVM_PROFDATA")
-        .is_some()
-        && yashy_driver::coverage::find_tool("llvm-cov", &toolchain.llc, "YASHY_LLVM_COV").is_some()
+    yashy_driver::coverage::available(&toolchain, yashy_codegen::host_target_triple())
 }
 
 #[test]

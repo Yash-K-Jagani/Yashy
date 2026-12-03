@@ -8772,6 +8772,15 @@ fn coverage_cmd(args: &[String]) -> ExitCode {
         eprintln!("error: `llvm-cov` is needed for coverage; set YASHY_LLVM_COV or install LLVM");
         return exit_code(EXIT_USAGE);
     };
+    if coverage::profile_runtime(&toolchain.llc, host_target_triple()).is_none() {
+        eprintln!(
+            "error: this clang cannot find its profile runtime (`clang_rt.profile`), which \
+             instrumented programs link against; install the LLVM profile runtime for {} or \
+             set YASHY_LLC to a clang that has it",
+            host_target_triple(),
+        );
+        return exit_code(EXIT_USAGE);
+    }
 
     let dir = temp_run_dir();
     if let Err(error) = fs::create_dir_all(&dir) {

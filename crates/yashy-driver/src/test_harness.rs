@@ -19,11 +19,12 @@ use crate::pipeline::{
 };
 use crate::toolchain::Toolchain;
 use yashy_runtime::{
-    EXECUTOR_C_SOURCE, EXECUTOR_SOURCE_NAME, GRAPHEME_DATA_HEADER, GRAPHEME_DATA_HEADER_PATH,
-    HASHMAP_C_SOURCE, HASHMAP_SOURCE_NAME, NET_C_SOURCE, NET_SOURCE_NAME, PLATFORM_C_SOURCE,
-    PLATFORM_SOURCE_NAME, RUNTIME_C_SOURCE, RUNTIME_HEADER, RUNTIME_HEADER_NAME,
-    RUNTIME_SOURCE_NAME, SCHED_C_SOURCE, SCHED_HEADER, SCHED_HEADER_NAME, SCHED_SOURCE_NAME,
-    UNICODE_DATA_HEADER, UNICODE_DATA_HEADER_PATH, ZONE_DATA_HEADER, ZONE_DATA_HEADER_PATH,
+    ALLOC_INTERFACE_C_SOURCE, ALLOC_INTERFACE_SOURCE_NAME, EXECUTOR_C_SOURCE, EXECUTOR_SOURCE_NAME,
+    GRAPHEME_DATA_HEADER, GRAPHEME_DATA_HEADER_PATH, HASHMAP_C_SOURCE, HASHMAP_SOURCE_NAME,
+    NET_C_SOURCE, NET_SOURCE_NAME, PLATFORM_C_SOURCE, PLATFORM_SOURCE_NAME, RUNTIME_C_SOURCE,
+    RUNTIME_HEADER, RUNTIME_HEADER_NAME, RUNTIME_SOURCE_NAME, SCHED_C_SOURCE, SCHED_HEADER,
+    SCHED_HEADER_NAME, SCHED_SOURCE_NAME, UNICODE_DATA_HEADER, UNICODE_DATA_HEADER_PATH,
+    ZONE_DATA_HEADER, ZONE_DATA_HEADER_PATH,
 };
 
 /// Markers the harness prints around each test invocation.
@@ -726,8 +727,11 @@ fn link_harness(
     timings: &mut Vec<TimingRow>,
 ) -> Result<PathBuf, Vec<Diagnostic>> {
     let harness_src = tmp_dir.join("harness.c");
-    let mut src =
-        String::from("#include <stdio.h>\nextern void yashy_args_init(int argc, char** argv);\n");
+    let mut src = String::from(
+        "#include <stdio.h>\n\
+         extern void yashy_args_init(int argc, char** argv);\n\
+         extern void yashy_runtime_init(void);\n",
+    );
     for (entry, _) in entries {
         src.push_str(&format!(
             "extern int {}(int argc, char** argv);\n",
@@ -735,7 +739,7 @@ fn link_harness(
         ));
     }
     src.push_str(
-        "int main(int argc, char** argv) {\n    yashy_args_init(argc, argv);\n    int any_failed = 0;\n",
+        "int main(int argc, char** argv) {\n    yashy_runtime_init();\n    yashy_args_init(argc, argv);\n    int any_failed = 0;\n",
     );
     for (index, (entry, _)) in entries.iter().enumerate() {
         let name = c_string(&entry.name);
@@ -780,9 +784,10 @@ fn link_harness(
     let mut runtime_inputs: Vec<PathBuf> = Vec::new();
     if let Some(cache_dir) = crate::pipeline::runtime_cache_dir() {
         let key = crate::pipeline::runtime_cache_key(&toolchain.llc, target, *opt, false);
-        let sources: [(&str, &str); 6] = [
+        let sources: [(&str, &str); 7] = [
             (RUNTIME_SOURCE_NAME, "runtime"),
             (HASHMAP_SOURCE_NAME, "hashmap"),
+            (ALLOC_INTERFACE_SOURCE_NAME, "alloc"),
             (EXECUTOR_SOURCE_NAME, "executor"),
             (NET_SOURCE_NAME, "net"),
             (PLATFORM_SOURCE_NAME, "platform"),
@@ -828,6 +833,7 @@ fn link_harness(
         for name in [
             RUNTIME_SOURCE_NAME,
             HASHMAP_SOURCE_NAME,
+            ALLOC_INTERFACE_SOURCE_NAME,
             EXECUTOR_SOURCE_NAME,
             NET_SOURCE_NAME,
             PLATFORM_SOURCE_NAME,
@@ -1141,6 +1147,10 @@ fn write_runtime_sources(dir: &Path) -> std::io::Result<PathBuf> {
     fs::create_dir_all(dir.join("src"))?;
     fs::write(dir.join(RUNTIME_SOURCE_NAME), RUNTIME_C_SOURCE.as_bytes())?;
     fs::write(dir.join(HASHMAP_SOURCE_NAME), HASHMAP_C_SOURCE.as_bytes())?;
+    fs::write(
+        dir.join(ALLOC_INTERFACE_SOURCE_NAME),
+        ALLOC_INTERFACE_C_SOURCE.as_bytes(),
+    )?;
     fs::write(dir.join(EXECUTOR_SOURCE_NAME), EXECUTOR_C_SOURCE.as_bytes())?;
     fs::write(dir.join(NET_SOURCE_NAME), NET_C_SOURCE.as_bytes())?;
     fs::write(dir.join(PLATFORM_SOURCE_NAME), PLATFORM_C_SOURCE.as_bytes())?;
