@@ -295,6 +295,19 @@ static void yashy_trace_io(void) {
 #endif
 }
 
+/* A whole line is written under one stream lock. `print` joins its arguments
+ * and appends the newline in a single `yashy_print_line_str` call, but stdio
+ * locks per call: without this, one thread's `fputc('\n')` can land between
+ * another thread's text and its newline. The lock count is per thread and
+ * recursive, so the `fwrite`/`fputc` inside it re-enter safely. */
+#if defined(_WIN32)
+#define yashy_lock_stream(stream) _lock_file(stream)
+#define yashy_unlock_stream(stream) _unlock_file(stream)
+#else
+#define yashy_lock_stream(stream) flockfile(stream)
+#define yashy_unlock_stream(stream) funlockfile(stream)
+#endif
+
 void yashy_print_str(const yashy_str *s) {
     if (s == NULL) {
         return;
@@ -310,8 +323,10 @@ void yashy_print_line_str(const yashy_str *s) {
     }
     yashy_trace_io();
     yashy_stdout_binary();
+    yashy_lock_stream(stdout);
     fwrite(yashy_str_data(s), 1, (size_t)yashy_str_len(s), stdout);
     fputc('\n', stdout);
+    yashy_unlock_stream(stdout);
 }
 
 void yashy_print_line_stderr(const yashy_str *s) {
@@ -319,9 +334,11 @@ void yashy_print_line_stderr(const yashy_str *s) {
         return;
     }
     yashy_trace_io();
+    yashy_lock_stream(stderr);
     fwrite(yashy_str_data(s), 1, (size_t)yashy_str_len(s), stderr);
     fputc('\n', stderr);
     fflush(stderr);
+    yashy_unlock_stream(stderr);
 }
 
 /* Writes the decimal digits straight into a stack buffer and hands them to
@@ -342,12 +359,14 @@ void yashy_print_i64(long long value) {
         magnitude /= 10ULL;
     } while (magnitude != 0);
     yashy_stdout_binary();
+    yashy_lock_stream(stdout);
     if (value < 0) {
         fputc('-', stdout);
     }
     while (count > 0) {
         fputc(digits[--count], stdout);
     }
+    yashy_unlock_stream(stdout);
 }
 
 void yashy_print_f64(double value) {
@@ -1189,6 +1208,54 @@ yashy_str *yashy_str_concat(const yashy_str *a, const yashy_str *b) {
     return out;
 }
 
+/* Grow `a` to hold `a` followed by `b`, in place, when `a` is uniquely owned.
+ * Returns the (possibly reallocated) header, or NULL when a fresh copy is
+ * needed. It never releases `a`, and it refuses `a == b`: those bytes have to
+ * be copied out before the buffer moves, so the caller handles that case. */
+static yashy_str *yashy_str_append_in_place(yashy_str *a, const yashy_str *b) {
+    if (a == NULL || a == b || yashy_str_refcount_of(a) != 1) {
+        return NULL;
+    }
+    size_t len_a = (size_t)yashy_str_len_of(a);
+    size_t len_b = b == NULL ? 0 : (size_t)yashy_str_len_of(b);
+    size_t total = len_a + len_b;
+    if ((size_t)yashy_str_cap_of(a) < total) {
+        size_t new_cap = total + total / 2 + 16;
+        char *data;
+        if (yashy_str_is_inline(a)) {
+            /* The inline bytes are part of the header, so they cannot be
+             * reallocated; move them into a block of their own instead. */
+            char *block = (char *)yashy_os_malloc(sizeof(long long) + new_cap + 1);
+            if (block != NULL && len_a > 0) {
+                memcpy(block + sizeof(long long), yashy_str_data(a), len_a);
+            }
+            if (block != NULL) {
+                *(long long *)block = 1;
+            }
+            data = block == NULL ? NULL : block + sizeof(long long);
+        } else {
+            char *block = (char *)yashy_os_realloc(
+                (char *)a->data - sizeof(long long),
+                sizeof(long long) + new_cap + 1
+            );
+            data = block == NULL ? NULL : block + sizeof(long long);
+        }
+        if (data != NULL) {
+            a->data = data;
+            a->cap = (long long)new_cap;
+        }
+    }
+    if ((size_t)yashy_str_cap_of(a) < total) {
+        return NULL;
+    }
+    if (len_b > 0 && b != NULL) {
+        memcpy(yashy_str_data(a) + len_a, yashy_str_data(b), len_b);
+    }
+    a->len = (long long)total;
+    yashy_str_data(a)[total] = '\0';
+    return a;
+}
+
 /* Appends `b` to `a` in place when `a` is uniquely owned and has room;
  * otherwise builds a new string and releases the old reference.
  *
@@ -1215,41 +1282,9 @@ yashy_str *yashy_str_append(yashy_str *a, const yashy_str *b) {
         return out;
     }
 
-    if (a != NULL && yashy_str_refcount_of(a) == 1) {
-        if ((size_t)yashy_str_cap_of(a) < total) {
-            size_t new_cap = total + total / 2 + 16;
-            char *data;
-            if (yashy_str_is_inline(a)) {
-                /* The inline bytes are part of the header, so they cannot be
-                 * reallocated; move them into a block of their own instead. */
-                char *block = (char *)yashy_os_malloc(sizeof(long long) + new_cap + 1);
-                if (block != NULL && len_a > 0) {
-                    memcpy(block + sizeof(long long), yashy_str_data(a), len_a);
-                }
-                if (block != NULL) {
-                    *(long long *)block = 1;
-                }
-                data = block == NULL ? NULL : block + sizeof(long long);
-            } else {
-                char *block = (char *)yashy_os_realloc(
-                    (char *)a->data - sizeof(long long),
-                    sizeof(long long) + new_cap + 1
-                );
-                data = block == NULL ? NULL : block + sizeof(long long);
-            }
-            if (data != NULL) {
-                a->data = data;
-                a->cap = (long long)new_cap;
-            }
-        }
-        if ((size_t)yashy_str_cap_of(a) >= total) {
-            if (len_b > 0 && b != NULL) {
-                memcpy(yashy_str_data(a) + len_a, yashy_str_data(b), len_b);
-            }
-            a->len = (long long)total;
-            yashy_str_data(a)[total] = '\0';
-            return a;
-        }
+    yashy_str *grown = yashy_str_append_in_place(a, b);
+    if (grown != NULL) {
+        return grown;
     }
 
     yashy_str *out = yashy_str_new(NULL, total);
@@ -1827,10 +1862,24 @@ void yashy_str_concat_into(yashy_str *out, const yashy_str *a, const yashy_str *
 }
 
 void yashy_str_append_into(yashy_str *out, const yashy_str *a, const yashy_str *b) {
-    /* The by-value operand is a copy, so growing it in place would not be
-     * visible to the caller's slot. Build the result, then drop the left
-     * operand's reference: the old pointer entry point took that ownership.
-     * The bytes are already copied, so a shared buffer cannot be read here. */
+    /* `a` is a by-value copy of the caller's header, but its buffer is the
+     * caller's buffer. Growing that buffer in place is still valid: the caller
+     * stores `out` back into the slot that held `a`, so the updated header
+     * replaces the stale one. The operand is stack storage, so the fallbacks
+     * release it with the value variant; the pointer variant would free the
+     * caller's slot. Falling back to a copy for every append made
+     * `s = s + piece` quadratic, which a 1 MiB `hex_encode` showed as minutes
+     * of copying. */
+    if (a != NULL && a == b) {
+        yashy_str_concat_into(out, a, b);
+        yashy_str_release_value((yashy_str *)a);
+        return;
+    }
+    yashy_str *grown = yashy_str_append_in_place((yashy_str *)a, b);
+    if (grown != NULL) {
+        *out = *grown;
+        return;
+    }
     yashy_str_concat_into(out, a, b);
     yashy_str_release_value((yashy_str *)a);
 }

@@ -534,6 +534,14 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
+    /// The by-value form of [`yashy_str_append`]: writes the result into `out`
+    /// and consumes the caller's reference to `a`. Generated code uses this
+    /// shape, so it must keep the in-place growth; a copy per call makes
+    /// `s = s + piece` quadratic.
+    pub fn yashy_str_append_into(out: *mut YashyStr, a: *const YashyStr, b: *const YashyStr);
+}
+
+unsafe extern "C" {
     /// The bytes in `[start, end)` as a fresh owned string. The range is
     /// clamped; an inverted range is empty and null is empty.
     pub fn yashy_str_slice(s: *const YashyStr, start: c_longlong, end: c_longlong)

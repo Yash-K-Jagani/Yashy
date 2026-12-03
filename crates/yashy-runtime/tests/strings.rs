@@ -97,6 +97,32 @@ fn append_extends_an_owned_string() {
 }
 
 #[test]
+fn append_into_grows_in_place_instead_of_copying_each_time() {
+    // `s = s + piece` lowers to the by-value `_into` form. When that form
+    // copied on every call it was quadratic: a 1 MiB hex encode took minutes.
+    // A uniquely owned string must grow its buffer, so 10,000 appends allocate
+    // only when the capacity doubles, not once per append.
+    unsafe {
+        let piece = Static::new("ab");
+        let mut current: YashyStr = std::mem::zeroed();
+        let before = yashy_runtime::yashy_live_allocations_now();
+        for _ in 0..10_000 {
+            let mut next: YashyStr = std::mem::zeroed();
+            yashy_runtime::yashy_str_append_into(&mut next, &current, piece.ptr());
+            current = next;
+        }
+        let after = yashy_runtime::yashy_live_allocations_now();
+        assert_eq!(read(&current).len(), 2 * 10_000);
+        assert!(
+            after - before < 100,
+            "append_into allocated {} strings over 10,000 appends; it must grow in place",
+            after - before
+        );
+        yashy_runtime::yashy_str_release_value(&mut current);
+    }
+}
+
+#[test]
 fn append_accepts_the_same_string_twice() {
     // `s = s + s` names one string on both sides. Growing the buffer can move
     // its bytes, so the runtime must copy the second half out before it grows.

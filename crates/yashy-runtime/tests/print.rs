@@ -36,6 +36,10 @@ fn literal(text: &'static CStr) -> YashyStr {
 /// are there, not stop at the first zero.
 static EMBEDDED_NUL: &[u8] = b"a\0b";
 
+/// A long line, printed from several threads by the `line_race` case. `len`
+/// exceeds the inline capacity, so `data` points at these bytes.
+static RACY_LINE: [u8; 64] = [b'x'; 64];
+
 /// The body of a C function in `runtime.c`, between its opening and closing
 /// braces. Balanced-brace counting is enough for this file's style: it has no
 /// braces inside comments or string literals in the region this is used on.
@@ -107,6 +111,29 @@ fn emit(case: &str) {
             }
             "f64_exact" => yashy_runtime::yashy_print_f64(3.5 as c_double),
             "f64_round_trip" => yashy_runtime::yashy_print_f64(0.1 as c_double),
+            "line_race" => {
+                // `print` lowers to one `yashy_print_line_str` call per line.
+                // The runtime has to hold the stream lock across the text and
+                // its newline, or two threads' calls interleave.
+                let mut threads = Vec::new();
+                for _ in 0..8 {
+                    threads.push(std::thread::spawn(|| {
+                        let value = YashyStr {
+                            refcount: -1,
+                            len: RACY_LINE.len() as i64,
+                            cap: RACY_LINE.len() as i64,
+                            data: RACY_LINE.as_ptr() as *mut c_char,
+                            inline_bytes: [0; 24],
+                        };
+                        for _ in 0..100 {
+                            yashy_runtime::yashy_print_line_str(&value);
+                        }
+                    }));
+                }
+                for thread in threads {
+                    thread.join().expect("a printing thread panicked");
+                }
+            }
             other => eprintln!("unknown case {other}"),
         }
     }
@@ -160,8 +187,33 @@ fn check_all() -> Result<(), String> {
     )?;
 
     check_print_i64_does_not_format_or_allocate()?;
+    check_line_writes_are_atomic()?;
 
     println!("runtime print helpers: all cases produced the expected bytes");
+    Ok(())
+}
+
+/// Eight threads print 100 lines each. A line is 64 bytes and one newline; if
+/// the newline were written after the stream lock was dropped, a line would be
+/// shared between two threads and the bytes would not split evenly.
+fn check_line_writes_are_atomic() -> Result<(), String> {
+    let out = capture("line_race")?;
+    let per_line = RACY_LINE.len() + 1;
+    let wanted_len = 8 * 100 * per_line;
+    if out.len() != wanted_len {
+        return Err(format!(
+            "800 lines of {per_line} bytes should be {wanted_len} bytes, got {}",
+            out.len()
+        ));
+    }
+    for line in out.chunks(per_line) {
+        if line[..RACY_LINE.len()] != RACY_LINE || line[RACY_LINE.len()] != b'\n' {
+            return Err(format!(
+                "a line was written out of order: {:?}",
+                String::from_utf8_lossy(line)
+            ));
+        }
+    }
     Ok(())
 }
 
