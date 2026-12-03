@@ -8,11 +8,10 @@ use std::process::Command;
 #[test]
 fn db_interface_program_runs_without_leaks() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let paths = format!(
-        "{}:{}",
-        root.join("crates/yashy-stdlib/yashy").display(),
-        root.join("packages/db/src").display()
-    );
+    let paths = common::search_path(&[
+        root.join("crates/yashy-stdlib/yashy"),
+        root.join("packages/db/src"),
+    ]);
     let dir = common::work_dir("db-interface");
     let binary = dir.join(format!("dbinterface{}", std::env::consts::EXE_SUFFIX));
     let build = Command::new(common::yashyc())

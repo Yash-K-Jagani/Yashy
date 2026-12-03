@@ -90,6 +90,37 @@ pub fn exe(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
+/// Join module search roots with this platform's `YASHY_PATH` separator.
+///
+/// A test that builds `"a:b"` by hand works on Unix and fails on Windows, where
+/// the separator is `;` and a drive letter is itself a colon. `join_paths` uses
+/// the host separator and quotes an entry that needs it.
+pub fn search_path(roots: &[PathBuf]) -> std::ffi::OsString {
+    std::env::join_paths(roots).expect("module search roots must be valid paths")
+}
+
+/// A Python 3 launcher this host actually starts.
+///
+/// Windows ships a `python3.exe` app-execution alias that exits immediately when
+/// Python is not installed from the Store, so asking for `python` after it is
+/// the difference between a fixture starting and a connect timeout.
+pub fn python() -> &'static str {
+    static PYTHON: OnceLock<&'static str> = OnceLock::new();
+    PYTHON.get_or_init(|| {
+        for name in ["python3", "python"] {
+            let works = Command::new(name)
+                .arg("--version")
+                .output()
+                .map(|out| out.status.success())
+                .unwrap_or(false);
+            if works {
+                return name;
+            }
+        }
+        panic!("a Python 3 interpreter is needed for this fixture");
+    })
+}
+
 /// Start a program, stepping around a host that refuses to start it.
 ///
 /// `start` receives the path to try and does whatever the caller needs from a

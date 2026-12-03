@@ -50,7 +50,17 @@ fn coverage_sarif_has_a_result_per_uncovered_line() {
         .current_dir(&root)
         .output()
         .expect("the yashyc CLI must run");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // `llvm-profdata` can exist while the clang in use has no profile runtime to
+    // link an instrumented program against (a GNU-target Windows clang is the
+    // common case). That is a host gap, not a coverage bug, so it is a SKIP for
+    // the same reason a missing tool is: the CI template reports it and carries
+    // on. The `--pgo` test uses the same signal.
+    if !output.status.success() && stderr.contains("profile runtime") {
+        eprintln!("SKIP coverage SARIF: this clang cannot link the profile runtime");
+        return;
+    }
+    assert!(output.status.success(), "{stderr}");
     let sarif = String::from_utf8_lossy(&output.stdout);
     assert!(sarif.contains("2.1.0"), "unexpected SARIF: {sarif}");
     assert!(sarif.contains("COVERAGE-1"), "unexpected SARIF: {sarif}");

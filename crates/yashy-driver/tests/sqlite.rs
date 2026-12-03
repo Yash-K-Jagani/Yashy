@@ -10,11 +10,10 @@ use std::process::Command;
 #[test]
 fn sqlite_crud_program_runs_without_leaks() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let paths = format!(
-        "{}:{}",
-        root.join("crates/yashy-stdlib/yashy").display(),
-        root.join("packages/sqlite/src").display()
-    );
+    let paths = common::search_path(&[
+        root.join("crates/yashy-stdlib/yashy"),
+        root.join("packages/sqlite/src"),
+    ]);
     let dir = common::work_dir("sqlite-crud");
     let binary = dir.join(format!("sqlite{}", std::env::consts::EXE_SUFFIX));
     let build = Command::new(common::yashyc())

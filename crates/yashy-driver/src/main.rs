@@ -1149,6 +1149,11 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
             default_output(&input)
         }
     });
+    let output = if static_library {
+        output
+    } else {
+        linked_output(output, target, if shared { "dll" } else { "exe" })
+    };
     let opt = resolve_opt(command, release, opt);
     let options = BuildOptions {
         shared,
@@ -6979,6 +6984,23 @@ fn default_output(input: &Path) -> PathBuf {
     let output = input.with_file_name(stem);
     if cfg!(windows) {
         output.with_extension("exe")
+    } else {
+        output
+    }
+}
+
+/// The path the linker actually writes for a linked artifact on `target`.
+///
+/// A Windows linker appends the default suffix when `-o` names a file with no
+/// extension, so `-o modules` produces `modules.exe` and `-o demo` under
+/// `--emit=cdylib` produces a DLL. Naming that path here keeps the binary
+/// cache, the unverified sidecar and the diagnostics talking about the file
+/// that exists; `-o modules.bin` still means exactly `modules.bin`, because a
+/// path with an extension is taken literally. A `--emit=staticlib` output is
+/// never passed through this: the archiver writes the exact path it is given.
+fn linked_output(output: PathBuf, target: &str, extension: &str) -> PathBuf {
+    if target.contains("windows") && output.extension().is_none() {
+        output.with_extension(extension)
     } else {
         output
     }

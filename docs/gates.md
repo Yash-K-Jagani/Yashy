@@ -966,6 +966,43 @@ claimed green here.
   (recorded below with a remedy each). What shipped is recorded in the plan's
   closing notes and the dated rows; no owed item is silently dropped.
 
+### Phase 11B — Code generation
+
+- **Inliner, checks and report** — **verified 2026-12-03.** `cargo test -p
+  yashy-driver --test opt --test opt_report --test inline_cross_module` is
+  green (5, 8 and 7 tests): the inliner policy is one table with a report row
+  per decision, there is no source-level `inline`, and the verifier's proved
+  spans are the only checks `faults.rs` deletes.
+- **PGO, ThinLTO and reproducibility** — **verified 2026-12-03.** `--test
+  lto_pgo` passes 6/6 and `--test reproducible` 4/4 on Windows. The release
+  recipe is `-O2` + ThinLTO, with `--pgo` opt-in and every component
+  switchable off. The PGO row skips the training round when the clang in use
+  has no `clang_rt.profile`, and the coverage SARIF test now uses the same
+  signal: this host has `llvm-profdata` but a GNU-target clang without the
+  runtime, so `cargo test --workspace` is green with that skip rather than red.
+- **Per-module incremental link** — **verified 2026-12-03.** `--test
+  incremental` passes 4/4: a cold ten-module build compiles ten objects, a
+  one-function edit rebuilds one and reuses nine, and a no-change build reuses
+  the linked binary with no `modules` row. Windows exposed a latent bug here:
+  the linker writes `modules.exe` for `-o modules`, but the binary-cache copy
+  named `modules` and silently failed, so every no-change build relinked. The
+  driver now resolves the extensionless output once (`linked_output`) and uses
+  that path for the cache, the unverified sidecar and the messages.
+- **No-regression gate** — **2026-12-03.** `cargo test --workspace` is green on
+  Windows. Three host-only problems had to be fixed first: the binary-cache
+  `.exe` name above, coverage skipping a clang without `clang_rt.profile`, and
+  ten package harnesses that joined `YASHY_PATH` with `":"` and spawned the
+  Microsoft Store `python3` alias. They now use `common::search_path` (host
+  separator) and `common::python()` (probes `python3`, then `python`). A stale
+  `debug_info` integration assertion still expected `DW_OP_deref` on a string
+  slot; the by-value string ABI (and its unit test) says the slot holds the
+  struct, so the integration test now matches it.
+- **Still owed and named**: LLVM pass-level vector IR assertions, loop-check
+  hoisting, interleaved two-OS benchmark rows for `fib`/`loop`/feature rows,
+  the PGO training corpus and BOLT, bounds/SROA/GVN/loop pass registration, the
+  optional distributed cache (`remote.rs`, `cache_server.rs`, `remote_cache.rs`),
+  and `--opt-report` v2. These stay in the 11B plan and the list below.
+
 ## Plan obligations deferred with exceptions (2026-11-26)
 
 Every checkbox in the active plans now has a closing note naming its condition.
@@ -994,8 +1031,9 @@ dropped:
   both copies is not caught; closing it needs aggregate ownership with
   borrow-by-default receivers and field-level moves.
 - Phase 11B: LLVM pass-level vector IR assertions, loop-check hoisting,
-  interleaved two-OS benchmark rows, bounds/SROA/GVN/loop passes, PGO profile,
-  ThinLTO/BOLT, per-module incremental link, distributed cache, opt-report v2.
+  interleaved two-OS benchmark rows, bounds/SROA/GVN/loop passes, PGO profile
+  corpus, BOLT, distributed cache, opt-report v2. The per-module incremental
+  link now has dated green rows above (2026-12-03).
 - Phase 11C: bundled toolchain archives, object emission without clang, native
   sysroot discovery, ThinLTO without a C driver, sanitizers, installer matrix.
 - Phase 12: WASM/cross targets, JS bridge, bindgen, C++ interop, SIMD, dlopen,

@@ -5,11 +5,10 @@ mod common;
 use std::process::Command;
 
 fn build_and_run(root: &std::path::Path, source: &str, name: &str, expected: &str) {
-    let paths = format!(
-        "{}:{}",
-        root.join("crates/yashy-stdlib/yashy").display(),
-        root.join("packages/db/src").display()
-    );
+    let paths = common::search_path(&[
+        root.join("crates/yashy-stdlib/yashy"),
+        root.join("packages/db/src"),
+    ]);
     let dir = common::work_dir(name);
     let binary = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     let build = Command::new(common::yashyc())

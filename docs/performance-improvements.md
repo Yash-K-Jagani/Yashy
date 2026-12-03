@@ -285,6 +285,14 @@ cached`. No measurement of the cold-path delta is claimed here, because the row
 that matters — objects reused per edit — is a contract the incremental test
 pins, not a number that stays put across machines.
 
+**No-change builds.** Editing one function reuses nine objects; editing nothing
+reuses the linked binary as well, and the report is `timing: link 0 ms` with no
+`modules` row. On Windows that path had been silently missing the artifact: the
+linker turns `-o modules` into `modules.exe`, while the cache copy looked for
+`modules` and failed, so every no-change build relinked. The driver now resolves
+the extensionless output once and uses that path for the cache, the sidecar and
+the messages (`docs/cli.md`).
+
 **Where the split is not taken.** A release build (`lto=thin`) needs bitcode from
 every translation unit at once, a `--pgo` build asks the compiler for different
 instrumentation on its two passes, and a `--debug` build annotates one text at a

@@ -19,7 +19,7 @@ fn net_package_sockets_udp_dns_and_deadline() {
         .arg(&source)
         .arg("-o")
         .arg(&binary)
-        .env("YASHY_PATH", format!("{}:{}", stdlib.display(), net_src.display()))
+        .env("YASHY_PATH", common::search_path(&[stdlib, net_src]))
         .current_dir(&root)
         .output()
         .expect("the compiler must run");

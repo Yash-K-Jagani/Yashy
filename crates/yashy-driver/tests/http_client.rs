@@ -40,12 +40,11 @@ fn fixture() -> u16 {
 #[test]
 fn http_limits_program_reports_every_named_breach() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let paths = format!(
-        "{}:{}:{}",
-        root.join("crates/yashy-stdlib/yashy").display(),
-        root.join("packages/net/src").display(),
-        root.join("packages/http/src").display()
-    );
+    let paths = common::search_path(&[
+        root.join("crates/yashy-stdlib/yashy"),
+        root.join("packages/net/src"),
+        root.join("packages/http/src"),
+    ]);
     let dir = common::work_dir("http-limits");
     let binary = dir.join(format!("limits{}", std::env::consts::EXE_SUFFIX));
     let build = Command::new(common::yashyc())
@@ -85,12 +84,11 @@ fn http_limits_program_reports_every_named_breach() {
 fn http_client_get_and_post_against_loopback() {
     let port = fixture();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let paths = format!(
-        "{}:{}:{}",
-        root.join("crates/yashy-stdlib/yashy").display(),
-        root.join("packages/net/src").display(),
-        root.join("packages/http/src").display()
-    );
+    let paths = common::search_path(&[
+        root.join("crates/yashy-stdlib/yashy"),
+        root.join("packages/net/src"),
+        root.join("packages/http/src"),
+    ]);
     let dir = common::work_dir("http-client");
     let binary = dir.join(format!("client{}", std::env::consts::EXE_SUFFIX));
     let build = Command::new(common::yashyc())

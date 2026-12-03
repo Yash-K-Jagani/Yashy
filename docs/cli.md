@@ -769,6 +769,13 @@ the rest unchanged; the sum is always the number of files the build read. A
 no-change build reuses the binary and prints no `modules` line at all, so its
 absence is the cheapest possible report.
 
+On Windows an output path with no extension is the one the linker rewrites: `-o
+modules` produces `modules.exe`, and the same path under `--emit=cdylib`
+produces `modules.dll`. The driver names that file everywhere — the
+binary-cache entry, the unverified sidecar and the messages — so `-o modules`
+and `-o modules.exe` are the same build, while `-o modules.bin` is taken
+literally. A `--emit=staticlib` archive is written to exactly the path given.
+
 The split is only taken where it cannot change what the artifacts say: a
 release build (`lto=thin`), a `--pgo` build and a `--debug` build keep the
 whole-program emission, and a one-file program has nothing to split.

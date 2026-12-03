@@ -141,10 +141,14 @@ fn a_debug_ir_dump_carries_locals_and_types_without_a_toolchain() {
     assert!(!ir.contains("; yashy-loc:"), "a marker survived:\n{ir}");
     assert!(!ir.contains("; yashy-var:"), "a marker survived:\n{ir}");
 
-    // A `string` is described by the runtime header behind its pointer, which
-    // is what the shipped LLDB summary reads.
+    // A `string` is the runtime's `yashy_str` by value: the variable's slot
+    // holds the struct itself, so the expression is empty rather than a
+    // dereference, and the printer reads `data`/`inline_bytes` from the header.
     assert!(ir.contains("name: \"yashy_str\""), "{ir}");
-    assert!(ir.contains("DW_OP_deref"), "{ir}");
+    assert!(
+        !ir.contains("DW_OP_deref"),
+        "a string slot holds the struct itself:\n{ir}"
+    );
     assert!(ir.contains("name: \"data\""), "{ir}");
 
     // Every declared variable carries a location: LLVM's record form drops a

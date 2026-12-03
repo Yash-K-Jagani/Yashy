@@ -11,7 +11,7 @@ fn fixture() -> (u16, std::process::Child) {
     let port = listener.local_addr().expect("fixture address").port();
     drop(listener);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let server = Command::new("python3")
+    let server = Command::new(common::python())
         .arg(root.join("crates/yashy-driver/tests/fixtures/redis_server.py"))
         .arg(port.to_string())
         .spawn()
@@ -24,13 +24,12 @@ fn fixture() -> (u16, std::process::Child) {
 fn redis_session_store_runs_without_leaks() {
     let (port, mut server) = fixture();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let paths = format!(
-        "{}:{}:{}:{}",
-        root.join("crates/yashy-stdlib/yashy").display(),
-        root.join("packages/net/src").display(),
-        root.join("packages/redis/src").display(),
-        root.join("packages/session/src").display()
-    );
+    let paths = common::search_path(&[
+        root.join("crates/yashy-stdlib/yashy"),
+        root.join("packages/net/src"),
+        root.join("packages/redis/src"),
+        root.join("packages/session/src"),
+    ]);
     let dir = common::work_dir("redis-session");
     let binary = dir.join(format!("redissession{}", std::env::consts::EXE_SUFFIX));
     let build = Command::new(common::yashyc())

@@ -267,3 +267,21 @@ binary       41,208 B  (-3.1% vs -O2)
 | PGO/LTO breaks reproducibility | The profile is an input with a hash; a different target is refused; two builds compare |
 | The distributed cache serves a wrong object | Key + checksum verification; a foreign cache is never trusted in CI |
 | Inlining explodes code size | Cost thresholds with a row; binary size is reported; a regression fails |
+
+## Verification (2026-12-03)
+
+The runnable gates were re-run on Windows: `--test opt` (5), `--test
+opt_report` (8), `--test inline_cross_module` (7), `--test lto_pgo` (6),
+`--test reproducible` (4) and `--test incremental` (4) are green, and
+`cargo test --workspace` is green with the coverage SARIF test skipping because
+this host's clang cannot link `clang_rt.profile`. The
+incremental run found a Windows-only gap: `-o modules` makes `modules.exe`,
+while the binary-cache copy looked for `modules`, so a no-change build
+relinked every time. `linked_output` now resolves that path once for the
+cache, the sidecar and the messages; the test's no-change assertion covers it.
+The remaining exceptions above are unchanged and still named in
+`docs/gates.md`. Running the full workspace also fixed ten package harnesses
+that joined `YASHY_PATH` with `":"` (the Windows separator is `;`), two
+Redis fixtures that spawned the Microsoft Store `python3` alias, and a stale
+`debug_info` assertion that predated the by-value string ABI.
+
