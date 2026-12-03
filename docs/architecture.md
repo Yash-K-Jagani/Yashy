@@ -119,6 +119,7 @@ same bytes.
 | `yashy-manifest` | `yashy.toml`, `yashy.lock` | exact pins today |
 | `yashy-stdlib` | Yashy-source modules | documented `pub fn` only |
 | `yashy-driver` | CLI, module graph, toolchain, packages, MCP | the verbs |
+| `yashy-sdk` | the embeddable API over the driver and verifier | one surface, no second compiler |
 | `yashy-fmt` | canonical formatter | idempotent, comment-preserving |
 | `yashy-lsp` | language server | diagnostics, hover, definition, completion, tokens |
 | `yashy-bench` | benchmark rows and comparators | no number, no claim |
@@ -366,8 +367,9 @@ model. 1.0 ships `build`, `run`, `check`, `verify`, `test`, `fmt`, `explain`,
 `update`, `add`, `audit`, `publish`) and `playground`.
 `2.0 adds `watch`, `serve`, `new`, `fix`, `lint`, `coverage`, `task`, `repl`,
 `debug`, `bench`, `fuzz`, `migrate`, `conformance`, `sbom`, `inspect`, `trace`,
-`tokens`, `tree`, `why`, `info`, `outdated`, `vendor`, `remove`,
-`verify-package`, `self-update`, `yank`, `attest` and `verify-attestation` (Phases 2,
+`annotate`, `tokens`, `tree`, `why`, `info`, `outdated`, `vendor`, `remove`,
+`verify-package`, `self-update`, `yank`, `attest`, `advisory` and
+`verify-attestation` (Phases 2,
 3, 9, 13, 14). Most query verbs have a human and a `--json` form; several
 mutating verbs (`publish`, `attest`, `self-update`, `remove`, `vendor`) print a
 human summary only. A schema diff in CI forbids removing a field.
