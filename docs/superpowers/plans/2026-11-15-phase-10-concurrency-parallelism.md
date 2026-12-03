@@ -154,6 +154,14 @@ the AI phase's reproducible agent runs.
   per-element channel traffic and contention dominate. The chunked work-stealing
   pool (contiguous ranges, no per-element channel hop) is carried forward in
   `docs/gates.md`; the row is recorded, not dropped.
+  *Update 2026-12-03:* the range pool is blocked by the ownership rules, not by
+  a missing optimization. A pool needs shared worker state holding `*mut`,
+  `[]T` or `Map` (all linear), an array of linear elements (rejected: "an array
+  of `Channel[int]` is not supported yet"), and `thread_spawn` refuses a linear
+  argument, including one hidden inside an aggregate. Without a borrow checker
+  or an owned aggregate, the per-element channel hop in `par_iter.ya` is the
+  sanctioned shape. The pool is listed as an exception in `docs/gates.md` until
+  aggregate ownership lands.
 - [x] **Step 4: Commit.**
 
 ### Task 5: Race and typestate proofs

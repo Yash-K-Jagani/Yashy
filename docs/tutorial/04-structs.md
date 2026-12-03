@@ -265,6 +265,13 @@ one does not own it, so the array is freed by the binding that made it, and
 the struct's field is a header that points at it. The ownership rules for
 arrays are in chapter 9.
 
+A raw pointer is not a field the language accepts yet: `struct Buf { p: *mut int }`
+is refused, because the struct is copied by value and has no destructor, so two
+copies would free the same block. The supported spelling is an `int` handle,
+which is what the reference-counting and allocator modules use. An
+`Option[*mut T]`, a `Result[*mut T, E]`, or an enum payload of a pointer is
+refused for the same reason.
+
 In practice: a struct of numbers and booleans is copied freely. A struct that
 holds a string owns that string, and every copy of the struct owns it too. A
 struct that holds an array points at an array somebody else owns.

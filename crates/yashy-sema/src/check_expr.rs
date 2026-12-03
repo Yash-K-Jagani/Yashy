@@ -2175,6 +2175,25 @@ impl<'src> Checker<'src> {
         }
     }
 
+    /// Refuse an aggregate field that would copy an owned handle into the
+    /// aggregate while leaving the original alive.
+    ///
+    /// This is the same reason a struct field cannot have a function type: the
+    /// aggregate is copied by value and has no destructor, so two copies would
+    /// release one handle. The workaround is an `int` handle, which is what the
+    /// reference-counting and allocator modules already use.
+    fn forbid_handle_field(&mut self, ty: &Type, span: Span, what: &str) {
+        if owns_handle(&ty.kind) {
+            self.error(
+                span,
+                format!(
+                    "{what} cannot hold `{ty}` yet: the aggregate is copied by value, so two \
+                     copies would free one handle; keep an `int` handle instead"
+                ),
+            );
+        }
+    }
+
     /// Check a whole program. Returns the typed HIR when every item passed.
     pub fn check_program(
         &mut self,
@@ -2807,6 +2826,7 @@ impl<'src> Checker<'src> {
                 if matches!(ty.kind, TypeKind::Func(_, _)) {
                     self.error(field.span, "a struct field cannot have a function type yet");
                 }
+                self.forbid_handle_field(&ty, field.span, "a struct field");
                 field_tys.push((field.name.clone(), ty));
             }
             let field_public: Vec<bool> = scheme.fields.iter().map(|f| f.public).collect();
@@ -2855,6 +2875,7 @@ impl<'src> Checker<'src> {
                             "an enum field cannot have a function type yet",
                         );
                     }
+                    self.forbid_handle_field(&ty, field.span(), "an enum field");
                     field_tys.push(ty.kind);
                 }
                 payloads.push(field_tys);
@@ -3893,6 +3914,7 @@ impl<'src> Checker<'src> {
                     .iter()
                     .map(|f| {
                         let ty = self.resolve_or_report_field(&f.ty, f.span, allow_c);
+                        self.forbid_handle_field(&ty, f.span, "an object field");
                         (f.name.clone(), ty)
                     })
                     .collect();
@@ -4038,6 +4060,7 @@ impl<'src> Checker<'src> {
                         if matches!(ty.kind, TypeKind::Func(_, _)) {
                             self.error(f.span, "a struct field cannot have a function type yet");
                         }
+                        self.forbid_handle_field(&ty, f.span, "a struct field");
                         (f.name.clone(), ty)
                     })
                     .collect();
@@ -4150,6 +4173,7 @@ impl<'src> Checker<'src> {
                                 "an enum field cannot have a function type yet",
                             );
                         }
+                        self.forbid_handle_field(&ty, field.span(), "an enum field");
                         field_tys.push(ty.kind);
                     }
                     payloads.push(field_tys);
@@ -11857,9 +11881,9 @@ impl<'src> Checker<'src> {
                 );
                 return None;
             }
-            if linearity_of(&parameter.kind) == Linearity::Linear
-                && !matches!(parameter.kind, TypeKind::Mutex | TypeKind::Channel(_))
-            {
+            let crosses_threads = !matches!(parameter.kind, TypeKind::Mutex | TypeKind::Channel(_))
+                && owns_linear_member(&parameter.kind, &self.structs, &self.enums);
+            if crosses_threads {
                 self.error(
                     expr_span(&value),
                     format!(
@@ -15983,6 +16007,73 @@ pub fn check_modules_with(
         .unwrap_or(FileId::from_index(0));
     let mut checker = Checker::new(sm, first, options);
     checker.check_modules(modules)
+}
+
+/// Whether a value of this type owns a runtime handle that has to be released
+/// exactly once: an allocation, a C pointer, a lock, a channel or a task.
+///
+/// An aggregate copies its fields by value, so a struct or enum that held one
+/// of these would hand two owners the same handle and the second release would
+/// free it twice. `Slice` and `Map` are deliberately absent: the tutorial
+/// documents an array field as a non-owning header that points at the array
+/// its binding made, so the aggregate itself is still copyable.
+fn owns_handle(ty: &TypeKind) -> bool {
+    match ty {
+        TypeKind::Ptr(_)
+        | TypeKind::CPtr(_)
+        | TypeKind::Mutex
+        | TypeKind::Channel(_)
+        | TypeKind::Task(_) => true,
+        TypeKind::Option(inner) => owns_handle(&inner.kind),
+        TypeKind::Result(ok, err) => owns_handle(&ok.kind) || owns_handle(&err.kind),
+        TypeKind::FixedArray(inner, _) => owns_handle(&inner.kind),
+        TypeKind::Tuple(elements) => elements.iter().any(|element| owns_handle(&element.kind)),
+        _ => false,
+    }
+}
+
+/// Whether a value of this type owns something linear anywhere inside it,
+/// arrays and maps included.
+///
+/// `thread_spawn` copies its arguments into the thread's frame, so an
+/// aggregate that hides an owning member would give the parent and the body
+/// one handle each. The direct check already refuses a top-level `[]T` or
+/// `*mut T`; this one looks through the aggregate that hid it.
+fn owns_linear_member(
+    ty: &TypeKind,
+    structs: &HashMap<String, StructSig>,
+    enums: &HashMap<String, EnumSig>,
+) -> bool {
+    match ty {
+        TypeKind::Ptr(_)
+        | TypeKind::CPtr(_)
+        | TypeKind::Slice(_)
+        | TypeKind::Map(_, _)
+        | TypeKind::Mutex
+        | TypeKind::Channel(_)
+        | TypeKind::Task(_) => true,
+        TypeKind::Option(inner) => owns_linear_member(&inner.kind, structs, enums),
+        TypeKind::Result(ok, err) => {
+            owns_linear_member(&ok.kind, structs, enums)
+                || owns_linear_member(&err.kind, structs, enums)
+        }
+        TypeKind::FixedArray(inner, _) => owns_linear_member(&inner.kind, structs, enums),
+        TypeKind::Tuple(elements) => elements
+            .iter()
+            .any(|element| owns_linear_member(&element.kind, structs, enums)),
+        TypeKind::Struct(name) => structs.get(name).is_some_and(|sig| {
+            sig.fields
+                .iter()
+                .any(|(_, field)| owns_linear_member(&field.kind, structs, enums))
+        }),
+        TypeKind::Enum(name) => enums.get(name).is_some_and(|sig| {
+            sig.payloads
+                .iter()
+                .flatten()
+                .any(|payload| owns_linear_member(payload, structs, enums))
+        }),
+        _ => false,
+    }
 }
 
 /// A primitive type at a synthetic span.

@@ -183,4 +183,35 @@ fn a_linear_container_cannot_cross_a_thread_boundary_yet() {
          fn main() { let []int xs = []int { 1, 2 }; let int h = thread_spawn(work, xs); }",
         "cannot cross a thread boundary",
     );
+    // A struct that wraps the array is not a way around the rule: the thread
+    // would receive a copy of the header while the parent still owns it.
+    assert_rejected(
+        "struct Holder { xs: []int } \
+         fn work(Holder h) { } \
+         fn main() { \
+           const h = Holder { xs: []int { 1, 2 } }; \
+           let int t = thread_spawn(work, h); \
+           thread_join(t); \
+         }",
+        "cannot cross a thread boundary",
+    );
+}
+
+#[test]
+fn an_aggregate_cannot_hide_an_owned_handle() {
+    // The same reason a function value cannot be a field: the aggregate is
+    // copied by value and has no destructor, so a second copy would free the
+    // one handle twice. The supported spelling is an `int` handle.
+    assert_rejected(
+        "struct Buf { p: *mut int } fn main() { }",
+        "a struct field cannot hold `*mut int` yet",
+    );
+    assert_rejected(
+        "struct Maybe { p: Option[*mut int] } fn main() { }",
+        "a struct field cannot hold `Option[*mut int]` yet",
+    );
+    assert_rejected(
+        "enum E { One(*mut int) } fn main() { }",
+        "an enum field cannot hold `*mut int` yet",
+    );
 }

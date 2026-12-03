@@ -86,7 +86,9 @@ into the thread, so the rules differ by type:
 - A `Mutex` or `Channel` is borrowed, never copied. The parent keeps the
   binding and must keep it alive until `thread_join`.
 - A linear value such as an array or a pointer is refused today, because a copy
-  would leave the parent and the thread both owning one allocation.
+  would leave the parent and the thread both owning one allocation. The rule
+  looks through aggregates too: a struct that hides an array or a pointer is
+  refused by the same check.
 
 ## Mutexes
 
@@ -120,6 +122,12 @@ No sleep or timing is involved.
 Both of these are correctness arguments, not scheduling luck. A program that
 depends on the scheduler is wrong; the tools give you the synchronisation to
 avoid one.
+
+`print` is the one thing that needs no lock of its own: it builds the whole line
+and calls one runtime helper, which holds the stream lock while it writes the
+text and the newline. Two threads can choose their own order for the lines, but
+a line is never split or shared. The order inside one thread is still the order
+it wrote them, so synchronise with a mutex or a channel when that order matters.
 
 ## The operations
 
