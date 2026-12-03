@@ -95,12 +95,13 @@ fn give(*mut int p) -> *mut int {
 fn main() { }
 ";
 
+/// A pointer hidden inside an aggregate that is then returned. A struct cannot
+/// hold an owned handle and a tuple refuses one too, so the `Option` payload is
+/// the shape a source program can still write; the escape analysis has to look
+/// through it all the same.
 const STORES: &str = "\
-struct Holder {
-    p: *mut int,
-}
-fn keep(*mut int p) -> Holder {
-    return Holder { p: p };
+fn keep(*mut int p) -> Option[*mut int] {
+    return Some(p);
 }
 fn main() { }
 ";
@@ -208,11 +209,11 @@ fn a_returned_pointer_escapes_and_loses_noalias_and_readonly() {
 }
 
 #[test]
-fn a_pointer_stored_in_a_struct_escapes_too() {
+fn a_pointer_returned_inside_an_aggregate_escapes_too() {
     let (ir, _) = lower(STORES);
     assert_eq!(
         signature(&ir, &yashy_codegen::ir::fn_symbol("keep")),
-        "define %struct.Holder @yashy_fn_keep(i8* nonnull align 8 %arg0) {"
+        "define { i8, i8* } @yashy_fn_keep(i8* nonnull align 8 %arg0) {"
     );
 }
 

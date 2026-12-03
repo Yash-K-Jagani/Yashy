@@ -107,6 +107,65 @@ fn an_unsafe_call_lends_the_string_and_frees_nothing() {
 }
 
 #[test]
+fn a_string_parameter_crosses_as_a_header_pointer() {
+    // A declared `string` parameter is the runtime's own `const yashy_str *`,
+    // not a `char *`: the callee reads the refcounted header, so the value is
+    // staged into a slot and the pointer crosses. Passing the `%yashy_str`
+    // struct by value is what crashed `env`, `crypto`, `fs` and `io`.
+    let ir = emit(
+        r#"extern "C" link "m" {
+            unsafe fn sid(string value) -> i32;
+        }
+
+        fn main() {
+            sid("hi");
+        }
+        "#,
+    );
+    assert!(
+        ir.contains("declare i32 @sid(i8*)"),
+        "a `string` parameter is a pointer in the C signature:\n{ir}"
+    );
+    assert!(
+        ir.contains("call i32 @sid(i8* %slot"),
+        "the staged header pointer crosses, not the struct:\n{ir}"
+    );
+    assert!(
+        !ir.contains("call i32 @sid(%yashy_str"),
+        "the value struct must not cross the C boundary:\n{ir}"
+    );
+}
+
+#[test]
+fn a_string_return_is_loaded_out_of_the_pointer() {
+    // C answers with a `yashy_str *`; the caller wants the value. `take_str`
+    // loads the struct and frees only the header, so the string is owned
+    // exactly as after a Yashy call.
+    let ir = emit(
+        r#"extern "C" link "m" {
+            unsafe fn thread_name() -> string;
+        }
+
+        fn main() {
+            print(thread_name());
+        }
+        "#,
+    );
+    assert!(
+        ir.contains("declare i8* @thread_name()"),
+        "a `string` return is a pointer in the C signature:\n{ir}"
+    );
+    assert!(
+        ir.contains("@thread_name()"),
+        "the C call is emitted:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @yashy_str_take("),
+        "the returned header is loaded into a value and freed:\n{ir}"
+    );
+}
+
+#[test]
 fn a_raw_pointer_argument_is_passed_unchanged() {
     // A hand-built lowering context: obtaining a C pointer from Yashy code
     // needs `malloc`, and that call's numeric argument is Task 5's cast work.

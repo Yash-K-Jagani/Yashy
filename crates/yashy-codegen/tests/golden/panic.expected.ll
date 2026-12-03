@@ -198,6 +198,8 @@ declare void @yashy_capability_init(i8*)
 define i64 @yashy_fn_checked(i64 %arg0) {
 entry:
 %slot0 = alloca i64
+%slot1 = alloca %yashy_str
+%slot2 = alloca %yashy_str
 store i64 %arg0, ptr %slot0
 %t0 = load i64, ptr %slot0
 %t1 = icmp slt i64 %t0, 0
@@ -205,9 +207,11 @@ br i1 %t1, label %bb0_then, label %bb1_else
 bb0_then:
 %t2 = load %yashy_str, ptr @.str.0
 %t3 = load %yashy_str, ptr @.str.1
+store %yashy_str %t2, ptr %slot1
+store %yashy_str %t3, ptr %slot2
 br label %bb3_fault
 bb3_fault:
-call void @yashy_panic(%yashy_str %t2, %yashy_str %t3, i64 12, i64 9)
+call void @yashy_panic(i8* %slot1, i8* %slot2, i64 12, i64 9)
 unreachable
 bb4_after_panic:
 br label %bb2_merge
@@ -221,7 +225,9 @@ define i64 @yashy_fn_pick({ i8, i64 } %arg0) {
 entry:
 %slot0 = alloca { i8, i64 }
 %slot1 = alloca i64
-%slot2 = alloca i64
+%slot2 = alloca %yashy_str
+%slot3 = alloca %yashy_str
+%slot4 = alloca i64
 store { i8, i64 } %arg0, ptr %slot0
 %t5 = load { i8, i64 }, ptr %slot0
 %t6 = extractvalue { i8, i64 } %t5, 0
@@ -234,17 +240,19 @@ br i1 %t9, label %bb2_arm, label %bb0_result
 bb1_arm:
 %t10 = load %yashy_str, ptr @.str.2
 %t11 = load %yashy_str, ptr @.str.1
+store %yashy_str %t10, ptr %slot2
+store %yashy_str %t11, ptr %slot3
 br label %bb5_fault
 bb5_fault:
-call void @yashy_panic(%yashy_str %t10, %yashy_str %t11, i64 19, i64 21)
+call void @yashy_panic(i8* %slot2, i8* %slot3, i64 19, i64 21)
 unreachable
 bb6_after_panic:
 store i64 undef, ptr %slot1
 br label %bb0_result
 bb2_arm:
 %t12 = extractvalue { i8, i64 } %t5, 1
-store i64 %t12, ptr %slot2
-%t13 = load i64, ptr %slot2
+store i64 %t12, ptr %slot4
+%t13 = load i64, ptr %slot4
 store i64 %t13, ptr %slot1
 br label %bb0_result
 bb0_result:
@@ -253,11 +261,15 @@ ret i64 %t14
 }
 define i64 @yashy_fn_always() {
 entry:
+%slot0 = alloca %yashy_str
+%slot1 = alloca %yashy_str
 %t15 = load %yashy_str, ptr @.str.3
 %t16 = load %yashy_str, ptr @.str.1
+store %yashy_str %t15, ptr %slot0
+store %yashy_str %t16, ptr %slot1
 br label %bb0_fault
 bb0_fault:
-call void @yashy_panic(%yashy_str %t15, %yashy_str %t16, i64 27, i64 5)
+call void @yashy_panic(i8* %slot0, i8* %slot1, i64 27, i64 5)
 unreachable
 bb1_after_panic:
 ret i64 0

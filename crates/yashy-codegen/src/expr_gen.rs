@@ -2030,7 +2030,7 @@ fn gen_call(
         // with. See `Checker::panic_call`.
         "panic" => {
             let lowered: Vec<GenValue> = args.iter().map(|a| gen_expr(ctx, a)).collect();
-            let call = panic_call(&lowered, 0);
+            let call = panic_call(ctx, &lowered, 0);
             let fault = crate::faults::fault_label(ctx);
             let after_label = format!("{}_after_panic", ctx.alloc_label_base());
             ctx.push(format!("br label %{fault}"));
@@ -2424,7 +2424,7 @@ fn gen_assert(ctx: &mut FnCtx<'_>, args: &[HirExpr]) -> GenValue {
     };
     // `lowered` is [condition, message, file, line, col], and `yashy_panic`
     // takes the last four in that order.
-    let call = panic_call(&lowered, 1);
+    let call = panic_call(ctx, &lowered, 1);
     let verdict = condition.value.clone();
     branch_to_report(ctx, &verdict, |_| call);
     unit()
@@ -2459,7 +2459,7 @@ fn gen_assert_cmp(ctx: &mut FnCtx<'_>, name: &str, args: &[HirExpr]) -> GenValue
     let verdict = compared(ctx, name == "assert_ne", left, right);
     branch_to_report(ctx, &verdict, |ctx| {
         let message = comparison_message(ctx, prefix, middle, left, right);
-        panic_call_with(&message, &lowered, 4)
+        panic_call_with(ctx, &message, &lowered, 4)
     });
     // Back on the path where the assertion held, the operands have been read
     // for the last time, so a temporary the expression built is released here.
@@ -2597,17 +2597,47 @@ fn value_as_string(ctx: &mut FnCtx<'_>, value: &GenValue) -> String {
 /// `call void @yashy_panic(<message>, <file>, <line>, <col>)`, the message being
 /// the register that holds one: `panic`'s own lowering, and `assert`'s, where
 /// the checker wrote the text.
-fn panic_call(lowered: &[GenValue], message_at: usize) -> String {
-    let args: Vec<String> = lowered.iter().skip(message_at).map(operand_of).collect();
+///
+/// The runtime takes the two strings by pointer, while a generated `string` is
+/// the `%yashy_str` struct itself, so each string operand is staged into a slot
+/// first -- the same bridge every other string runtime call uses.
+fn panic_call(ctx: &mut FnCtx<'_>, lowered: &[GenValue], message_at: usize) -> String {
+    let args: Vec<String> = lowered
+        .iter()
+        .skip(message_at)
+        .map(|value| pointer_operand(ctx, value))
+        .collect();
     format!("call void @yashy_panic({})", args.join(", "))
 }
 
 /// The same call with the message given as a name rather than an argument: the
 /// assembled message of a comparison assertion, followed by the position.
-fn panic_call_with(message: &str, lowered: &[GenValue], first_position: usize) -> String {
+fn panic_call_with(
+    ctx: &mut FnCtx<'_>,
+    message: &str,
+    lowered: &[GenValue],
+    first_position: usize,
+) -> String {
+    let message = crate::strings::stage_str(ctx, message);
     let mut args = vec![format!("i8* {message}")];
-    args.extend(lowered.iter().skip(first_position).map(operand_of));
+    args.extend(
+        lowered
+            .iter()
+            .skip(first_position)
+            .map(|value| pointer_operand(ctx, value)),
+    );
     format!("call void @yashy_panic({})", args.join(", "))
+}
+
+/// One lowered value as a pointer operand, for a runtime entry point whose
+/// parameter is a `yashy_str *`.
+fn pointer_operand(ctx: &mut FnCtx<'_>, value: &GenValue) -> String {
+    if matches!(value.ty, TypeKind::Str) {
+        let slot = crate::strings::stage_str(ctx, &value.value);
+        format!("i8* {slot}")
+    } else {
+        operand_of(value)
+    }
 }
 
 /// One lowered value as an IR operand: its type's representation, then its name.
@@ -2631,6 +2661,20 @@ fn unit() -> GenValue {
 fn gen_plain_call(ctx: &mut FnCtx<'_>, symbol: &str, args: &[HirExpr], ty: &TypeKind) -> GenValue {
     let lowered: Vec<GenValue> = args.iter().map(|a| gen_expr(ctx, a)).collect();
     gen_lowered_call(ctx, symbol, &lowered, ty)
+}
+
+/// Whether `symbol`'s `string` parameters are `const yashy_str *` in the C ABI
+/// rather than a `%yashy_str` value.
+///
+/// Every runtime entry point does: the runtime is C and takes a pointer to the
+/// header. The only `yashy_*` symbols that take the struct by value are the
+/// program's own functions, which are all named `yashy_fn_*` (see
+/// [`crate::ir::fn_symbol`]) — and a closure, whose symbol carries a `.`.
+/// Matching the name prefix would miss `yashy_print_line_stderr`,
+/// `yashy_slice_index_of_string` and every other helper without the `yashy_str_`
+/// prefix, which is how a struct came to be passed where a pointer was expected.
+fn string_pointer_abi(symbol: &str) -> bool {
+    symbol.starts_with("yashy_") && !symbol.starts_with("yashy_fn_")
 }
 
 /// Emit one call from arguments that are already lowered.
@@ -2668,11 +2712,11 @@ fn gen_lowered_call(
             ty: ty.clone(),
         };
     }
-    // Runtime `yashy_str_*` entry points keep their C pointer ABI. Stage a
-    // generated string value in a slot at the boundary and load the struct
-    // back out when the result is a string. Program functions take the value
-    // directly, so nothing changes for them.
-    let runtime_str = symbol.starts_with("yashy_str_");
+    // Runtime entry points keep their C pointer ABI. Stage a generated string
+    // value in a slot at the boundary and load the struct back out when the
+    // result is a string. Program functions take the value directly, so
+    // nothing changes for them.
+    let runtime_str = string_pointer_abi(symbol);
     let arg_list: Vec<String> = lowered
         .iter()
         .map(|v| {

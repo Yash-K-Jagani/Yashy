@@ -92,6 +92,21 @@ fn main() {
 `int` `printf` reads for `%d`. The declaration lowers to
 `declare i32 @printf(i8*, ...)`, and the call spells the full function type.
 
+## Strings across the boundary
+
+A `string` is a refcounted header, so a declaration that says `string` names the
+runtime's own C ABI: the parameter crosses as `const yashy_str *`, borrowed for
+the duration of the call, and a function declared to return `string` answers
+with a `yashy_str *` the caller takes over and releases. That is the spelling the
+standard library's `env`, `crypto`, `fs` and `io` modules use, because the C
+side is the runtime and it reads the header, not a `char *`.
+
+C code that wants a NUL-terminated `char *` declares the parameter `* const u8`
+instead. That path copies: a checked call builds a fresh buffer from the string,
+frees it after the call and leaves the string untouched, while a call marked
+`unsafe` lends the string's own bytes and keeps no buffer to free. A return of
+`* mut u8` is a pointer, not a string, and the program owns whatever it names.
+
 ## `repr(C)`
 
 A Yashy struct has a layout the language is free to choose. A struct that a C

@@ -27,11 +27,18 @@ use crate::ir::repr_type;
 /// The C type of a declared parameter or return. An `Option` whose payload is
 /// a pointer crosses as that pointer: null is `None`, a non-null address is
 /// `Some`. The aggregate Yashy uses internally never appears in a C signature.
-fn c_type(ty: &TypeKind) -> String {
+///
+/// A `string` is a C `const yashy_str *` (values), or a `yashy_str *` when the
+/// C function hands one back; the runtime is C and never takes or returns the
+/// header by value, so the C spelling is always a pointer.
+pub(crate) fn c_type(ty: &TypeKind) -> String {
     if let TypeKind::Option(inner) = ty {
         if matches!(inner.kind, TypeKind::Ptr(_) | TypeKind::CPtr(_)) {
             return "i8*".to_string();
         }
+    }
+    if matches!(ty, TypeKind::Str) {
+        return "i8*".to_string();
     }
     repr_type(ty)
 }
@@ -57,13 +64,25 @@ pub fn gen_ffi_call(
     let mut copies: Vec<String> = Vec::new();
     // Temporary strings this call consumed (safe calls only).
     let mut consumed: Vec<String> = Vec::new();
+    // Temporaries whose header the callee only borrowed. A `const yashy_str *`
+    // is a borrow even in an `unsafe` call: a callee that wanted to keep the
+    // string would ask for `* const u8` and take the copy.
+    let mut borrowed: Vec<String> = Vec::new();
 
     for (index, arg) in args.iter().enumerate() {
-        let is_c_string_parameter = matches!(
-            decl.params.get(index).map(|p| &p.ty.kind),
-            Some(TypeKind::CPtr(_))
-        ) || (decl.variadic && index >= decl.params.len());
-        if matches!(arg.ty, TypeKind::Str) && is_c_string_parameter {
+        let declared = decl.params.get(index).map(|p| &p.ty.kind);
+        let is_c_string_parameter = matches!(declared, Some(TypeKind::CPtr(_)))
+            || (decl.variadic && index >= decl.params.len());
+        let is_header_parameter = matches!(declared, Some(TypeKind::Str));
+        if matches!(arg.ty, TypeKind::Str) && is_header_parameter {
+            // A `string` parameter in a C declaration is a `const yashy_str *`:
+            // the runtime's own entry points take the header by pointer. The
+            // callee borrows it, so an owned temporary is released after the
+            // call rather than copied.
+            let slot = crate::strings::stage_str(ctx, &arg.value);
+            borrowed.push(arg.value.clone());
+            operands.push(format!("i8* {slot}"));
+        } else if matches!(arg.ty, TypeKind::Str) && is_c_string_parameter {
             let slot = crate::strings::stage_str(ctx, &arg.value);
             let data = ctx.tmp();
             if unsafe_call {
@@ -113,7 +132,7 @@ pub fn gen_ffi_call(
     // `call i32 (i8*, ...) @printf(i8* %fmt, i64 %n)`. A non-variadic call
     // names the symbol alone.
     let callee = if decl.variadic {
-        let fixed: Vec<String> = decl.params.iter().map(|p| repr_type(&p.ty.kind)).collect();
+        let fixed: Vec<String> = decl.params.iter().map(|p| c_type(&p.ty.kind)).collect();
         let type_params = if fixed.is_empty() {
             "...".to_string()
         } else {
@@ -139,6 +158,16 @@ pub fn gen_ffi_call(
         for value in &consumed {
             ctx.release_owned(value);
         }
+    }
+    for value in &borrowed {
+        ctx.release_owned(value);
+    }
+
+    if !result.is_empty() && matches!(decl.ret.kind, TypeKind::Str) {
+        // C answered with a `yashy_str *`. Load the value out of it and free
+        // only the header, so the caller owns the string exactly as it would
+        // after a Yashy call.
+        return crate::strings::take_str(ctx, &result);
     }
 
     if !result.is_empty() && is_ptr_option(&decl.ret.kind) && is_ptr_option(expected) {

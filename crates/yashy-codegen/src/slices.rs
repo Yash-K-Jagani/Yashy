@@ -766,8 +766,9 @@ fn header_slot(ctx: &mut FnCtx<'_>, value: &GenValue) -> String {
 /// The runtime entry point and the lowered value for an equality search.
 ///
 /// `bool` is stored as one byte, but the C ABI of the helper takes a machine
-/// word, so the value is zero-extended at the call site. A `string` handle is
-/// an `i8*` in the IR and an `yashy_str*` in C; both are the same pointer.
+/// word, so the value is zero-extended at the call site. A `string` value is
+/// the `%yashy_str` struct now, while the C parameter is `const yashy_str *`,
+/// so it is staged into a slot like every other string call boundary.
 fn index_of_call(
     ctx: &mut FnCtx<'_>,
     element: &TypeKind,
@@ -782,23 +783,20 @@ fn index_of_call(
         TypeKind::Str => "yashy_slice_index_of_string",
         _ => return None,
     };
-    let argument = if matches!(element, TypeKind::Bool) {
+    let (repr, argument) = if matches!(element, TypeKind::Bool) {
         let wide = ctx.tmp();
         ctx.push(format!("{wide} = zext i1 {} to i64", value.value));
-        wide
+        ("i64", wide)
     } else if matches!(element, TypeKind::Char) {
         let wide = ctx.tmp();
         ctx.push(format!("{wide} = zext i8 {} to i64", value.value));
-        wide
-    } else {
-        value.value.clone()
-    };
-    let repr = if matches!(element, TypeKind::F64) {
-        "double"
+        ("i64", wide)
     } else if matches!(element, TypeKind::Str) {
-        "i8*"
+        ("i8*", crate::strings::stage_str(ctx, &value.value))
+    } else if matches!(element, TypeKind::F64) {
+        ("double", value.value.clone())
     } else {
-        "i64"
+        ("i64", value.value.clone())
     };
     let result = ctx.tmp();
     ctx.push(format!(

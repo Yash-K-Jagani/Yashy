@@ -259,13 +259,15 @@ pub fn gen_values(ctx: &mut FnCtx<'_>, args: &[HirExpr], slice_ty: &TypeKind) ->
 /// Lower `map_contains_key(map, key) -> bool`.
 ///
 /// The runtime answers 0 or 1 without copying the value out; the comparison
-/// turns that into the language's one-bit `bool`.
+/// turns that into the language's one-bit `bool`. The key is staged by
+/// [`key_slot`], because a `string` key is a boxed `yashy_str *` on the
+/// runtime's side and not the value struct itself.
 pub fn gen_contains_key(ctx: &mut FnCtx<'_>, args: &[HirExpr]) -> GenValue {
     let (Some(map), Some(key)) = (args.first(), args.get(1)) else {
         return crate::slices::false_value();
     };
     let table = gen_expr(ctx, map);
-    let key_slot = gen_expr_to_slot(ctx, key);
+    let (key_slot, boxed) = key_slot(ctx, key);
     if key_slot.is_empty() {
         return crate::slices::false_value();
     }
@@ -274,5 +276,6 @@ pub fn gen_contains_key(ctx: &mut FnCtx<'_>, args: &[HirExpr]) -> GenValue {
         "{flag} = call i64 @yashy_map_contains_key(i8* {}, ptr {key_slot})",
         table.value
     ));
+    drop_key_box(ctx, &boxed);
     bool_from_flag(ctx, &flag)
 }

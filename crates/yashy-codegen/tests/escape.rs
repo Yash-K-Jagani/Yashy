@@ -110,13 +110,15 @@ fn main() { }
 }
 
 #[test]
-fn an_allocation_stored_in_a_returned_struct_stays_on_the_heap() {
+fn an_allocation_returned_in_an_aggregate_stays_on_the_heap() {
+    // A struct field cannot hold an owned handle and a tuple refuses one, so
+    // the `Option` payload is the aggregate a program can still return with an
+    // allocation inside it.
     let ir = promoted(
         "\
-struct Box { p: *mut int }
-fn f() -> Box {
+fn f() -> Option[*mut int] {
     let p = alloc(8);
-    return Box { p: p };
+    return Some(p);
 }
 fn main() { }
 ",
