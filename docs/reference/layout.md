@@ -8,6 +8,9 @@ walk, and every surface reads that table. `sizeof(T)`, `alignof(T)` and
 generation lays out aggregates from the same rules. A disagreement between two
 of those is a compiler bug.
 
+Corpus: [layout.rs](../../crates/yashy-driver/tests/layout.rs),
+[inspect.rs](../../crates/yashy-driver/tests/inspect.rs).
+
 **LAYOUT-1.** A packed field that would be misaligned is reported at the field
 as [E0607](../errors/E0607.md), never loaded unaligned on purpose.
 
@@ -29,6 +32,9 @@ A non-`repr(C)` struct may have its fields reordered to remove padding when
 that is free to do so. The reordering is a compiler choice and must not be
 observable outside `offsetof`, which is only allowed on `repr(C)` types.
 
+Corpus: [layout.rs](../../crates/yashy-driver/tests/layout.rs),
+[c_types.rs](../../crates/yashy-sema/tests/c_types.rs).
+
 ## Const arguments
 
 A type may carry a compile-time integer:
@@ -44,9 +50,13 @@ compile time; a name folded from a `const fn` works too. A run-time value is
 [E1524](../errors/E1524.md), not a silent zero. A declared `[T; 0]`
 is legal and contributes zero bytes.
 
+Corpus: [const_generics.rs](../../crates/yashy-sema/tests/const_generics.rs).
+
 ## Numeric spellings
 
 The C spellings `u8`, `i32` and their siblings are licensed only by `repr(C)`.
 Outside a `repr(C)` type, integer fields use Yashy's `int`. This keeps the
 language's single integer type the default and the fixed-width types an
 explicit ABI choice.
+
+Corpus: [c_types.rs](../../crates/yashy-sema/tests/c_types.rs).

@@ -425,3 +425,73 @@ fn interop_matrix_is_generated_from_the_bridges() {
         "docs/interop-matrix.md is stale; rerun with UPDATE_GOLDEN=1"
     );
 }
+
+/// Every normative section of the language reference names a corpus path, and
+/// that path exists. A section without one is prose no test can contradict.
+#[test]
+fn every_reference_section_names_a_corpus() {
+    let reference = root().join("docs").join("reference");
+    let mut pages: Vec<PathBuf> = std::fs::read_dir(&reference)
+        .expect("docs/reference must be readable")
+        .map(|entry| entry.expect("a reference entry must be readable").path())
+        .filter(|path| path.extension().and_then(|value| value.to_str()) == Some("md"))
+        .filter(|path| path.file_name().and_then(|value| value.to_str()) != Some("README.md"))
+        .collect();
+    pages.sort();
+    assert!(
+        !pages.is_empty(),
+        "docs/reference must hold the normative pages"
+    );
+
+    for page in pages {
+        let text = std::fs::read_to_string(&page)
+            .unwrap_or_else(|error| panic!("{} must be readable: {error}", page.display()));
+        let name = page
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("?");
+
+        let mut sections: Vec<(String, String)> = Vec::new();
+        for line in text.lines() {
+            match line.strip_prefix("## ") {
+                Some(title) => sections.push((title.to_string(), String::new())),
+                None => {
+                    if let Some((_, body)) = sections.last_mut() {
+                        body.push_str(line);
+                        body.push('\n');
+                    }
+                }
+            }
+        }
+        assert!(!sections.is_empty(), "{name} has no normative sections");
+
+        for (title, body) in sections {
+            let lines: Vec<&str> = body.lines().collect();
+            let start = lines
+                .iter()
+                .position(|line| line.trim_start().starts_with("Corpus:"))
+                .unwrap_or_else(|| panic!("{name} section `{title}` has no `Corpus:` line"));
+            let block = lines[start..]
+                .iter()
+                .take_while(|line| !line.trim().is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" ");
+
+            let mut linked = 0;
+            for rest in block.split("](").skip(1) {
+                let target = rest.split(')').next().unwrap_or("");
+                let path = page
+                    .parent()
+                    .expect("a reference page has a parent")
+                    .join(target);
+                assert!(
+                    path.is_file(),
+                    "{name} section `{title}` names a corpus that does not exist: {target}"
+                );
+                linked += 1;
+            }
+            assert!(linked > 0, "{name} section `{title}` names no corpus link");
+        }
+    }
+}

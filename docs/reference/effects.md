@@ -16,6 +16,9 @@ arithmetic and other unsafe operations are confined to a block whose extent is
 visible in the source. The verifier inventory counts the unsafe sites that
 exist today.
 
+Corpus: [effects.rs](../../crates/yashy-verify/tests/effects.rs),
+[async_effect.rs](../../crates/yashy-sema/tests/async_effect.rs).
+
 ## Tasks and scopes
 
 Async is one executor. `async fn` returns `Task[T]` and suspends at `.await`;
@@ -31,9 +34,15 @@ checker reports the lock and the await point, because either one alone is fine.
 **ASYNC-4.** An `async` trait method is [E1703](../errors/E1703.md). There is no
 `Future` trait and there are no async closures; the executor is not pluggable.
 
+Corpus: [async_conformance.rs](../../crates/yashy-driver/tests/async_conformance.rs),
+[async_basic.ya](../../crates/yashy-driver/tests/programs/async_basic.ya).
+
 ## What this buys the verifier
 
 Because effects are declared and tasks are scoped, the verifier can prove that
 a pure function has no hidden I/O and that a task cannot outlive the storage it
 captures. A missing proof is reported with the obligation, the missing fact and
 the remedy in `yashyc verify --json`, rather than as a generic failure.
+
+Corpus: [verify.rs](../../crates/yashy-driver/tests/verify.rs),
+[unverified.rs](../../crates/yashy-driver/tests/unverified.rs).

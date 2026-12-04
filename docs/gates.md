@@ -1139,7 +1139,11 @@ dropped:
   contributor process. `yashyc conformance` runs every error page's
   example and names the pages whose examples do not reproduce their own code;
   all source pages now reproduce their code, and `--fail-under 100` passes
-  with sixteen non-source codes listed with their own harnesses. A signed
+  with sixteen non-source codes listed with their own harnesses. The
+  memory-model reference now specifies provenance and the parameter facts the
+  optimizer may assume, the null niche, and `stack_alloc`, and
+  `--test docs` fails when any normative section has no `Corpus:` line or names
+  a corpus path that does not exist (2026-12-04). A signed
   advisory feed now ships through `yashyc advisory --check`, with an explicit
   `--fetch` cached under `YASHY_CACHE_DIR`, a `--pin` over the exact bytes and
   an offline age check, and `audit --feed` matches it against the resolved

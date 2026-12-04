@@ -14,9 +14,12 @@ give it two.
 must name the owner it derives from. An unproved source is
 [E1403](../errors/E1403.md).
 
-**ALIAS-5 — assumptions are reported.** A proof that assumes an aliasing fact
+**ALIAS-5 - assumptions are reported.** A proof that assumes an aliasing fact
 must list that assumption in the verifier inventory. An unreported assumption
 is [E1404](../errors/E1404.md).
+
+Corpus: [alias_corpus.rs](../../crates/yashy-driver/tests/alias_corpus.rs),
+[ffi_deref.rs](../../crates/yashy-driver/tests/ffi_deref.rs).
 
 ## Rules not yet enforced
 
@@ -33,3 +36,7 @@ here so the reference does not claim they are checked. `yashyc trace
 A rule moves from this list to the enforced list only with a diagnostic, a
 catalog page, a rule id in the traceability matrix and a test that fires it. A
 code that can never fire is not enforcement.
+
+Corpus: [trace.rs](../../crates/yashy-driver/tests/trace.rs), which names the
+orphans, and [alias_corpus.rs](../../crates/yashy-driver/tests/alias_corpus.rs),
+which fires every enforced rule.

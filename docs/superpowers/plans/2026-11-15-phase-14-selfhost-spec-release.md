@@ -168,6 +168,18 @@ end stays the reference for the 2.0 release (design call 7).
   still owed, so the step stays open.
   *Closed 2026-11-26 with exception: needs a signed notarised macOS archive, external audit and a release tag. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
 
+  *Closed 2026-12-04 for the memory-model half:* `docs/reference/memory-model.md`
+  now specifies provenance and the parameter facts the optimizer is allowed to
+  assume (`nonnull`, `align`, `noalias` only when the parameter cannot escape,
+  `readonly` only when it is neither written nor escaping, no attribute on an
+  aggregate or a C pointer), the null niche (`niche: null`; `Option[*const T]`
+  is `{ i8, ptr }` inside Yashy and nullable across C), and `stack_alloc`
+  (positive literal count, zeroed, cannot escape the frame, 4096-byte frame
+  limit, `E1202` for a recursive reservation). Every `##` section of every
+  page under `docs/reference/` now ends with a `Corpus:` line, and
+  `crates/yashy-driver/tests/docs.rs::every_reference_section_names_a_corpus`
+  fails when a section has no corpus or names a path that does not exist.
+
 - [x] **Step 3: Two readings agree.** The reference, `docs/architecture.md` and
   the error catalog are reconciled: a rule id appears in all three or in none.
   A drift test fails on a contradiction, not just a missing link.
