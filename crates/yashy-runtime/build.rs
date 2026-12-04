@@ -50,4 +50,29 @@ fn main() {
         .include("include")
         .warnings(true)
         .compile("yashy_runtime");
+
+    // The archive `cc` just wrote is also the runtime `yashy-driver` embeds and
+    // links into generated programs. Publishing it here means a user build does
+    // not compile C: it links a file the compiler already carries. `cc` writes
+    // both spellings on some hosts, so prefer the one this target's linker
+    // expects and fall back to the other.
+    let out = std::path::PathBuf::from(
+        std::env::var("OUT_DIR").expect("Cargo sets OUT_DIR for build scripts"),
+    );
+    let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    let names = if msvc {
+        ["yashy_runtime.lib", "libyashy_runtime.a"]
+    } else {
+        ["libyashy_runtime.a", "yashy_runtime.lib"]
+    };
+    let archive = names
+        .iter()
+        .map(|name| out.join(name))
+        .find(|path| path.is_file())
+        .expect("cc writes the runtime archive into OUT_DIR");
+    println!("cargo:archive={}", archive.display());
+    println!(
+        "cargo:archive_target={}",
+        std::env::var("TARGET").expect("Cargo sets TARGET for build scripts")
+    );
 }

@@ -121,6 +121,18 @@ build-time change.
 (Item 4 below takes this further by merging the two invocations into one. The
 current steady-state number is 256 ms, not the 282.8 ms measured here.)
 
+### 2b. Ship the runtime archive with the compiler — done
+
+The object cache removed the compile from a warm build but not from a cold one,
+and it still needed a C compiler on every machine that linked a program.
+`yashy-runtime`'s build script now publishes the archive it already produces for
+the Rust link, and the driver embeds those bytes. A default build writes the
+archive to `<cache>/runtime-bundled-<sha256>.<lib|a>` and links that file: no C
+compilation and no C compiler for the runtime. `--runtime-source` is the
+development path and the fallback for a cross target whose archive this compiler
+does not carry; `doctor` reports which mode a build uses and the archive's hash.
+The two modes produce the same program output and the same zero-leak report.
+
 ### 3. Offer `--native` as an opt-in, never a default — done
 
 The only change so far that makes a *program* run faster rather than making the

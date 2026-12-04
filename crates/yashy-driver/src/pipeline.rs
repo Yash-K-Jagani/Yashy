@@ -68,6 +68,18 @@ const RUNTIME_SOURCE_NAMES: [&str; 8] = [
     STARTUP_SOURCE_NAME,
 ];
 
+/// The runtime archive for the compiler's own target.
+///
+/// `yashy-runtime` compiles the C sources once, during the compiler's build,
+/// and publishes the archive through its `links` metadata. Embedding the bytes
+/// here is what lets a user build link a file that already exists instead of
+/// compiling eight C sources. A cross target has a different archive; the
+/// sources remain its fallback until Phase 11C's toolchain package supplies it.
+const BUNDLED_RUNTIME: &[u8] = include_bytes!(env!("YASHY_RUNTIME_ARCHIVE"));
+
+/// The triple [`BUNDLED_RUNTIME`] was compiled for.
+const BUNDLED_RUNTIME_TARGET: &str = env!("YASHY_RUNTIME_ARCHIVE_TARGET");
+
 use crate::modules;
 use crate::toolchain::{find_archiver, Archiver, Toolchain};
 
@@ -586,6 +598,41 @@ pub(crate) fn runtime_cache_dir() -> Option<PathBuf> {
         return Some(PathBuf::from(home).join(".cache").join("yashy"));
     }
     Some(env::temp_dir().join("yashy-cache"))
+}
+
+/// Whether this compiler carries a runtime archive for `target`.
+///
+/// The archive is compiled for the target the compiler itself was built for.
+/// A cross target is a different set of object files, so it falls back to the
+/// C sources rather than link the host's runtime into a binary for another OS.
+pub fn bundled_runtime_available(target: &str) -> bool {
+    target == BUNDLED_RUNTIME_TARGET
+}
+
+/// The SHA-256 of the embedded runtime archive.
+pub fn bundled_runtime_sha256() -> String {
+    yashy_manifest::sha256_hex(BUNDLED_RUNTIME)
+}
+
+/// Write the embedded archive into the cache and return the file to link.
+///
+/// The bytes are content-addressed, so the same compiler never writes the same
+/// file twice and a changed runtime gets its own name. A cache that cannot be
+/// written is a lost optimization, not a build failure: the caller falls back to
+/// compiling the sources, exactly as it did before the archive existed.
+fn bundled_runtime_archive(target: &str) -> Option<PathBuf> {
+    if !bundled_runtime_available(target) {
+        return None;
+    }
+    let dir = runtime_cache_dir()?;
+    fs::create_dir_all(&dir).ok()?;
+    let digest = bundled_runtime_sha256();
+    let extension = if target.contains("msvc") { "lib" } else { "a" };
+    let path = dir.join(format!("runtime-bundled-{digest}.{extension}"));
+    if !path.is_file() {
+        fs::write(&path, BUNDLED_RUNTIME).ok()?;
+    }
+    Some(path)
 }
 
 /// FNV-1a's offset basis and prime, applied by [`fnv1a`].
@@ -1294,6 +1341,11 @@ pub struct BuildOptions {
     /// needs no `main`, which is what lets a project publish its `pub fn`s
     /// without inventing an entry point.
     pub static_library: bool,
+    /// Compile the runtime's C sources instead of linking the embedded archive.
+    ///
+    /// The development path: it is never selected implicitly, and it exists so
+    /// the archive and the sources can be compared in one test run.
+    pub runtime_source: bool,
     /// Selected cargo-style features; part of the IR cache key and exposed as
     /// `feature:<name>` cfg keys.
     pub features: std::collections::BTreeSet<String>,
@@ -1383,6 +1435,7 @@ impl Default for BuildOptions {
         Self {
             shared: false,
             static_library: false,
+            runtime_source: false,
             capabilities: None,
             features: std::collections::BTreeSet::new(),
             edition: None,
@@ -2176,19 +2229,23 @@ pub fn compile_hir_timed(
     // A no-change build needs neither LLVM nor a link: the key names every
     // input, so a stored binary is the exact output this run would produce.
     // This runs after the IR artifact is written so `--emit-ir` and the cache
-    // tests still see the `.ll` file on a binary-cache hit.
-    if let (Some(store), Some(key)) = (&cache, &key) {
-        if let Some(cached_binary) = store.get_binary(key) {
-            if let Some(parent) = out.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            if fs::copy(&cached_binary, out).is_ok() {
-                timings.push(TimingRow::Phase {
-                    phase: "link",
-                    ms: 0,
-                });
-                timings.push(TimingRow::IrCache { hit });
-                return Ok(());
+    // tests still see the `.ll` file on a binary-cache hit. `--runtime-source`
+    // is a different link and deliberately bypasses the binary cache, so the
+    // development path really is the path it names.
+    if !options.runtime_source {
+        if let (Some(store), Some(key)) = (&cache, &key) {
+            if let Some(cached_binary) = store.get_binary(key) {
+                if let Some(parent) = out.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                if fs::copy(&cached_binary, out).is_ok() {
+                    timings.push(TimingRow::Phase {
+                        phase: "link",
+                        ms: 0,
+                    });
+                    timings.push(TimingRow::IrCache { hit });
+                    return Ok(());
+                }
             }
         }
     }
@@ -2311,41 +2368,59 @@ pub fn compile_hir_timed(
     // too, because the C consumer may put it inside one. PIC is a compile-time
     // property of the objects, so it has to be decided here, not at link time.
     let pic = options.shared || options.static_library;
-    let runtime_objects: Option<Vec<PathBuf>> = if lto {
+    // The runtime comes from the archive the compiler was built with, unless
+    // this build needs the C sources. The sources are still the honest fallback
+    // for a cross target whose archive this compiler does not carry, a shared
+    // library (the embedded objects are not position independent), a static
+    // archive (an archiver needs objects, not a nested archive), ThinLTO (it
+    // wants bitcode from every unit) and an instrumented differential corpus
+    // (the embedded runtime was not instrumented).
+    let instrumented = std::env::var("YASHY_SANITIZE").ok().is_some()
+        || std::env::var("YASHY_COVERAGE").ok().as_deref() == Some("1");
+    let must_compile_runtime = lto || options.shared || options.static_library || instrumented;
+    let runtime_objects: Option<Vec<PathBuf>> = if must_compile_runtime {
         None
     } else {
-        runtime_cache_dir().and_then(|cache_dir| {
-            let key = runtime_cache_key(&toolchain.llc, target, options.opt, pic);
-            let mut flags = extra_flags.clone();
-            if pic {
-                flags.push("-fPIC".to_string());
-            }
-            let mut objects = Vec::with_capacity(RUNTIME_SOURCE_NAMES.len());
-            for (source, stem) in [
-                (&runtime_source, "runtime"),
-                (&hashmap_source, "hashmap"),
-                (&alloc_source, "alloc"),
-                (&executor_source, "executor"),
-                (&net_source, "net"),
-                (&platform_source, "platform"),
-                (&sched_source, "sched"),
-                (&startup_source, "startup"),
-            ] {
-                objects.push(cached_runtime_object(
-                    &cache_dir,
-                    source,
-                    stem,
-                    &runtime_dir,
-                    key,
-                    target,
-                    options.opt,
-                    toolchain,
-                    &flags,
-                    epoch.as_deref(),
-                )?);
-            }
-            Some(objects)
-        })
+        let archive = if options.runtime_source {
+            None
+        } else {
+            bundled_runtime_archive(&target)
+        };
+        match archive {
+            Some(archive) => Some(vec![archive]),
+            None => runtime_cache_dir().and_then(|cache_dir| {
+                let key = runtime_cache_key(&toolchain.llc, target, options.opt, pic);
+                let mut flags = extra_flags.clone();
+                if pic {
+                    flags.push("-fPIC".to_string());
+                }
+                let mut objects = Vec::with_capacity(RUNTIME_SOURCE_NAMES.len());
+                for (source, stem) in [
+                    (&runtime_source, "runtime"),
+                    (&hashmap_source, "hashmap"),
+                    (&alloc_source, "alloc"),
+                    (&executor_source, "executor"),
+                    (&net_source, "net"),
+                    (&platform_source, "platform"),
+                    (&sched_source, "sched"),
+                    (&startup_source, "startup"),
+                ] {
+                    objects.push(cached_runtime_object(
+                        &cache_dir,
+                        source,
+                        stem,
+                        &runtime_dir,
+                        key,
+                        target,
+                        options.opt,
+                        toolchain,
+                        &flags,
+                        epoch.as_deref(),
+                    )?);
+                }
+                Some(objects)
+            }),
+        }
     };
 
     // The objects the link consumes. A split build turns each unit into one
@@ -2427,10 +2502,12 @@ pub fn compile_hir_timed(
 
     if !options.pgo {
         link(&[], out, "compiling the program", timings)?;
-        if let (Some(store), Some(key)) = (&cache, &key) {
-            // A cached binary is only written after the link succeeded, so a
-            // failed build can never poison the cache.
-            let _ = store.put_binary(key, out);
+        if !options.runtime_source {
+            if let (Some(store), Some(key)) = (&cache, &key) {
+                // A cached binary is only written after the link succeeded, so a
+                // failed build can never poison the cache.
+                let _ = store.put_binary(key, out);
+            }
         }
         return Ok(());
     }

@@ -3,6 +3,10 @@ name = "yashy-runtime"
 version.workspace = true
 edition.workspace = true
 build = "build.rs"
+# `yashy-driver` embeds the archive this build script produces, so the metadata
+# is published under a `links` key. It is also what keeps Cargo from building
+# the same C runtime twice.
+links = "yashy_runtime"
 
 [dependencies]
 

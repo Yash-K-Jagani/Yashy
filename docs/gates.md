@@ -1003,6 +1003,23 @@ claimed green here.
   optional distributed cache (`remote.rs`, `cache_server.rs`, `remote_cache.rs`),
   and `--opt-report` v2. These stay in the 11B plan and the list below.
 
+### Phase 11C — Toolchain independence
+
+- **Runtime archive** — **verified 2026-12-04.** `cargo test -p yashy-driver
+  --test runtime_archive` passes 2/2 on Windows. A default build links
+  `runtime-bundled-<sha256>.<lib|a>` and compiles no C; `--runtime-source`
+  compiles the eight translation units and never writes the archive. Both
+  binaries print the same bytes and report `0 live allocations`, and
+  `doctor --json` carries `runtime.mode`, `runtime.target` and the archive's
+  SHA-256 (the human form is `runtime: bundled <triple> sha256:...`). The
+  archive is the compiler's host triple; a cross target, a shared library, a
+  static archive, ThinLTO and an instrumented corpus keep the source path.
+- **Still owed and named**: `llc` object emission and the linker/sysroot
+  abstraction, ThinLTO/PGO/coverage on the `llvm-*` tools, the signed toolchain
+  package, and the clean-machine matrix. This host's LLVM ships no `llc`,
+  `llvm-as` or `opt`, and the clean-machine gate needs a machine with no C
+  toolchain at all; those remain the dated exceptions in the 11C plan.
+
 ## Plan obligations deferred with exceptions (2026-11-26)
 
 Every checkbox in the active plans now has a closing note naming its condition.
@@ -1034,8 +1051,11 @@ dropped:
   interleaved two-OS benchmark rows, bounds/SROA/GVN/loop passes, PGO profile
   corpus, BOLT, distributed cache, opt-report v2. The per-module incremental
   link now has dated green rows above (2026-12-03).
-- Phase 11C: bundled toolchain archives, object emission without clang, native
-  sysroot discovery, ThinLTO without a C driver, sanitizers, installer matrix.
+- Phase 11C: object emission without clang, native sysroot discovery, ThinLTO
+  without a C driver, sanitizers, installer matrix. The runtime archive now
+  ships with the compiler (2026-12-04, `--test runtime_archive`): a default
+  build links the embedded archive and compiles no C, `--runtime-source` keeps
+  the development path, and `doctor` reports the mode and hash.
 - Phase 12: WASM/cross targets, JS bridge, bindgen, C++ interop, SIMD, dlopen,
   shared-library ABI, `-sys` convention, embedding matrix. The generated header
   now carries an ABI version, direction-aware ownership markers and a

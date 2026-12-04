@@ -369,3 +369,28 @@ clang      present (compatibility mode available)
 | Reproducibility breaks with a different LLVM | Toolchain identity is in the cache key, SBOM and `--reproducible` output; two builds compare; a different version is a different toolchain fact |
 | Cross targets need a runtime archive and linker that do not exist | A target is supported only when both are present; `E2200`/`E2201` say which is missing; Phase 12 adds targets behind that rule |
 | The `clang` fallback becomes the real path again | The default-path test fails if `clang` runs; `doctor` reports the mode; CI's clean-machine job has no clang to fall back to |
+
+## Verification (2026-12-04)
+
+The runtime-archive half of Task 1 landed:
+
+- `yashy-runtime` publishes the archive its build script already produces
+  through its `links` metadata, and `yashy-driver` embeds those bytes.
+- A default executable build writes `runtime-bundled-<sha256>.<lib|a>` into the
+  cache and links it; it compiles no C and needs no C compiler for the runtime.
+- `--runtime-source` is the development path and the fallback for a cross
+  target, a shared library, a static archive, ThinLTO and an instrumented
+  corpus.
+- `doctor` reports `runtime: bundled <triple> sha256:...` and the same facts in
+  JSON.
+
+`cargo test -p yashy-driver --test runtime_archive` passes 2/2: the two modes
+leave different artifacts in a private cache and produce the same output and
+zero-leak report, and doctor carries a 64-digit SHA-256.
+
+Still owed on this host: `llc` object emission and the linker/sysroot
+abstraction (the installed LLVM has no `llc`, `llvm-as` or `opt`), ThinLTO/PGO
+and coverage on the `llvm-*` tools, the signed toolchain package, and the
+clean-machine matrix (which needs a machine with no C toolchain). Those stay
+named in `docs/gates.md`.
+

@@ -42,6 +42,7 @@ yashyc build lib.ya --emit=staticlib
 | `--stack-report[=json]` | Show only the allocation placements from the same report: site, stack/heap and the reason. See [The optimization report](#the-optimization-report). |
 | `--emit-ir` | Print LLVM IR and stop; do not link. With `--debug-info` the dump is the annotated debug IR: the same metadata a debug build links, so the variable and type tables can be inspected without a toolchain. |
 | `--stdlib-source` | Derive the program from source instead of reusing cached IR. The IR cache is neither read nor written, for bisecting a suspected cache problem. |
+| `--runtime-source` | Compile the runtime's C sources instead of linking the archive the compiler was built with. A development path for comparing the two; it is never the default. |
 | `--no-verify` | Build without the verifier and stamp `<output>.unverified`. Refused for a program with a contract, or when `YASHY_REQUIRE_VERIFY` is set. See [`--no-verify`](#--no-verify). |
 | `--timings` | Print how long each pipeline phase took. See [Timings](#timings). |
 | `--jobs <n>` | Threads the front end may parse on. `0` (default) uses one per core; `1` is serial. See [`--jobs`](#--jobs-n). |

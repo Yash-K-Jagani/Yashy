@@ -63,8 +63,8 @@ const OPTIONS: VerifyOptions = VerifyOptions {
 
 const USAGE: &str = "\
 usage:
-  yashyc build <file.ya> [-o <out>] [-O0|-O1|-O2|-O3] [--cpu <tier>] [--fast-math] [--release] [--no-lto] [--pgo] [--emit-ir] [--opt-report[=json]] [--timings] [--jobs <n>] [--no-opt=<pass>] [--opt-list] [--no-verify] [--stdlib-source] [--target <triple>] [--reproducible]
-  yashyc run <file.ya> [-O0|-O1|-O2|-O3] [--cpu <tier>] [--fast-math] [--release] [--no-lto] [--timings] [--jobs <n>] [--no-opt=<pass>] [--no-verify] [--stdlib-source] [--target <triple>] [--reproducible] [--debug] [--sandbox] [--json] [--allow-read <path>] [--allow-write <path>] [--time <ms>] [--memory <mb>] [--output-cap <bytes>] [-- <args>...]
+  yashyc build <file.ya> [-o <out>] [-O0|-O1|-O2|-O3] [--cpu <tier>] [--fast-math] [--release] [--no-lto] [--pgo] [--emit-ir] [--opt-report[=json]] [--timings] [--jobs <n>] [--no-opt=<pass>] [--opt-list] [--no-verify] [--stdlib-source] [--runtime-source] [--target <triple>] [--reproducible]
+  yashyc run <file.ya> [-O0|-O1|-O2|-O3] [--cpu <tier>] [--fast-math] [--release] [--no-lto] [--timings] [--jobs <n>] [--no-opt=<pass>] [--no-verify] [--stdlib-source] [--runtime-source] [--target <triple>] [--reproducible] [--debug] [--sandbox] [--json] [--allow-read <path>] [--allow-write <path>] [--time <ms>] [--memory <mb>] [--output-cap <bytes>] [-- <args>...]
   yashyc tasks <file.ya> [-- <args>...]
   yashyc check <file.ya> [--json] [--timings] [--jobs <n>]
   yashyc lint <file.ya> [--json] [--list] [--group <g>] [--deny warnings] [--allow warnings] [--print-cfg] [--target <triple>]
@@ -468,6 +468,9 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
     // for a line table.
     let mut debug_info = false;
     let mut print_capabilities = false;
+    // Link the C runtime sources instead of the archive the compiler carries.
+    // The development path; never the default.
+    let mut runtime_source = false;
 
     let mut args = args.iter();
     while let Some(argument) = args.next() {
@@ -528,6 +531,7 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
             }
             "--timings" => timings_flag = true,
             "--debug-info" => debug_info = true,
+            "--runtime-source" => runtime_source = true,
             "--features" => match args.next() {
                 Some(value) => requested_features.extend(value.split(',').map(str::to_string)),
                 None => return stopped(usage_error("`--features` needs a comma-separated list")),
@@ -1158,6 +1162,7 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
     let options = BuildOptions {
         shared,
         static_library,
+        runtime_source,
         capabilities,
         features: selected_features,
         edition: Some(edition),
@@ -2750,7 +2755,7 @@ fn run_as(args: &[String], mode: RunMode) -> ExitCode {
                 }
             }
             "--release" | "--fast-math" | "--native" | "--timings" | "--no-verify" | "--no-lto"
-            | "--offline" | "--stdlib-source" | "--reproducible" => {
+            | "--offline" | "--stdlib-source" | "--reproducible" | "--runtime-source" => {
                 if mode == RunMode::Tasks && argument == "--release" {
                     return usage_error("`tasks` needs a debug build; `--release` is refused");
                 }
@@ -5266,6 +5271,19 @@ struct DoctorReport {
     cross: Option<CrossReport>,
     /// Which resource limits this platform's sandbox enforces, and by what.
     sandbox: SandboxReport,
+    /// Where the runtime a build links comes from: the embedded archive or the
+    /// C sources.
+    runtime: RuntimeReport,
+}
+
+/// The runtime's origin, as a build will see it.
+struct RuntimeReport {
+    /// `bundled` or `source`.
+    mode: &'static str,
+    /// The triple the archive was compiled for.
+    target: &'static str,
+    /// SHA-256 of the embedded archive, when there is one.
+    sha256: Option<String>,
 }
 
 /// The sandbox's limits on this platform.
@@ -5426,6 +5444,19 @@ fn collect_doctor_report(target: Option<&'static str>) -> DoctorReport {
     } else {
         Some(doctor_next(&clang, &stdlib, cross.as_ref()))
     };
+    let runtime = if yashy_driver::pipeline::bundled_runtime_available(target) {
+        RuntimeReport {
+            mode: "bundled",
+            target,
+            sha256: Some(yashy_driver::pipeline::bundled_runtime_sha256()),
+        }
+    } else {
+        RuntimeReport {
+            mode: "source",
+            target,
+            sha256: None,
+        }
+    };
 
     DoctorReport {
         ok,
@@ -5437,6 +5468,7 @@ fn collect_doctor_report(target: Option<&'static str>) -> DoctorReport {
         target,
         cross,
         sandbox: check_sandbox(),
+        runtime,
     }
 }
 
@@ -5616,6 +5648,15 @@ fn doctor_next(clang: &ClangReport, stdlib: &StdlibReport, cross: Option<&CrossR
 fn print_doctor_human(report: &DoctorReport) {
     println!("yashyc {}", env!("CARGO_PKG_VERSION"));
     println!("target: {}", report.target);
+    match (&report.runtime.sha256, report.runtime.mode) {
+        (Some(sha256), "bundled") => {
+            println!("runtime: bundled {} sha256:{sha256}", report.runtime.target)
+        }
+        _ => println!(
+            "runtime: source (development) {} (compile the C sources)",
+            report.runtime.target
+        ),
+    }
 
     if report.clang.ok {
         if let Some(path) = &report.clang.path {
@@ -5701,6 +5742,23 @@ fn print_doctor_json(report: &DoctorReport) {
     .expect("writing to a String cannot fail");
     writeln!(out, "  \"target\": {},", json_string(report.target))
         .expect("writing to a String cannot fail");
+
+    out.push_str("  \"runtime\": {\n");
+    writeln!(out, "    \"mode\": {},", json_string(report.runtime.mode))
+        .expect("writing to a String cannot fail");
+    writeln!(
+        out,
+        "    \"target\": {},",
+        json_string(report.runtime.target)
+    )
+    .expect("writing to a String cannot fail");
+    writeln!(
+        out,
+        "    \"sha256\": {}",
+        json_opt_string(report.runtime.sha256.as_deref())
+    )
+    .expect("writing to a String cannot fail");
+    out.push_str("  },\n");
 
     out.push_str("  \"clang\": {\n");
     writeln!(out, "    \"ok\": {},", report.clang.ok).expect("writing to a String cannot fail");
