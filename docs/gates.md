@@ -1056,11 +1056,16 @@ dropped:
   ships with the compiler (2026-12-04, `--test runtime_archive`): a default
   build links the embedded archive and compiles no C, `--runtime-source` keeps
   the development path, and `doctor` reports the mode and hash.
-- Phase 12: WASM/cross targets, JS bridge, bindgen, C++ interop, SIMD, dlopen,
-  shared-library ABI, `-sys` convention, embedding matrix. The generated header
-  now carries an ABI version, direction-aware ownership markers and a
-  `--header --check` drift gate; `--emit=staticlib` writes a self-contained
-  `lib<stem>.a`/`.lib`, and library targets need no `main`.
+- Phase 12: WASM/cross targets, JS bridge, bindgen, portable SIMD, `dlopen`,
+  the `-sys` convention and the embedding matrix. C++ through the C ABI, a C
+  caller and a Python `ctypes` caller now ship (2026-12-04,
+  `--test library_interop`). The generated header is ABI version 2, crosses
+  strings by value with the runtime's inline buffer and `yashy_str_len`/
+  `yashy_str_byte_at`, and opens an `extern "C"` block; the pointer-return
+  spelling it used before was undefined behaviour. It keeps direction-aware
+  ownership markers and the `--header --check` drift gate.
+  `--emit=staticlib` writes a self-contained `lib<stem>.a`/`.lib`, and library
+  targets need no `main`.
 - Phase 13: refactor operations all ship a tested subset (rename,
   qualify-import, add-missing-arm, single-expression inline-function,
   defaulted-parameter change-signature and parameterless extract-function);

@@ -35,9 +35,10 @@ fn c_param(ty: &TypeKind) -> Option<(&'static str, &'static str)> {
         TypeKind::I64 => Some(("int64_t", "owned value")),
         TypeKind::Bool => Some(("int", "0 or 1")),
         TypeKind::F64 => Some(("double", "owned value")),
-        // `const` is the machine-readable half of the note: a caller can see
-        // that the callee borrows the string and must not free it.
-        TypeKind::Str => Some(("const yashy_str *", "borrowed")),
+        // A string crosses by value, matching the `%yashy_str` the backend
+        // emits. The copy shares a heap string's count, so the callee must not
+        // free the caller's reference; the note says that in words.
+        TypeKind::Str => Some(("yashy_str", "borrowed")),
         TypeKind::Ptr(_) | TypeKind::CPtr(_) => Some(("const void *", "borrowed")),
         TypeKind::Unit => Some(("void", "no value")),
         _ => None,
@@ -51,9 +52,9 @@ fn c_return(ty: &TypeKind) -> Option<(&'static str, &'static str, &'static str)>
         TypeKind::Bool => Some(("int", "", "0 or 1")),
         TypeKind::F64 => Some(("double", "", "owned value")),
         TypeKind::Str => Some((
-            "yashy_str *",
+            "yashy_str",
             "YASHY_OWNED",
-            "owned; release with yashy_str_release",
+            "owned by value; release with yashy_str_release(&result)",
         )),
         TypeKind::Ptr(_) | TypeKind::CPtr(_) => Some((
             "void *",
@@ -138,19 +139,33 @@ pub fn header(hir: &HirProgram, public: &BTreeSet<String>) -> String {
         "#ifndef YASHY_GENERATED_H\n",
         "#define YASHY_GENERATED_H\n",
         "#include <stdint.h>\n\n",
+        "/* A C++ caller gets the C linkage the symbols were emitted with. */\n",
+        "#ifdef __cplusplus\n",
+        "extern \"C\" {\n",
+        "#endif\n\n",
         "/* The ABI this header describes. A change to a declaration, a struct\n",
         "   layout or an ownership rule is a new version. */\n",
-        "#define YASHY_ABI_VERSION 1\n\n",
+        "#define YASHY_ABI_VERSION 2\n\n",
         "/* A result the caller releases with `yashy_str_release`. */\n",
         "#define YASHY_OWNED\n",
         "/* A result the caller must not free. */\n",
         "#define YASHY_BORROWED\n\n",
+        "/* A string of 23 bytes or fewer keeps its bytes in `inline_bytes`; `cap`\n",
+        "   is YASHY_STR_INLINE and `data` is unused. Read bytes with\n",
+        "   `yashy_str_byte_at`, never by assuming `data` is always the buffer. */\n",
+        "#define YASHY_STR_INLINE_CAP 23\n",
+        "#define YASHY_STR_INLINE (-2)\n",
         "typedef struct {\n",
         "    int64_t refcount;\n",
         "    int64_t len;\n",
         "    int64_t cap;\n",
         "    char *data;\n",
+        "    char inline_bytes[YASHY_STR_INLINE_CAP + 1];\n",
         "} yashy_str;\n\n",
+        "/* The byte length, excluding the terminating NUL. */\n",
+        "long long yashy_str_len(const yashy_str *s);\n",
+        "/* One byte, for a short string whose bytes live in the header. */\n",
+        "long long yashy_str_byte_at(const yashy_str *s, long long index);\n",
         "/* Releases one owned string returned by an exported function. */\n",
         "void yashy_str_release(yashy_str *s);\n\n",
     ));
@@ -166,7 +181,7 @@ pub fn header(hir: &HirProgram, public: &BTreeSet<String>) -> String {
             excluded.join(", ")
         ));
     }
-    out.push_str("#endif /* YASHY_GENERATED_H */\n");
+    out.push_str("\n#ifdef __cplusplus\n}\n#endif\n#endif /* YASHY_GENERATED_H */\n");
     out
 }
 
@@ -186,14 +201,12 @@ mod tests {
         };
         assert!(c_param(&TypeKind::Map(Box::new(int_type()), Box::new(int_type()))).is_none());
         assert!(c_return(&TypeKind::Map(Box::new(int_type()), Box::new(int_type()))).is_none());
-        // A string is borrowed going in and owned coming back.
-        assert_eq!(
-            c_param(&TypeKind::Str).map(|(c, _)| c),
-            Some("const yashy_str *")
-        );
+        // A string crosses by value both ways, matching the backend's
+        // `%yashy_str`; the result is owned and the parameter is borrowed.
+        assert_eq!(c_param(&TypeKind::Str).map(|(c, _)| c), Some("yashy_str"));
         assert_eq!(
             c_return(&TypeKind::Str).map(|(c, marker, _)| (c, marker)),
-            Some(("yashy_str *", "YASHY_OWNED"))
+            Some(("yashy_str", "YASHY_OWNED"))
         );
     }
 }

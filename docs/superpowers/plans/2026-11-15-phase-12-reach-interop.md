@@ -317,6 +317,15 @@ having before the AI phase writes documentation about the language.
   a build error.
   *Closed 2026-11-26 with exception: needs WASM/cross targets, bindgen and OS-specific toolchains unavailable here. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
 
+  *Partly closed 2026-12-04:* `crates/yashy-driver/tests/library_interop.rs`
+  links a C caller and a C++ caller against the `--emit=staticlib` archive
+  through the generated header, and loads the `--emit=cdylib` from Python with
+  `ctypes`; all three assert the values. The Node `ffi-napi` harness remains the
+  named exception. The slice also fixed the header's ABI: a string crosses by
+  value (`yashy_str`, not `yashy_str *`), the struct carries the runtime's
+  inline buffer, and the header declares `yashy_str_len`/`yashy_str_byte_at`
+  and an `extern "C"` guard, so `YASHY_ABI_VERSION` is now 2.
+
 - [x] **Step 2: The header is generated from the export list, not written.**
   Declarations, `repr(C)` layout, enum values, ownership comments and the
   version macro come from the same typed model that emits the object. A layout
@@ -341,8 +350,17 @@ having before the AI phase writes documentation about the language.
   emit kind is part of the binary-cache key (an executable, a shared object and
   an archive are not interchangeable), and a library target no longer needs a
   `main`. `crates/yashy-driver/tests/library.rs` pins the archive magic, the
-  runtime members and the no-entry-point case. The C/C++ caller, Python and
-  Node harnesses remain the named exception above.
+  runtime members and the no-entry-point case. The C/C++ caller and Python
+  harnesses now ship (2026-12-04); Node `ffi-napi` remains the named exception.
+
+  The header's string declaration was corrected on 2026-12-04: the backend
+  emits `%yashy_str` by value in both directions, so the header now says
+  `yashy_str name` and returns `yashy_str`, not pointers. It also carries the
+  runtime's `inline_bytes` field, `YASHY_STR_INLINE_CAP`/`YASHY_STR_INLINE`,
+  `yashy_str_len`/`yashy_str_byte_at` and an `extern "C"` guard. The previous
+  pointer declaration read the hidden sret pointer as the result and was
+  undefined behaviour; the C++ caller test exposed it. `YASHY_ABI_VERSION` is 2,
+  and `docs/library.md` documents the layout and the three callers.
 
 - [x] **Step 3: Symbols are versioned and hidden by default.** Only the export
   list is visible; everything else is internal. The shared object carries a
@@ -501,7 +519,7 @@ having before the AI phase writes documentation about the language.
 | Interop | `examples/interop/cpp/tests`, `packages/{python,node}/tests` | C++, Python and Node calls pass; no cross-allocator free |
 | SIMD | `yashyc bench simd --check-baseline` | correct on both targets; speedup recorded |
 | FFI conformance | `cargo test -p yashy-driver --test ffi_conformance` | every ABI case passes on both OSes and both architectures |
-| Library | `cargo test -p yashy-driver --test library` | C, C++, Python and Node call the shared and static library; header round-trips; only exports are visible |
+| Library | `cargo test -p yashy-driver --test library --test library_interop` | C and C++ call the static library and Python calls the shared one; header round-trips; only exports are visible; Node `ffi-napi` is the named exception |
 | Native libs | `cargo test -p yashy-driver --test native --test pkg_config --test build_script` | pkg-config, vendored source and prebuilt static all link and run; missing input is a diagnostic; a build script is sandboxed and deterministic |
 | `-sys`/wrapper | `yashyc verify --ffi packages/sqlite3` | raw pointers only in `-sys`; safe wrapper returns `Result`; no leak; unsafe surface counted |
 | Host matrix | `cargo test -p yashy-driver --test bridge` plus one host test each | Java, .NET, Go, Ruby, Swift, PHP, Lua and R call the same library; absent host is a reasoned skip |

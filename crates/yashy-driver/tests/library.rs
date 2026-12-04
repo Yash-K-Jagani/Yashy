@@ -54,23 +54,38 @@ fn a_header_is_generated_from_public_c_compatible_functions() {
     assert!(ok, "{output}");
     let header = fs::read_to_string(dir.join("out.h")).expect("the header is written");
     assert!(header.contains("YASHY_GENERATED_H"), "{header}");
-    assert!(header.contains("#define YASHY_ABI_VERSION 1"), "{header}");
+    assert!(header.contains("#define YASHY_ABI_VERSION 2"), "{header}");
+    assert!(
+        header.contains("#ifdef __cplusplus\nextern \"C\" {"),
+        "a C++ caller gets C linkage: {header}"
+    );
+    assert!(
+        header.contains("char inline_bytes[YASHY_STR_INLINE_CAP + 1];"),
+        "the header carries the short-string storage the runtime has: {header}"
+    );
+    assert!(
+        header.contains("long long yashy_str_len(const yashy_str *s);"),
+        "{header}"
+    );
+    assert!(
+        header.contains("long long yashy_str_byte_at(const yashy_str *s, long long index);"),
+        "{header}"
+    );
     assert!(
         header.contains("void yashy_str_release(yashy_str *s);"),
         "{header}"
     );
     assert!(header.contains("int64_t yashy_fn_twice"), "{header}");
-    assert!(header.contains("yashy_str"), "{header}");
     assert!(
-        header.contains("const yashy_str *name"),
-        "a borrowed parameter is const: {header}"
+        header.contains("yashy_str yashy_fn_greet(yashy_str name)"),
+        "a string crosses by value, matching the emitted struct: {header}"
     );
     assert!(
-        header.contains("YASHY_OWNED yashy_str *yashy_fn_greet"),
+        header.contains("YASHY_OWNED yashy_str yashy_fn_greet"),
         "a returned string is owned by the caller: {header}"
     );
     assert!(
-        header.contains("owned; release with yashy_str_release"),
+        header.contains("owned by value; release with yashy_str_release(&result)"),
         "{header}"
     );
     assert!(
