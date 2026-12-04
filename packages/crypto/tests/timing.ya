@@ -6,13 +6,13 @@ extern "C" link "../native/yashy_crypto_shim.c" {
 }
 
 extern "C" link "../native/monocypher.c" {
-    unsafe fn crypto_verify16(*char left, *char right) -> int;
+    unsafe fn crypto_verify16(* char left, * char right) -> int;
 }
 
 // The shim is one translation unit, so every library it calls is a link
 // input even when this probe only times one primitive.
 extern "C" link "../native/optional/monocypher-ed25519.c" {
-    unsafe fn crypto_sha512_init(*char context);
+    unsafe fn crypto_sha512_init(* char context);
 }
 
 extern "C" link "../native/miniz.c" {
@@ -20,7 +20,7 @@ extern "C" link "../native/miniz.c" {
 }
 
 extern "C" link "../native/sha3/sha3.c" {
-    unsafe fn sha3_keccakf(*char state);
+    unsafe fn sha3_keccakf(* char state);
 }
 
 extern "C" link "../native/zstd/zstd.c" {

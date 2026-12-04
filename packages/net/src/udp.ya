@@ -6,8 +6,8 @@
 import net;
 
 extern "C" {
-    unsafe fn yashy_udp_open(*const u8 host, i64 port, i64 passive) -> i64;
-    unsafe fn yashy_udp_send(i64 fd, *const u8 buf, i64 len) -> i64;
+    unsafe fn yashy_udp_open(* const u8 host, i64 port, i64 passive) -> i64;
+    unsafe fn yashy_udp_send(i64 fd, * const u8 buf, i64 len) -> i64;
     unsafe fn yashy_udp_recv_str(i64 fd, i64 max) -> string;
 }
 
@@ -22,7 +22,10 @@ pub unsafe fn udp_bind(string host, int port) -> Result[UdpSocket, NetError] {
     if fd < 0 {
         return Err(net.take_error());
     }
-    return Ok(UdpSocket { fd: fd });
+    return Ok(UdpSocket {
+        fd: fd
+    }
+    );
 }
 
 /** Connect a socket to a remote address for sends. */
@@ -31,7 +34,10 @@ pub unsafe fn udp_connect(string host, int port) -> Result[UdpSocket, NetError] 
     if fd < 0 {
         return Err(net.take_error());
     }
-    return Ok(UdpSocket { fd: fd });
+    return Ok(UdpSocket {
+        fd: fd
+    }
+    );
 }
 
 /** Send one datagram. A short send is an error, not a silent partial write. */
@@ -61,4 +67,3 @@ pub unsafe fn udp_recv(UdpSocket peer, int max) -> Result[Option[string], NetErr
 pub unsafe fn udp_close(UdpSocket peer) {
     net.net_close_fd(peer.fd);
 }
-

@@ -6,6 +6,7 @@
 // returning `false`, never by a sentinel string.
 
 import rand;
+
 import time;
 
 /// The lowercase hexadecimal spelling of a byte.
@@ -33,8 +34,12 @@ fn hex_encode([]char bytes) -> Result[string, UuidError] {
         while index < bytes.len() {
             const byte = bytes[index];
             const value = switch byte {
-                case Some(found) { found.to_int() }
-                case None { 0 }
+                case Some(found) {
+                    found.to_int()
+                }
+                case None {
+                    0
+                }
             };
             const char high = hex_digit(value / 16);
             const char low = hex_digit(value % 16);
@@ -94,7 +99,9 @@ pub fn format_bytes([]char bytes) -> Result[string, UuidError] {
         case Ok(hex) {
             ok_text(hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20, 32))
         }
-        case Err(problem) { uuid_error(problem) }
+        case Err(problem) {
+            uuid_error(problem)
+        }
     };
     return result;
 }
@@ -108,14 +115,22 @@ pub fn format_bytes([]char bytes) -> Result[string, UuidError] {
 pub fn v4() -> Result[string, UuidError] {
     let bytes = rand.fill(16);
     const sixth = switch bytes[6] {
-        case Some(value) { value.to_int() }
-        case None { 0 }
+        case Some(value) {
+            value.to_int()
+        }
+        case None {
+            0
+        }
     };
     const char sixth_byte = ((sixth & 15) | 64).to_char();
     bytes.set(6, sixth_byte);
     const ninth = switch bytes[8] {
-        case Some(value) { value.to_int() }
-        case None { 0 }
+        case Some(value) {
+            value.to_int()
+        }
+        case None {
+            0
+        }
     };
     const char ninth_byte = ((ninth & 63) | 128).to_char();
     bytes.set(8, ninth_byte);
@@ -146,13 +161,21 @@ pub fn v7() -> Result[string, UuidError] {
     // Version `7` in the high nibble of byte 6; variant `10` in the high two
     // bits of byte 8. The other bits stay random from `rand.fill`.
     const sixth = switch bytes[6] {
-        case Some(value) { value.to_int() }
-        case None { 0 }
+        case Some(value) {
+            value.to_int()
+        }
+        case None {
+            0
+        }
     };
     bytes.set(6, ((sixth & 15) | 112).to_char());
     const ninth = switch bytes[8] {
-        case Some(value) { value.to_int() }
-        case None { 0 }
+        case Some(value) {
+            value.to_int()
+        }
+        case None {
+            0
+        }
     };
     bytes.set(8, ((ninth & 63) | 128).to_char());
     return format_bytes(bytes);

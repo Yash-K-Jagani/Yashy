@@ -36,6 +36,7 @@ fn ok_int(int value) -> Result[int, ConvertError] {
 fn err_int() -> Result[int, ConvertError] {
     return Err(ConvertError.Invalid);
 }
+
 /// Parse a boolean with the `try_from` spelling.
 pub fn try_from_bool(string text) -> Result[bool, ConvertError] {
     return parse_bool(text);
@@ -50,8 +51,12 @@ pub fn try_from_int(string text) -> Result[int, ConvertError] {
 pub fn parse_int(string text) -> Result[int, ConvertError] {
     const Option[int] parsed = text.parse_i64();
     const Result[int, ConvertError] answer = switch parsed {
-        case Some(value) { ok_int(value) }
-        case None { err_int() }
+        case Some(value) {
+            ok_int(value)
+        }
+        case None {
+            err_int()
+        }
     };
     return answer;
 }
@@ -63,12 +68,17 @@ fn ok_float(float value) -> Result[float, ConvertError] {
 fn err_float() -> Result[float, ConvertError] {
     return Err(ConvertError.Invalid);
 }
+
 /// Parse a decimal float. This is the `Result` spelling of `parse_f64`.
 pub fn parse_float(string text) -> Result[float, ConvertError] {
     const Option[float] parsed = text.parse_f64();
     const Result[float, ConvertError] answer = switch parsed {
-        case Some(value) { ok_float(value) }
-        case None { err_float() }
+        case Some(value) {
+            ok_float(value)
+        }
+        case None {
+            err_float()
+        }
     };
     return answer;
 }

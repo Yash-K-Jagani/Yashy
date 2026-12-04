@@ -46,7 +46,7 @@ extern "C" link "../../../packages/crypto/native/miniz.c" {
 }
 
 extern "C" link "../../../packages/crypto/native/sha3/sha3.c" {
-    unsafe fn sha3_keccakf(*char state);
+    unsafe fn sha3_keccakf(* char state);
 }
 
 extern "C" link "../../../packages/crypto/native/zstd/zstd.c" {
@@ -54,11 +54,11 @@ extern "C" link "../../../packages/crypto/native/zstd/zstd.c" {
 }
 
 extern "C" link "../../../packages/crypto/native/monocypher.c" {
-    unsafe fn crypto_wipe(*char bytes, usize size);
+    unsafe fn crypto_wipe(* char bytes, usize size);
 }
 
 extern "C" link "../../../packages/crypto/native/optional/monocypher-ed25519.c" {
-    unsafe fn crypto_sha512_init(*char context);
+    unsafe fn crypto_sha512_init(* char context);
 }
 
 /// Why a cryptographic operation could not answer with a value.
@@ -76,10 +76,18 @@ pub enum CryptoError {
 /// Render an error as a stable, human-readable sentence.
 pub fn crypto_describe(CryptoError error) -> string {
     return switch error {
-        case InvalidInput { "invalid hex input" }
-        case OutOfRange { "requested length out of range" }
-        case AuthenticationFailed { "authentication failed" }
-        case OutOfMemory { "native allocation failed" }
+        case InvalidInput {
+            "invalid hex input"
+        }
+        case OutOfRange {
+            "requested length out of range"
+        }
+        case AuthenticationFailed {
+            "authentication failed"
+        }
+        case OutOfMemory {
+            "native allocation failed"
+        }
     };
 }
 

@@ -13,7 +13,9 @@ pub enum SemverError {
 /// A human-readable rendering of a version error with its byte offset.
 pub fn describe_semver(SemverError error) -> string {
     return switch error {
-        case Invalid(at) { "invalid version at byte ${at}" }
+        case Invalid(at) {
+            "invalid version at byte ${at}"
+        }
     };
 }
 
@@ -30,18 +32,26 @@ pub struct Semver {
 pub fn parse_version(string text) -> Result[Semver, SemverError] {
     const plus = semver_find_from(text, "+", 0);
     let with_build = text;
-    if plus >= 0 { with_build = text.slice(0, plus); }
+    if plus >= 0 {
+        with_build = text.slice(0, plus);
+    }
     let build = "";
-    if plus >= 0 { build = text.slice(plus + 1, text.len()); }
+    if plus >= 0 {
+        build = text.slice(plus + 1, text.len());
+    }
     if plus >= 0 && !valid_identifiers(build, false) {
         return Err(SemverError.Invalid(plus + 1));
     }
 
     const dash = semver_find_from(with_build, "-", 0);
     let core = with_build;
-    if dash >= 0 { core = with_build.slice(0, dash); }
+    if dash >= 0 {
+        core = with_build.slice(0, dash);
+    }
     let pre = "";
-    if dash >= 0 { pre = with_build.slice(dash + 1, with_build.len()); }
+    if dash >= 0 {
+        pre = with_build.slice(dash + 1, with_build.len());
+    }
     if dash >= 0 && !valid_identifiers(pre, true) {
         return Err(SemverError.Invalid(dash + 1));
     }
@@ -76,9 +86,30 @@ pub fn parse_version(string text) -> Result[Semver, SemverError] {
         }
         return Err(SemverError.Invalid(second_dot + 1));
     }
-    const int major = switch na { case Some(value) { value } case None { 0 } };
-    const int minor = switch nb { case Some(value) { value } case None { 0 } };
-    const int patch = switch nc { case Some(value) { value } case None { 0 } };
+    const int major = switch na {
+        case Some(value) {
+            value
+        }
+        case None {
+            0
+        }
+    };
+    const int minor = switch nb {
+        case Some(value) {
+            value
+        }
+        case None {
+            0
+        }
+    };
+    const int patch = switch nc {
+        case Some(value) {
+            value
+        }
+        case None {
+            0
+        }
+    };
     if major < 0 || minor < 0 || patch < 0 {
         if major < 0 {
             return Err(SemverError.Invalid(0));
@@ -94,21 +125,30 @@ pub fn parse_version(string text) -> Result[Semver, SemverError] {
         patch: patch,
         pre: pre.slice(0, pre.len()),
         build: build.slice(0, build.len()),
-    });
+    }
+    );
 }
 
 /// One numeric component, parsed without a sign and checked for non-negativity.
 fn component([]string parts, int index) -> Result[int, SemverError] {
     const text = switch parts[index] {
-        case Some(part) { part }
-        case None { "" }
+        case Some(part) {
+            part
+        }
+        case None {
+            ""
+        }
     };
     if text.len() == 0 {
         return Err(SemverError.Invalid(0));
     }
     const parsed = switch text.parse_i64() {
-        case Some(value) { value }
-        case None { 0 - 1 }
+        case Some(value) {
+            value
+        }
+        case None {
+            0 - 1
+        }
     };
     if parsed < 0 {
         return Err(SemverError.Invalid(0));
@@ -124,8 +164,12 @@ fn semver_find_from(string text, string needle, int start) -> int {
     const string rest = text.slice(start, text.len());
     const at = rest.index_of(needle);
     const int found = switch at {
-        case Some(index) { start + index }
-        case None { 0 - 1 }
+        case Some(index) {
+            start + index
+        }
+        case None {
+            0 - 1
+        }
     };
     return found;
 }
@@ -140,7 +184,9 @@ fn valid_identifiers(string text, bool no_leading_zero) -> bool {
     while start < text.len() {
         const dot = semver_find_from(text, ".", start);
         let end = text.len();
-    if dot >= 0 { end = dot; }
+        if dot >= 0 {
+            end = dot;
+        }
         const part = text.slice(start, end);
         if part.len() == 0 {
             return false;
@@ -194,13 +240,19 @@ fn compare_identifier(string a, string b) -> int {
         const left = a.byte_at(index);
         const right = b.byte_at(index);
         if left != right {
-            if left < right { return 0 - 1; }
+            if left < right {
+                return 0 - 1;
+            }
             return 1;
         }
         index = index + 1;
     }
-    if a.len() < b.len() { return 0 - 1; }
-    if a.len() > b.len() { return 1; }
+    if a.len() < b.len() {
+        return 0 - 1;
+    }
+    if a.len() > b.len() {
+        return 1;
+    }
     return 0;
 }
 
@@ -221,20 +273,38 @@ fn all_digits(string text) -> bool {
 
 /// Compare two versions: negative when `a` is older, positive when newer.
 pub fn compare(Semver a, Semver b) -> int {
-    if a.major < b.major { return 0 - 1; }
-    if a.major > b.major { return 1; }
-    if a.minor < b.minor { return 0 - 1; }
-    if a.minor > b.minor { return 1; }
-    if a.patch < b.patch { return 0 - 1; }
-    if a.patch > b.patch { return 1; }
+    if a.major < b.major {
+        return 0 - 1;
+    }
+    if a.major > b.major {
+        return 1;
+    }
+    if a.minor < b.minor {
+        return 0 - 1;
+    }
+    if a.minor > b.minor {
+        return 1;
+    }
+    if a.patch < b.patch {
+        return 0 - 1;
+    }
+    if a.patch > b.patch {
+        return 1;
+    }
 
     const string a_pre = a.pre;
     const string b_pre = b.pre;
     const a_empty = a_pre.len() == 0;
     const b_empty = b_pre.len() == 0;
-    if a_empty && b_empty { return 0; }
-    if a_empty { return 1; }
-    if b_empty { return 0 - 1; }
+    if a_empty && b_empty {
+        return 0;
+    }
+    if a_empty {
+        return 1;
+    }
+    if b_empty {
+        return 0 - 1;
+    }
 
     let a_start = 0;
     let b_start = 0;
@@ -242,9 +312,13 @@ pub fn compare(Semver a, Semver b) -> int {
         const a_dot = semver_find_from(a_pre, ".", a_start);
         const b_dot = semver_find_from(b_pre, ".", b_start);
         let a_end = a_pre.len();
-        if a_dot >= 0 { a_end = a_dot; }
+        if a_dot >= 0 {
+            a_end = a_dot;
+        }
         let b_end = b_pre.len();
-        if b_dot >= 0 { b_end = b_dot; }
+        if b_dot >= 0 {
+            b_end = b_dot;
+        }
         const a_id = a_pre.slice(a_start, a_end);
         const b_id = b_pre.slice(b_start, b_end);
         const order = compare_identifier(a_id, b_id);

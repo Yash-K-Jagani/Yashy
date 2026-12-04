@@ -48,7 +48,14 @@ pub fn ordered_len(OMap map) -> int {
     let count = 0;
     let i = 0;
     while i < live.len() {
-        const int flag = switch live[i] { case Some(value) { value } case None { 0 } };
+        const int flag = switch live[i] {
+            case Some(value) {
+                value
+            }
+            case None {
+                0
+            }
+        };
         if flag == 1 {
             count = count + 1;
         }
@@ -63,7 +70,14 @@ pub fn ordered_key(OMap map, int index) -> Option[string] {
     let seen = 0;
     let i = 0;
     while i < live.len() {
-        const int flag = switch live[i] { case Some(value) { value } case None { 0 } };
+        const int flag = switch live[i] {
+            case Some(value) {
+                value
+            }
+            case None {
+                0
+            }
+        };
         if flag == 1 {
             if seen == index {
                 return map.keys[i];
@@ -82,13 +96,24 @@ pub fn ordered_value(OMap map, int index) -> Option[string] {
     let seen = 0;
     let i = 0;
     while i < live.len() {
-        const int flag = switch live[i] { case Some(value) { value } case None { 0 } };
+        const int flag = switch live[i] {
+            case Some(value) {
+                value
+            }
+            case None {
+                0
+            }
+        };
         if flag == 1 {
             if seen == index {
                 const Option[int] slot = map.slots[i];
                 const int at = switch slot {
-                    case Some(value) { value }
-                    case None { 0 }
+                    case Some(value) {
+                        value
+                    }
+                    case None {
+                        0
+                    }
                 };
                 return map.values[at];
             }
@@ -109,10 +134,21 @@ pub fn ordered_set(OMap map, string key, string new_value) -> OMap {
     let int found_at = 0 - 1;
     let int i = 0;
     while i < live.len() {
-        const int flag = switch live[i] { case Some(value) { value } case None { 0 } };
+        const int flag = switch live[i] {
+            case Some(value) {
+                value
+            }
+            case None {
+                0
+            }
+        };
         const string existing = switch keys[i] {
-            case Some(text) { text }
-            case None { "" }
+            case Some(text) {
+                text
+            }
+            case None {
+                ""
+            }
         };
         if flag == 1 && existing == key {
             found_at = i;
@@ -126,7 +162,9 @@ pub fn ordered_set(OMap map, string key, string new_value) -> OMap {
     const int at = values.len() - 1;
     if found_at >= 0 {
         slots.set(found_at, at);
-        return OMap { keys: keys, values: values, slots: slots, live: live };
+        return OMap {
+            keys: keys, values: values, slots: slots, live: live
+        };
     }
     let []string new_keys = move keys;
     new_keys.push(key);
@@ -144,24 +182,43 @@ pub fn ordered_get(OMap map, string key) -> OLookup {
     const []int live = map.live;
     let int i = 0;
     while i < live.len() {
-        const int flag = switch live[i] { case Some(value) { value } case None { 0 } };
+        const int flag = switch live[i] {
+            case Some(value) {
+                value
+            }
+            case None {
+                0
+            }
+        };
         const string existing = switch map.keys[i] {
-            case Some(text) { text }
-            case None { "" }
+            case Some(text) {
+                text
+            }
+            case None {
+                ""
+            }
         };
         if flag == 1 && existing == key {
             const Option[int] slot = map.slots[i];
             const int at = switch slot {
-                case Some(value) { value }
-                case None { 0 }
+                case Some(value) {
+                    value
+                }
+                case None {
+                    0
+                }
             };
             const Option[string] value = map.values[at];
-            return OLookup { entries: map, value: value };
+            return OLookup {
+                entries: map, value: value
+            };
         }
         i = i + 1;
     }
     const Option[string] missing = None;
-    return OLookup { entries: map, value: missing };
+    return OLookup {
+        entries: map, value: missing
+    };
 }
 
 /// Remove `key`, returning the map. Removal keeps the order of the rest.
@@ -169,10 +226,21 @@ pub fn ordered_remove(OMap map, string key) -> OMap {
     const []int live = map.live;
     let int i = 0;
     while i < live.len() {
-        const int flag = switch live[i] { case Some(value) { value } case None { 0 } };
+        const int flag = switch live[i] {
+            case Some(value) {
+                value
+            }
+            case None {
+                0
+            }
+        };
         const string existing = switch map.keys[i] {
-            case Some(text) { text }
-            case None { "" }
+            case Some(text) {
+                text
+            }
+            case None {
+                ""
+            }
         };
         if flag == 1 && existing == key {
             live.set(i, 0);

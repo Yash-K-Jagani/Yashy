@@ -86,5 +86,7 @@ impl Allocator for GlobalAllocator {
 /// / `free` on a local binding of that type — dispatch is static, so each call
 /// lowers to the concrete type's `Allocator` symbol with no vtable.
 pub fn global_alloc_value() -> GlobalAllocator {
-    return GlobalAllocator { id: 0 };
+    return GlobalAllocator {
+        id: 0
+    };
 }

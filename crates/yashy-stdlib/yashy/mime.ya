@@ -14,7 +14,9 @@ pub enum MimeError {
 /// A human-readable rendering of a media-type error with its byte offset.
 pub fn describe_mime(MimeError error) -> string {
     return switch error {
-        case Invalid(at) { "invalid media type at byte ${at}" }
+        case Invalid(at) {
+            "invalid media type at byte ${at}"
+        }
     };
 }
 
@@ -32,8 +34,12 @@ pub fn parse_media_type(string text) -> Result[Mime, MimeError] {
     // `-1` is only a local "not found" marker; the function never answers with
     // a sentinel, only `Err(Invalid)`.
     const at = switch text.index_of("/") {
-        case Some(index) { index }
-        case None { 0 - 1 }
+        case Some(index) {
+            index
+        }
+        case None {
+            0 - 1
+        }
     };
     if at < 0 {
         return Err(MimeError.Invalid(0));
@@ -41,8 +47,12 @@ pub fn parse_media_type(string text) -> Result[Mime, MimeError] {
     const after = text.slice(at + 1, text.len());
     const semi = after.index_of(";");
     const subtype = switch semi {
-        case Some(index) { after.slice(0, index) }
-        case None { after }
+        case Some(index) {
+            after.slice(0, index)
+        }
+        case None {
+            after
+        }
     };
     const kind = text.slice(0, at);
     if kind.len() == 0 {
@@ -54,12 +64,19 @@ pub fn parse_media_type(string text) -> Result[Mime, MimeError] {
     const extra = subtype.index_of("/");
     if extra matches Some(_) {
         const int at_extra = switch extra {
-            case Some(index) { index }
-            case None { 0 }
+            case Some(index) {
+                index
+            }
+            case None {
+                0
+            }
         };
         return Err(MimeError.Invalid(at + 1 + at_extra));
     }
-    return Ok(Mime { kind: kind, subtype: subtype });
+    return Ok(Mime {
+        kind: kind, subtype: subtype
+    }
+    );
 }
 
 /// The index of `needle` at or after `start`, or `-1`.
@@ -69,8 +86,12 @@ fn find_from(string text, string needle, int start) -> int {
     }
     const string rest = text.slice(start, text.len());
     return switch rest.index_of(needle) {
-        case Some(index) { start + index }
-        case None { 0 - 1 }
+        case Some(index) {
+            start + index
+        }
+        case None {
+            0 - 1
+        }
     };
 }
 
@@ -108,8 +129,12 @@ pub fn param(string text, string key) -> Option[string] {
         return None;
     }
     const int semi = switch found_semi {
-        case Some(at) { at }
-        case None { 0 }
+        case Some(at) {
+            at
+        }
+        case None {
+            0
+        }
     };
     let int i = semi + 1;
     while i < text.len() {
@@ -125,8 +150,12 @@ pub fn param(string text, string key) -> Option[string] {
             continue;
         }
         const int eq = switch found_eq {
-            case Some(at) { at }
-            case None { 0 }
+            case Some(at) {
+                at
+            }
+            case None {
+                0
+            }
         };
         const string name = trim_mime(part.slice(0, eq));
         if name == key {
@@ -147,14 +176,22 @@ pub fn matches_media(Mime mime, string text, string pattern) -> bool {
         return false;
     }
     const int slash = switch found_slash {
-        case Some(at) { at }
-        case None { 0 }
+        case Some(at) {
+            at
+        }
+        case None {
+            0
+        }
     };
     const string want_kind = trim_mime(pattern.slice(0, slash));
     const string rest = pattern.slice(slash + 1, pattern.len());
     const int semi = switch rest.index_of(";") {
-        case Some(at) { at }
-        case None { rest.len() }
+        case Some(at) {
+            at
+        }
+        case None {
+            rest.len()
+        }
     };
     const string want_sub = trim_mime(rest.slice(0, semi));
     if want_kind != "*" && want_kind != mime.kind {
@@ -176,8 +213,12 @@ pub fn matches_media(Mime mime, string text, string pattern) -> bool {
         }
         const string part = trim_mime(rest.slice(i, end));
         const int eq = switch part.index_of("=") {
-            case Some(at) { at }
-            case None { part.len() }
+            case Some(at) {
+                at
+            }
+            case None {
+                part.len()
+            }
         };
         const string key = trim_mime(part.slice(0, eq));
         const Option[string] actual = param(text, key);
@@ -187,8 +228,12 @@ pub fn matches_media(Mime mime, string text, string pattern) -> bool {
         if eq < part.len() {
             const string want_value = trim_mime(part.slice(eq + 1, part.len()));
             const string got = switch actual {
-                case Some(value) { value }
-                case None { "" }
+                case Some(value) {
+                    value
+                }
+                case None {
+                    ""
+                }
             };
             if got != want_value {
                 return false;
@@ -206,9 +251,9 @@ pub fn is_text(Mime mime) -> bool {
     }
     if mime.kind == "application" {
         return mime.subtype == "json"
-            || mime.subtype == "xml"
-            || mime.subtype == "javascript"
-            || mime.subtype == "x-www-form-urlencoded";
+        || mime.subtype == "xml"
+        || mime.subtype == "javascript"
+        || mime.subtype == "x-www-form-urlencoded";
     }
     return false;
 }

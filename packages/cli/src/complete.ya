@@ -20,8 +20,12 @@ fn options(string declarations) -> []string {
         if !line.is_empty() {
             const parts = line.split("|");
             const name = switch parts[0] {
-                case Some(part) { part.slice(0, part.len()) }
-                case None { "" }
+                case Some(part) {
+                    part.slice(0, part.len())
+                }
+                case None {
+                    ""
+                }
             };
             parts.free();
             words.push("--" + name);

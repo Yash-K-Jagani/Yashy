@@ -1,6 +1,8 @@
 // A service drains once SIGTERM arrives.
 import signal;
+
 import lifecycle;
+
 import time;
 
 fn main() {

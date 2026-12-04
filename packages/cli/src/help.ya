@@ -57,8 +57,12 @@ fn next_line(string text, int start) -> int {
 fn field(string declaration, int index) -> string {
     const parts = declaration.split("|");
     const value = switch parts[index] {
-        case Some(part) { part.slice(0, part.len()) }
-        case None { "" }
+        case Some(part) {
+            part.slice(0, part.len())
+        }
+        case None {
+            ""
+        }
     };
     parts.free();
     return value;

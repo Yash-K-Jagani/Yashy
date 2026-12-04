@@ -37,8 +37,12 @@ pub fn u64() -> int {
 pub fn deterministic() -> bool {
     const Option[string] flag = getenv("YASHY_DETERMINISTIC");
     return switch flag {
-        case Some(value) { value == "1" }
-        case None { false }
+        case Some(value) {
+            value == "1"
+        }
+        case None {
+            false
+        }
     };
 }
 

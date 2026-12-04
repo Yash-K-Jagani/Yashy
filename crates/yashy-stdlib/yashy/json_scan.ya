@@ -269,8 +269,12 @@ pub fn tokens(string text, Limits limits) -> Result[TokenList, StreamError] {
     const Option[StreamError] problem = check_tokens(text, limits);
     if problem matches Some(_) {
         const StreamError failure = switch problem {
-            case Some(value) { value }
-            case None { StreamError.Invalid(0) }
+            case Some(value) {
+                value
+            }
+            case None {
+                StreamError.Invalid(0)
+            }
         };
         return Err(failure);
     }
@@ -354,7 +358,10 @@ pub fn tokens(string text, Limits limits) -> Result[TokenList, StreamError] {
         ends.push(end);
         index = end;
     }
-    return Ok(TokenList { kinds: kinds, starts: starts, ends: ends });
+    return Ok(TokenList {
+        kinds: kinds, starts: starts, ends: ends
+    }
+    );
 }
 
 /// Decode one stored kind back into its enum.
@@ -402,16 +409,31 @@ pub fn at(TokenList events, int index) -> Option[Event] {
     const Option[int] start = events.starts[index];
     const Option[int] end = events.ends[index];
     const int code = switch stored {
-        case Some(value) { value }
-        case None { 0 }
+        case Some(value) {
+            value
+        }
+        case None {
+            0
+        }
     };
     const int first = switch start {
-        case Some(value) { value }
-        case None { 0 }
+        case Some(value) {
+            value
+        }
+        case None {
+            0
+        }
     };
     const int last = switch end {
-        case Some(value) { value }
-        case None { 0 }
+        case Some(value) {
+            value
+        }
+        case None {
+            0
+        }
     };
-    return Some(Event { kind: kind_of(code), start: first, end: last });
+    return Some(Event {
+        kind: kind_of(code), start: first, end: last
+    }
+    );
 }

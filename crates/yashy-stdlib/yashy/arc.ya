@@ -17,12 +17,16 @@ pub struct ArcWeak {
 
 /** Create one atomic strong owner of `value`. */
 pub fn make_arc(int value) -> Arc {
-    return Arc { handle: rc_new(value, 1) };
+    return Arc {
+        handle: rc_new(value, 1)
+    };
 }
 
 /** Add one atomic strong owner. Both handles must be released. */
 pub fn clone_arc(Arc value) -> Arc {
-    return Arc { handle: rc_clone(value.handle) };
+    return Arc {
+        handle: rc_clone(value.handle)
+    };
 }
 
 /** The stored value, or `None` when no strong owner is left. */
@@ -42,7 +46,9 @@ pub fn release_arc(Arc value) {
 
 /** Observe an atomic owner without keeping its value alive. */
 pub fn downgrade_arc(Arc value) -> ArcWeak {
-    return ArcWeak { handle: weak_new(value.handle) };
+    return ArcWeak {
+        handle: weak_new(value.handle)
+    };
 }
 
 /** The number of weak observers, read atomically. */

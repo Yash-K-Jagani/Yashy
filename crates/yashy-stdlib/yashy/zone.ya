@@ -34,8 +34,12 @@ fn shifted(DateTime utc, int offset) -> DateTime {
 fn shifted_option(Option[int] offset, DateTime utc) -> Option[DateTime] {
     const Option[DateTime] missing = None;
     return switch offset {
-        case Some(value) { Some(shifted(utc, value)) }
-        case None { missing }
+        case Some(value) {
+            Some(shifted(utc, value))
+        }
+        case None {
+            missing
+        }
     };
 }
 

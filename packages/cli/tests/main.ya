@@ -5,7 +5,9 @@
 // generated usage on stderr; the main happy path is asserted here.
 
 import cli;
+
 import help;
+
 import complete;
 
 fn declarations() -> string {

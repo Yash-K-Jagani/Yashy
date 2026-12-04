@@ -7,9 +7,9 @@
 import net;
 
 extern "C" {
-    unsafe fn yashy_unix_listen(*const u8 path) -> i64;
+    unsafe fn yashy_unix_listen(* const u8 path) -> i64;
     unsafe fn yashy_unix_accept(i64 listener) -> i64;
-    unsafe fn yashy_unix_connect(*const u8 path) -> i64;
+    unsafe fn yashy_unix_connect(* const u8 path) -> i64;
 }
 
 /** A listening Unix socket at `path`. */
@@ -28,7 +28,10 @@ cfg(unix) pub unsafe fn unix_listen(string path) -> Result[UnixListener, NetErro
     if fd < 0 {
         return Err(net.take_error());
     }
-    return Ok(UnixListener { fd: fd });
+    return Ok(UnixListener {
+        fd: fd
+    }
+    );
 }
 
 /** Accept one connection on a Unix listener. */
@@ -37,7 +40,10 @@ cfg(unix) pub unsafe fn unix_accept(UnixListener listener) -> Result[UnixStream,
     if fd < 0 {
         return Err(net.take_error());
     }
-    return Ok(UnixStream { fd: fd });
+    return Ok(UnixStream {
+        fd: fd
+    }
+    );
 }
 
 /** Connect to a Unix socket path. */
@@ -46,7 +52,10 @@ cfg(unix) pub unsafe fn unix_connect(string path) -> Result[UnixStream, NetError
     if fd < 0 {
         return Err(net.take_error());
     }
-    return Ok(UnixStream { fd: fd });
+    return Ok(UnixStream {
+        fd: fd
+    }
+    );
 }
 
 /** Send bytes on a connected Unix stream. */
@@ -68,4 +77,3 @@ cfg(unix) pub unsafe fn unix_close(UnixStream peer) {
 cfg(unix) pub unsafe fn unix_close_listener(UnixListener listener) {
     net.net_close_fd(listener.fd);
 }
-

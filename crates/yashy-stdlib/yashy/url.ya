@@ -15,7 +15,9 @@ pub enum UrlError {
 /// A human-readable rendering of a URL error with its byte offset.
 pub fn describe_url(UrlError error) -> string {
     return switch error {
-        case Invalid(at) { "invalid URL at byte ${at}" }
+        case Invalid(at) {
+            "invalid URL at byte ${at}"
+        }
     };
 }
 
@@ -36,8 +38,12 @@ pub struct Url {
 fn index_of_or(string text, string needle) -> int {
     const found = text.index_of(needle);
     return switch found {
-        case Some(index) { index }
-        case None { 0 - 1 }
+        case Some(index) {
+            index
+        }
+        case None {
+            0 - 1
+        }
     };
 }
 
@@ -48,8 +54,12 @@ fn url_find_from(string text, string needle, int start) -> int {
     }
     const string rest = text.slice(start, text.len());
     return switch rest.index_of(needle) {
-        case Some(index) { start + index }
-        case None { 0 - 1 }
+        case Some(index) {
+            start + index
+        }
+        case None {
+            0 - 1
+        }
     };
 }
 
@@ -160,7 +170,8 @@ pub fn parse_url(string text) -> Result[Url, UrlError] {
         path: path,
         query: query,
         fragment: fragment,
-    });
+    }
+    );
 }
 
 /// The port after a colon, parsed as a decimal integer, or `-1` when it is
@@ -168,8 +179,12 @@ pub fn parse_url(string text) -> Result[Url, UrlError] {
 fn port_of(string authority, int colon) -> int {
     const text = authority.slice(colon + 1, authority.len());
     const parsed = switch text.parse_i64() {
-        case Some(value) { value }
-        case None { 0 - 1 }
+        case Some(value) {
+            value
+        }
+        case None {
+            0 - 1
+        }
     };
     if parsed < 0 || parsed > 65535 {
         return 0 - 1;
@@ -287,7 +302,7 @@ fn is_scheme(string text) -> bool {
     while i < text.len() {
         const b = text.byte_at(i).to_int();
         const ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
-            || (b >= 48 && b <= 57) || b == 43 || b == 45 || b == 46;
+        || (b >= 48 && b <= 57) || b == 43 || b == 45 || b == 46;
         if !ok {
             return false;
         }
@@ -305,8 +320,12 @@ fn remove_dot_segments(string path) -> string {
     let out = "";
     for i in 0..segments.len() {
         const part = switch segments[i] {
-            case Some(p) { p }
-            case None { "" }
+            case Some(p) {
+                p
+            }
+            case None {
+                ""
+            }
         };
         if part == "." || part.len() == 0 {
             continue;

@@ -12,12 +12,20 @@ pub fn run_table([]string names, []bool results) -> int {
     let failed = 0;
     for i in 0..count {
         const name = switch names[i] {
-            case Some(value) { value }
-            case None { "?" }
+            case Some(value) {
+                value
+            }
+            case None {
+                "?"
+            }
         };
         const passed = switch results[i] {
-            case Some(value) { value }
-            case None { false }
+            case Some(value) {
+                value
+            }
+            case None {
+                false
+            }
         };
         if !passed {
             print("FAIL case ${name}");

@@ -44,8 +44,12 @@ pub struct JsonDoc {
 pub fn kind(JsonDoc doc, int index) -> int {
     const Option[int] found = doc.kinds[index];
     return switch found {
-        case Some(code) { code }
-        case None { 0 - 1 }
+        case Some(code) {
+            code
+        }
+        case None {
+            0 - 1
+        }
     };
 }
 
@@ -59,8 +63,12 @@ pub fn value(JsonDoc doc, int index) -> Option[string] {
 pub fn key(JsonDoc doc, int index) -> string {
     const Option[string] found = doc.keys[index];
     return switch found {
-        case Some(text) { text }
-        case None { "" }
+        case Some(text) {
+            text
+        }
+        case None {
+            ""
+        }
     };
 }
 
@@ -68,8 +76,12 @@ pub fn key(JsonDoc doc, int index) -> string {
 pub fn parent_doc(JsonDoc doc, int index) -> int {
     const Option[int] found = doc.parents[index];
     return switch found {
-        case Some(value) { value }
-        case None { 0 - 1 }
+        case Some(value) {
+            value
+        }
+        case None {
+            0 - 1
+        }
     };
 }
 
@@ -133,8 +145,12 @@ pub fn int_value(JsonDoc doc, int node) -> Option[int] {
         return None;
     }
     const string text = switch found {
-        case Some(raw) { raw }
-        case None { "" }
+        case Some(raw) {
+            raw
+        }
+        case None {
+            ""
+        }
     };
     return text.parse_i64();
 }
@@ -149,8 +165,12 @@ pub fn float_value(JsonDoc doc, int node) -> Option[float] {
         return None;
     }
     const string text = switch found {
-        case Some(raw) { raw }
-        case None { "" }
+        case Some(raw) {
+            raw
+        }
+        case None {
+            ""
+        }
     };
     return text.parse_f64();
 }
@@ -165,8 +185,12 @@ pub fn bool_value(JsonDoc doc, int node) -> Option[bool] {
         return None;
     }
     const string text = switch found {
-        case Some(raw) { raw }
-        case None { "" }
+        case Some(raw) {
+            raw
+        }
+        case None {
+            ""
+        }
     };
     return Some(text == "true");
 }
@@ -197,7 +221,7 @@ pub fn emit_doc(JsonDoc doc) -> string {
 /// answer. This is the streaming counterpart to the token reader in
 /// `json_scan`: a caller that cannot hold the whole output can consume it as
 /// it is produced.
-pub fn write_stream(JsonDoc doc, fn(string) -> void sink) {
+pub fn write_stream(JsonDoc doc, fn (string) -> void sink) {
     if count(doc) == 0 {
         sink("null");
         return;
@@ -205,7 +229,7 @@ pub fn write_stream(JsonDoc doc, fn(string) -> void sink) {
     emit_stream_node(doc, 0, sink);
 }
 
-fn emit_stream_node(JsonDoc doc, int index, fn(string) -> void sink) {
+fn emit_stream_node(JsonDoc doc, int index, fn (string) -> void sink) {
     const int code = kind(doc, index);
     if code == 0 {
         sink("null");
@@ -214,8 +238,12 @@ fn emit_stream_node(JsonDoc doc, int index, fn(string) -> void sink) {
     if code == 1 || code == 2 || code == 3 {
         const Option[string] found = value(doc, index);
         const string text = switch found {
-            case Some(raw) { raw }
-            case None { "null" }
+            case Some(raw) {
+                raw
+            }
+            case None {
+                "null"
+            }
         };
         sink(text);
         return;
@@ -223,8 +251,12 @@ fn emit_stream_node(JsonDoc doc, int index, fn(string) -> void sink) {
     if code == 4 {
         const Option[string] found = value(doc, index);
         const string text = switch found {
-            case Some(raw) { raw }
-            case None { "" }
+            case Some(raw) {
+                raw
+            }
+            case None {
+                ""
+            }
         };
         sink(JSON.quote(text));
         return;
@@ -263,15 +295,23 @@ fn emit_node(JsonDoc doc, int index) -> string {
     if code == 1 || code == 2 || code == 3 {
         const Option[string] found = value(doc, index);
         return switch found {
-            case Some(text) { text }
-            case None { "null" }
+            case Some(text) {
+                text
+            }
+            case None {
+                "null"
+            }
         };
     }
     if code == 4 {
         const Option[string] found = value(doc, index);
         const string text = switch found {
-            case Some(raw) { raw }
-            case None { "" }
+            case Some(raw) {
+                raw
+            }
+            case None {
+                ""
+            }
         };
         return JSON.quote(text);
     }
@@ -382,17 +422,17 @@ fn append_codepoint(string out, int cp) -> string {
     }
     if cp < 2048 {
         return out + (192 + (cp >> 6)).to_char().to_string()
-            + (128 + (cp & 63)).to_char().to_string();
+        + (128 + (cp & 63)).to_char().to_string();
     }
     if cp < 65536 {
         return out + (224 + (cp >> 12)).to_char().to_string()
-            + (128 + ((cp >> 6) & 63)).to_char().to_string()
-            + (128 + (cp & 63)).to_char().to_string();
-    }
-    return out + (240 + (cp >> 18)).to_char().to_string()
-        + (128 + ((cp >> 12) & 63)).to_char().to_string()
         + (128 + ((cp >> 6) & 63)).to_char().to_string()
         + (128 + (cp & 63)).to_char().to_string();
+    }
+    return out + (240 + (cp >> 18)).to_char().to_string()
+    + (128 + ((cp >> 12) & 63)).to_char().to_string()
+    + (128 + ((cp >> 6) & 63)).to_char().to_string()
+    + (128 + (cp & 63)).to_char().to_string();
 }
 
 /// Whether the escapes in the quoted string `text[start..end]` are valid.
@@ -435,7 +475,7 @@ fn valid_escapes(string text, int start, int end) -> bool {
                 i = i + 6;
             }
         } else if code == 34 || code == 92 || code == 47 || code == 98 || code == 102
-            || code == 110 || code == 114 || code == 116
+        || code == 110 || code == 114 || code == 116
         {
             i = i + 2;
         } else {
@@ -500,7 +540,10 @@ fn decode_string(string text, int start, int end) -> string {
 
 /// Parse a document. A malformed input answers `Err` with a byte offset.
 pub fn parse_doc(string text) -> Result[JsonDoc, DocError] {
-    return parse_with_doc(text, DocLimits { max_depth: 0, max_bytes: 0 });
+    return parse_with_doc(text, DocLimits {
+        max_depth: 0, max_bytes: 0
+    }
+    );
 }
 
 /// The 1-based line containing `byte`: one more than the newlines before it.
@@ -700,8 +743,12 @@ fn validate(string text, DocLimits limits) -> Option[DocError] {
                 index = index + 1;
                 const Option[int] stored = containers[depth - 1];
                 const int enclosing = switch stored {
-                    case Some(code) { code }
-                    case None { 1 }
+                    case Some(code) {
+                        code
+                    }
+                    case None {
+                        1
+                    }
                 };
                 if enclosing == 0 {
                     state = 1;
@@ -746,7 +793,6 @@ fn validate(string text, DocLimits limits) -> Option[DocError] {
     return None;
 }
 
-
 /// Parse with explicit depth and byte caps. Validation runs first, so the
 /// building pass below has no failure paths and no linear value is ever freed
 /// conditionally.
@@ -754,8 +800,12 @@ pub fn parse_with_doc(string text, DocLimits limits) -> Result[JsonDoc, DocError
     const Option[DocError] problem = validate(text, limits);
     if problem matches Some(_) {
         const DocError error = switch problem {
-            case Some(found) { found }
-            case None { invalid_at(text, 0) }
+            case Some(found) {
+                found
+            }
+            case None {
+                invalid_at(text, 0)
+            }
         };
         return Err(error);
     }
@@ -786,8 +836,12 @@ pub fn parse_with_doc(string text, DocLimits limits) -> Result[JsonDoc, DocError
         if depth > 0 {
             const Option[int] top = stack[depth - 1];
             host = switch top {
-                case Some(value) { value }
-                case None { 0 - 1 }
+                case Some(value) {
+                    value
+                }
+                case None {
+                    0 - 1
+                }
             };
         }
 
@@ -880,14 +934,22 @@ pub fn parse_with_doc(string text, DocLimits limits) -> Result[JsonDoc, DocError
                 if depth > 0 {
                     const Option[int] enclosing = stack[depth - 1];
                     host_id = switch enclosing {
-                        case Some(value) { value }
-                        case None { 0 - 1 }
+                        case Some(value) {
+                            value
+                        }
+                        case None {
+                            0 - 1
+                        }
                     };
                 }
                 const Option[int] stored_kind = kinds[host_id];
                 const int host_kind = switch stored_kind {
-                    case Some(code) { code }
-                    case None { 6 }
+                    case Some(code) {
+                        code
+                    }
+                    case None {
+                        6
+                    }
                 };
                 if host_kind == 6 {
                     state = 1;
@@ -907,5 +969,8 @@ pub fn parse_with_doc(string text, DocLimits limits) -> Result[JsonDoc, DocError
     }
 
     stack.free();
-    return Ok(JsonDoc { kinds: kinds, values: values, parents: parents, keys: keys });
+    return Ok(JsonDoc {
+        kinds: kinds, values: values, parents: parents, keys: keys
+    }
+    );
 }

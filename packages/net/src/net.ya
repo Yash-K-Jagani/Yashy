@@ -56,15 +56,33 @@ pub enum NetError {
 /// Render a network error as a stable sentence.
 pub fn net_describe(NetError error) -> string {
     return switch error {
-        case Refused { "connection refused" }
-        case Reset { "connection reset" }
-        case Timeout { "operation timed out" }
-        case Cancelled { "operation cancelled" }
-        case Dns { "name resolution failed" }
-        case AddressInUse { "address already in use" }
-        case Closed { "socket already closed" }
-        case Other { "socket failure" }
-        case Failure { "socket failure" }
+        case Refused {
+            "connection refused"
+        }
+        case Reset {
+            "connection reset"
+        }
+        case Timeout {
+            "operation timed out"
+        }
+        case Cancelled {
+            "operation cancelled"
+        }
+        case Dns {
+            "name resolution failed"
+        }
+        case AddressInUse {
+            "address already in use"
+        }
+        case Closed {
+            "socket already closed"
+        }
+        case Other {
+            "socket failure"
+        }
+        case Failure {
+            "socket failure"
+        }
     };
 }
 
@@ -78,15 +96,33 @@ pub fn take_error_code() -> int {
 pub fn take_error() -> NetError {
     const code = yashy_net_last_error();
     return switch code {
-        case 1 { NetError.Refused }
-        case 2 { NetError.Reset }
-        case 3 { NetError.Timeout }
-        case 4 { NetError.Cancelled }
-        case 5 { NetError.Dns }
-        case 6 { NetError.AddressInUse }
-        case 7 { NetError.Other }
-        case 8 { NetError.Closed }
-        default { NetError.Failure }
+        case 1 {
+            NetError.Refused
+        }
+        case 2 {
+            NetError.Reset
+        }
+        case 3 {
+            NetError.Timeout
+        }
+        case 4 {
+            NetError.Cancelled
+        }
+        case 5 {
+            NetError.Dns
+        }
+        case 6 {
+            NetError.AddressInUse
+        }
+        case 7 {
+            NetError.Other
+        }
+        case 8 {
+            NetError.Closed
+        }
+        default {
+            NetError.Failure
+        }
     };
 }
 

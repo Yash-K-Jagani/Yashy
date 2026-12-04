@@ -18,7 +18,9 @@ pub enum YamlError {
 /// A human-readable rendering of a YAML error with its byte offset.
 pub fn describe_yaml(YamlError error) -> string {
     return switch error {
-        case Invalid(at) { "invalid YAML at byte ${at}" }
+        case Invalid(at) {
+            "invalid YAML at byte ${at}"
+        }
     };
 }
 
@@ -35,8 +37,12 @@ pub struct YamlDoc {
 pub fn kind_of_yaml(YamlDoc doc, int index) -> int {
     const Option[int] found = doc.kinds[index];
     return switch found {
-        case Some(code) { code }
-        case None { 0 - 1 }
+        case Some(code) {
+            code
+        }
+        case None {
+            0 - 1
+        }
     };
 }
 
@@ -44,8 +50,12 @@ pub fn kind_of_yaml(YamlDoc doc, int index) -> int {
 pub fn indent_of_yaml(YamlDoc doc, int index) -> int {
     const Option[int] found = doc.indents[index];
     return switch found {
-        case Some(level) { level }
-        case None { 0 - 1 }
+        case Some(level) {
+            level
+        }
+        case None {
+            0 - 1
+        }
     };
 }
 
@@ -53,8 +63,12 @@ pub fn indent_of_yaml(YamlDoc doc, int index) -> int {
 pub fn key_of_yaml(YamlDoc doc, int index) -> string {
     const Option[string] found = doc.keys[index];
     return switch found {
-        case Some(text) { text }
-        case None { "" }
+        case Some(text) {
+            text
+        }
+        case None {
+            ""
+        }
     };
 }
 
@@ -109,8 +123,12 @@ pub fn emit_yaml(YamlDoc doc) -> string {
         }
         const int code = kind_of_yaml(doc, i);
         const string value = switch value_of_yaml(doc, i) {
-            case Some(text) { text }
-            case None { "" }
+            case Some(text) {
+                text
+            }
+            case None {
+                ""
+            }
         };
         if code == 3 {
             out = out + spaces + "- " + value + "\n";
@@ -219,8 +237,12 @@ fn validate_yaml(string text) -> int {
         }
         const string body = line.slice(spaces, line.len());
         const int hash = switch body.index_of("#") {
-            case Some(at) { at }
-            case None { body.len() }
+            case Some(at) {
+                at
+            }
+            case None {
+                body.len()
+            }
         };
         const string content = trim_yaml(body.slice(0, hash));
         const int code = line_kind(content);
@@ -230,8 +252,12 @@ fn validate_yaml(string text) -> int {
         }
         if code == 1 {
             const int colon = switch content.index_of(":") {
-                case Some(at) { at }
-                case None { 0 }
+                case Some(at) {
+                    at
+                }
+                case None {
+                    0
+                }
             };
             const string key = trim_yaml(content.slice(0, colon));
             const string value = trim_yaml(content.slice(colon + 1, content.len()));
@@ -277,8 +303,12 @@ pub fn parse_yaml(string text) -> Result[YamlDoc, YamlError] {
         const int spaces = leading_spaces(line);
         const string body = line.slice(spaces, line.len());
         const int hash = switch body.index_of("#") {
-            case Some(at) { at }
-            case None { body.len() }
+            case Some(at) {
+                at
+            }
+            case None {
+                body.len()
+            }
         };
         const string content = trim_yaml(body.slice(0, hash));
         const int code = line_kind(content);
@@ -291,8 +321,12 @@ pub fn parse_yaml(string text) -> Result[YamlDoc, YamlError] {
             values.push(trim_yaml(content.slice(1, content.len())));
         } else if code == 1 {
             const int colon = switch content.index_of(":") {
-                case Some(at) { at }
-                case None { 0 }
+                case Some(at) {
+                    at
+                }
+                case None {
+                    0
+                }
             };
             const string key = trim_yaml(content.slice(0, colon));
             const string value = trim_yaml(content.slice(colon + 1, content.len()));
@@ -316,5 +350,6 @@ pub fn parse_yaml(string text) -> Result[YamlDoc, YamlError] {
         kinds: kinds,
         keys: keys,
         values: values,
-    });
+    }
+    );
 }

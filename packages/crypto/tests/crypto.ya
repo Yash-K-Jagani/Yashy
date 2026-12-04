@@ -1,18 +1,28 @@
 import crypto;
+
 import rand;
+
 import text;
 
 fn show(Result[string, CryptoError] answer) -> string {
     return switch answer {
-        case Ok(value) { value }
-        case Err(error) { "ERR:" + crypto.crypto_describe(error) }
+        case Ok(value) {
+            value
+        }
+        case Err(error) {
+            "ERR:" + crypto.crypto_describe(error)
+        }
     };
 }
 
 fn yes(Result[bool, CryptoError] answer) -> bool {
     return switch answer {
-        case Ok(value) { value }
-        case Err(_) { false }
+        case Ok(value) {
+            value
+        }
+        case Err(_) {
+            false
+        }
     };
 }
 
@@ -82,8 +92,12 @@ fn main() {
 
     const draw = rand.csprng_bytes(1048576);
     const random_bytes = switch draw {
-        case Ok(value) { value }
-        case Err(_) { []char {} }
+        case Ok(value) {
+            value
+        }
+        case Err(_) {
+            []char {}
+        }
     };
     const random_hex = text.hex_encode(random_bytes);
     const packed_random = show(crypto.compress_zlib_hex(random_hex, 6));
@@ -91,4 +105,3 @@ fn main() {
     const zstd_random = show(crypto.compress_zstd_hex(random_hex, 3));
     print("zstd-random ${show(crypto.decompress_zstd_hex(zstd_random, 1048576)) == random_hex}");
 }
-

@@ -19,12 +19,16 @@ pub struct Weak {
 
 /** Create one strong owner of `value`. */
 pub fn make_rc(int value) -> Rc {
-    return Rc { handle: rc_new(value, 0) };
+    return Rc {
+        handle: rc_new(value, 0)
+    };
 }
 
 /** Add one strong owner. The handles are equal but both must be released. */
 pub fn clone_rc(Rc value) -> Rc {
-    return Rc { handle: rc_clone(value.handle) };
+    return Rc {
+        handle: rc_clone(value.handle)
+    };
 }
 
 /** The stored value, or `None` when no strong owner is left. */
@@ -44,7 +48,9 @@ pub fn release_rc(Rc value) {
 
 /** Observe a strong owner without keeping its value alive. */
 pub fn downgrade_rc(Rc value) -> Weak {
-    return Weak { handle: weak_new(value.handle) };
+    return Weak {
+        handle: weak_new(value.handle)
+    };
 }
 
 /** The number of weak observers. */

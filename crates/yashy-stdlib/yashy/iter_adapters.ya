@@ -12,11 +12,18 @@ import iter;
 
 /// Call `visit(index, value)` for every element of `items`, starting at 0.
 /// The index is never negative. Returns `items` so the caller keeps ownership.
-pub fn enumerate[T]([]T items, fn(int, T) -> void visit) -> []T {
+pub fn enumerate[T]([]T items, fn (int, T) -> void visit) -> []T {
     let i = 0;
     while i < items.len() {
         const o = items[i];
-        const v = switch o { case Some(x) { x } case None { panic("enumerate: index in range") } };
+        const v = switch o {
+            case Some(x) {
+                x
+            }
+            case None {
+                panic("enumerate: index in range")
+            }
+        };
         visit(i, v);
         i = i + 1;
     }
@@ -33,34 +40,54 @@ pub struct PairSeq[A, B] {
 
 /// Call `visit(left, right)` for the paired elements of `left` and `right`,
 /// stopping at the shorter input and never reading past either. Returns both.
-pub fn zip[A, B]([]A left, []B right, fn(A, B) -> void visit) -> PairSeq[A, B] {
+pub fn zip[A, B]([]A left, []B right, fn (A, B) -> void visit) -> PairSeq[A, B] {
     const n = left.len();
     const m = right.len();
     let count = n;
-    if m < count { count = m; }
+    if m < count {
+        count = m;
+    }
     let i = 0;
     while i < count {
         const oa = left[i];
         const ob = right[i];
-        const a = switch oa { case Some(x) { x } case None { panic("zip: index in range") } };
-        const b = switch ob { case Some(x) { x } case None { panic("zip: index in range") } };
+        const a = switch oa {
+            case Some(x) {
+                x
+            }
+            case None {
+                panic("zip: index in range")
+            }
+        };
+        const b = switch ob {
+            case Some(x) {
+                x
+            }
+            case None {
+                panic("zip: index in range")
+            }
+        };
         visit(a, b);
         i = i + 1;
     }
-    return PairSeq { left: left, right: right };
+    return PairSeq {
+        left: left, right: right
+    };
 }
 
 /// Call `visit(start, end)` for each non-overlapping window of `size`
 /// consecutive elements. `start` is included and `end` excluded; a trailing
 /// partial window is still visited, so every element is covered exactly once.
 /// A non-positive `size` is an assertion failure rather than an infinite loop.
-pub fn chunks[T]([]T items, int size, fn(int, int) -> void visit) -> []T {
+pub fn chunks[T]([]T items, int size, fn (int, int) -> void visit) -> []T {
     assert(size > 0);
     const n = items.len();
     let start = 0;
     while start < n {
         let end = start + size;
-        if end > n { end = n; }
+        if end > n {
+            end = n;
+        }
         visit(start, end);
         start = end;
     }
@@ -71,10 +98,12 @@ pub fn chunks[T]([]T items, int size, fn(int, int) -> void visit) -> []T {
 /// elements, left to right. `start` is included and `end` excluded. A `size`
 /// larger than the sequence visits nothing; a non-positive `size` is an
 /// assertion failure.
-pub fn windows[T]([]T items, int size, fn(int, int) -> void visit) -> []T {
+pub fn windows[T]([]T items, int size, fn (int, int) -> void visit) -> []T {
     assert(size > 0);
     const n = items.len();
-    if size > n { return items; }
+    if size > n {
+        return items;
+    }
     let start = 0;
     while start + size <= n {
         visit(start, start + size);
@@ -85,15 +114,26 @@ pub fn windows[T]([]T items, int size, fn(int, int) -> void visit) -> []T {
 
 /// Call `visit(value)` for the first `count` elements, or all of them when
 /// `count` is larger. A non-positive `count` visits nothing.
-pub fn take[T]([]T items, int count, fn(T) -> void visit) -> []T {
+pub fn take[T]([]T items, int count, fn (T) -> void visit) -> []T {
     const n = items.len();
     let limit = count;
-    if limit > n { limit = n; }
-    if limit < 0 { limit = 0; }
+    if limit > n {
+        limit = n;
+    }
+    if limit < 0 {
+        limit = 0;
+    }
     let i = 0;
     while i < limit {
         const o = items[i];
-        const v = switch o { case Some(x) { x } case None { panic("take: index in range") } };
+        const v = switch o {
+            case Some(x) {
+                x
+            }
+            case None {
+                panic("take: index in range")
+            }
+        };
         visit(v);
         i = i + 1;
     }
@@ -102,14 +142,23 @@ pub fn take[T]([]T items, int count, fn(T) -> void visit) -> []T {
 
 /// Call `visit(value)` for every element after the first `count`. A non-positive
 /// `count` visits all elements; a `count` past the end visits nothing.
-pub fn skip[T]([]T items, int count, fn(T) -> void visit) -> []T {
+pub fn skip[T]([]T items, int count, fn (T) -> void visit) -> []T {
     const n = items.len();
     let start = count;
-    if start < 0 { start = 0; }
+    if start < 0 {
+        start = 0;
+    }
     let i = start;
     while i < n {
         const o = items[i];
-        const v = switch o { case Some(x) { x } case None { panic("skip: index in range") } };
+        const v = switch o {
+            case Some(x) {
+                x
+            }
+            case None {
+                panic("skip: index in range")
+            }
+        };
         visit(v);
         i = i + 1;
     }
@@ -117,12 +166,19 @@ pub fn skip[T]([]T items, int count, fn(T) -> void visit) -> []T {
 }
 
 /// Call `visit(value)` for every element from last to first.
-pub fn rev[T]([]T items, fn(T) -> void visit) -> []T {
+pub fn rev[T]([]T items, fn (T) -> void visit) -> []T {
     let i = items.len();
     while i > 0 {
         i = i - 1;
         const o = items[i];
-        const v = switch o { case Some(x) { x } case None { panic("rev: index in range") } };
+        const v = switch o {
+            case Some(x) {
+                x
+            }
+            case None {
+                panic("rev: index in range")
+            }
+        };
         visit(v);
     }
     return items;
@@ -130,22 +186,38 @@ pub fn rev[T]([]T items, fn(T) -> void visit) -> []T {
 
 /// Call `visit(value)` for every element of `left` then every element of
 /// `right`, preserving each sequence's order. Returns both slices.
-pub fn chain[A]([]A left, []A right, fn(A) -> void visit) -> PairSeq[A, A] {
+pub fn chain[A]([]A left, []A right, fn (A) -> void visit) -> PairSeq[A, A] {
     let i = 0;
     while i < left.len() {
         const o = left[i];
-        const v = switch o { case Some(x) { x } case None { panic("chain: index in range") } };
+        const v = switch o {
+            case Some(x) {
+                x
+            }
+            case None {
+                panic("chain: index in range")
+            }
+        };
         visit(v);
         i = i + 1;
     }
     i = 0;
     while i < right.len() {
         const o = right[i];
-        const v = switch o { case Some(x) { x } case None { panic("chain: index in range") } };
+        const v = switch o {
+            case Some(x) {
+                x
+            }
+            case None {
+                panic("chain: index in range")
+            }
+        };
         visit(v);
         i = i + 1;
     }
-    return PairSeq { left: left, right: right };
+    return PairSeq {
+        left: left, right: right
+    };
 }
 
 // --- Adapters as iterator types ---------------------------------------------
@@ -160,8 +232,12 @@ pub fn chain[A]([]A left, []A right, fn(A) -> void visit) -> PairSeq[A, A] {
 fn pair_index[T](int index, Option[T] value) -> Option[(int, T)] {
     const Option[(int, T)] missing = None;
     return switch value {
-        case Some(element) { Some((index, element)) }
-        case None { missing }
+        case Some(element) {
+            Some((index, element))
+        }
+        case None {
+            missing
+        }
     };
 }
 
@@ -171,11 +247,17 @@ fn pair_both[A, B](Option[A] left, Option[B] right) -> Option[(A, B)] {
     return switch left {
         case Some(a) {
             switch right {
-                case Some(b) { Some((a, b)) }
-                case None { missing }
+                case Some(b) {
+                    Some((a, b))
+                }
+                case None {
+                    missing
+                }
             }
         }
-        case None { missing }
+        case None {
+            missing
+        }
     };
 }
 
@@ -188,7 +270,9 @@ pub struct Enumerate[T] {
 
 /** Wrap `values` in an iterator that yields `(index, element)` from zero. */
 pub fn enumerate_of[T]([]T values) -> Enumerate[T] {
-    return Enumerate { values: values, at: 0, len: values.len() };
+    return Enumerate {
+        values: values, at: 0, len: values.len()
+    };
 }
 
 impl Iterator for Enumerate[T] {
@@ -213,9 +297,15 @@ pub struct Take[T] {
 /** Wrap the first `count` elements of `values` in an iterator. */
 pub fn take_of[T]([]T values, int count) -> Take[T] {
     let len = count;
-    if len > values.len() { len = values.len(); }
-    if len < 0 { len = 0; }
-    return Take { values: values, at: 0, len: len };
+    if len > values.len() {
+        len = values.len();
+    }
+    if len < 0 {
+        len = 0;
+    }
+    return Take {
+        values: values, at: 0, len: len
+    };
 }
 
 impl Iterator for Take[T] {
@@ -240,8 +330,12 @@ pub struct Skip[T] {
 /** Wrap `values` in an iterator that skips its first `count` elements. */
 pub fn skip_of[T]([]T values, int count) -> Skip[T] {
     let at = count;
-    if at < 0 { at = 0; }
-    return Skip { values: values, at: at, len: values.len() };
+    if at < 0 {
+        at = 0;
+    }
+    return Skip {
+        values: values, at: at, len: values.len()
+    };
 }
 
 impl Iterator for Skip[T] {
@@ -265,7 +359,9 @@ pub struct Rev[T] {
 
 /** Wrap `values` in an iterator that walks it backwards. */
 pub fn rev_of[T]([]T values) -> Rev[T] {
-    return Rev { values: values, at: values.len() };
+    return Rev {
+        values: values, at: values.len()
+    };
 }
 
 impl Iterator for Rev[T] {
@@ -292,8 +388,12 @@ pub struct Zip[A, B] {
 /** Wrap two slices in an iterator of pairs, stopping at the shorter one. */
 pub fn zip_of[A, B]([]A left, []B right) -> Zip[A, B] {
     let len = left.len();
-    if right.len() < len { len = right.len(); }
-    return Zip { left: left, right: right, at: 0, len: len };
+    if right.len() < len {
+        len = right.len();
+    }
+    return Zip {
+        left: left, right: right, at: 0, len: len
+    };
 }
 
 impl Iterator for Zip[A, B] {
@@ -321,7 +421,9 @@ pub struct Chain[T] {
 pub fn chain_of[T]([]T left, []T right) -> Chain[T] {
     const left_len = left.len();
     const right_len = right.len();
-    return Chain { left: left, right: right, at: 0, left_len: left_len, right_len: right_len };
+    return Chain {
+        left: left, right: right, at: 0, left_len: left_len, right_len: right_len
+    };
 }
 
 impl Iterator for Chain[T] {
@@ -352,7 +454,9 @@ pub struct Chunks {
 /** Describe the chunks of `len` elements in consecutive windows of `size`. */
 pub fn chunks_of(int len, int size) -> Chunks {
     assert(size > 0);
-    return Chunks { len: len, size: size, at: 0 };
+    return Chunks {
+        len: len, size: size, at: 0
+    };
 }
 
 impl Iterator for Chunks {
@@ -363,7 +467,9 @@ impl Iterator for Chunks {
             return None;
         }
         let end = at + self[0].size;
-        if end > self[0].len { end = self[0].len; }
+        if end > self[0].len {
+            end = self[0].len;
+        }
         self[0].at = end;
         return Some((at, end));
     }
@@ -380,8 +486,12 @@ pub struct Windows {
 pub fn windows_of(int len, int size) -> Windows {
     assert(size > 0);
     let at = 0;
-    if len < size { at = len + 1; }
-    return Windows { len: len, size: size, at: at };
+    if len < size {
+        at = len + 1;
+    }
+    return Windows {
+        len: len, size: size, at: at
+    };
 }
 
 impl Iterator for Windows {

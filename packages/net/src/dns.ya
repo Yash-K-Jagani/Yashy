@@ -9,7 +9,7 @@
 import net;
 
 extern "C" {
-    unsafe fn yashy_dns_resolve(*const u8 host, i64 port) -> string;
+    unsafe fn yashy_dns_resolve(* const u8 host, i64 port) -> string;
 }
 
 /// Resolve `host` to newline-separated IPv4/IPv6 address text, or a typed

@@ -22,7 +22,9 @@ pub enum XmlError {
 /// A human-readable rendering of an XML error with its byte offset.
 pub fn describe_xml(XmlError error) -> string {
     return switch error {
-        case Invalid(at) { "invalid XML at byte ${at}" }
+        case Invalid(at) {
+            "invalid XML at byte ${at}"
+        }
     };
 }
 
@@ -39,8 +41,12 @@ pub struct XmlDoc {
 pub fn root_name(XmlDoc doc) -> string {
     const Option[string] found = doc.names[0];
     return switch found {
-        case Some(text) { text }
-        case None { "" }
+        case Some(text) {
+            text
+        }
+        case None {
+            ""
+        }
     };
 }
 
@@ -48,8 +54,12 @@ pub fn root_name(XmlDoc doc) -> string {
 pub fn depth_of_xml(XmlDoc doc, int index) -> int {
     const Option[int] found = doc.depths[index];
     return switch found {
-        case Some(value) { value }
-        case None { 0 - 1 }
+        case Some(value) {
+            value
+        }
+        case None {
+            0 - 1
+        }
     };
 }
 
@@ -57,8 +67,12 @@ pub fn depth_of_xml(XmlDoc doc, int index) -> int {
 pub fn name_of_xml(XmlDoc doc, int index) -> string {
     const Option[string] found = doc.names[index];
     return switch found {
-        case Some(text) { text }
-        case None { "" }
+        case Some(text) {
+            text
+        }
+        case None {
+            ""
+        }
     };
 }
 
@@ -113,8 +127,12 @@ pub fn emit_xml(XmlDoc doc) -> string {
         while open_stack.len() > level {
             const int top = open_stack.len() - 1;
             const string close_name = switch open_stack[top] {
-                case Some(name) { name }
-                case None { "" }
+                case Some(name) {
+                    name
+                }
+                case None {
+                    ""
+                }
             };
             const []string shorter = open_stack.slice(0, top);
             open_stack.free();
@@ -136,12 +154,20 @@ pub fn emit_xml(XmlDoc doc) -> string {
         const string name = name_of_xml(doc, i);
         const Option[string] attr_found = doc.attrs[i];
         const string attrs_text = switch attr_found {
-            case Some(text) { text }
-            case None { "" }
+            case Some(text) {
+                text
+            }
+            case None {
+                ""
+            }
         };
         const string text = switch text_of_xml(doc, i) {
-            case Some(value) { value }
-            case None { "" }
+            case Some(value) {
+                value
+            }
+            case None {
+                ""
+            }
         };
         const bool has_children = i + 1 < total && depth_of_xml(doc, i + 1) > level;
         if has_children {
@@ -157,8 +183,12 @@ pub fn emit_xml(XmlDoc doc) -> string {
     while open_stack.len() > 0 {
         const int top = open_stack.len() - 1;
         const string close_name = switch open_stack[top] {
-            case Some(name) { name }
-            case None { "" }
+            case Some(name) {
+                name
+            }
+            case None {
+                ""
+            }
         };
         const []string shorter = open_stack.slice(0, top);
         open_stack.free();
@@ -175,7 +205,6 @@ pub fn emit_xml(XmlDoc doc) -> string {
     return out;
 }
 
-
 /// The index of `needle` at or after `start`, or `-1`.
 fn find_from_xml(string text, string needle, int start) -> int {
     if start >= text.len() || needle.len() == 0 {
@@ -183,8 +212,12 @@ fn find_from_xml(string text, string needle, int start) -> int {
     }
     const string rest = text.slice(start, text.len());
     return switch rest.index_of(needle) {
-        case Some(index) { start + index }
-        case None { 0 - 1 }
+        case Some(index) {
+            start + index
+        }
+        case None {
+            0 - 1
+        }
     };
 }
 
@@ -236,7 +269,7 @@ fn valid_name(string text) -> bool {
     while i < text.len() {
         const int b = text.byte_at(i).to_int();
         const bool ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
-            || (b >= 48 && b <= 57) || b == 46 || b == 45 || b == 95 || b == 58;
+        || (b >= 48 && b <= 57) || b == 46 || b == 45 || b == 95 || b == 58;
         if !ok {
             return false;
         }
@@ -297,8 +330,12 @@ fn validate_xml(string text) -> int {
             }
             const int top = open_names.len() - 1;
             const string expected = switch open_names[top] {
-                case Some(name) { name }
-                case None { "" }
+                case Some(name) {
+                    name
+                }
+                case None {
+                    ""
+                }
             };
             if expected != tag {
                 bad = index;
@@ -317,8 +354,12 @@ fn validate_xml(string text) -> int {
         }
         let string name = tag;
         const int space = switch tag.index_of(" ") {
-            case Some(at) { at }
-            case None { 0 - 1 }
+            case Some(at) {
+                at
+            }
+            case None {
+                0 - 1
+            }
         };
         if space >= 0 {
             name = trim_xml(tag.slice(0, space));
@@ -376,8 +417,12 @@ pub fn parse_xml(string text) -> Result[XmlDoc, XmlError] {
         let string name = tag;
         let string attr_text = "";
         const int space = switch tag.index_of(" ") {
-            case Some(at) { at }
-            case None { 0 - 1 }
+            case Some(at) {
+                at
+            }
+            case None {
+                0 - 1
+            }
         };
         if space >= 0 {
             name = trim_xml(tag.slice(0, space));
@@ -410,5 +455,6 @@ pub fn parse_xml(string text) -> Result[XmlDoc, XmlError] {
         names: names,
         attrs: attrs,
         texts: texts,
-    });
+    }
+    );
 }

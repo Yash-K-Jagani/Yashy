@@ -25,9 +25,15 @@ pub enum FormatError {
 /// A human-readable rendering of a format error.
 pub fn describe_format(FormatError error) -> string {
     return switch error {
-        case Invalid(at) { "invalid format specifier at byte ${at}" }
-        case MissingArg { "format specifier needs more arguments" }
-        case ExtraArg { "format specifier was given extra arguments" }
+        case Invalid(at) {
+            "invalid format specifier at byte ${at}"
+        }
+        case MissingArg {
+            "format specifier needs more arguments"
+        }
+        case ExtraArg {
+            "format specifier was given extra arguments"
+        }
     };
 }
 
@@ -217,8 +223,12 @@ pub fn format_dynamic(string spec, []string args) -> Result[string, FormatError]
 
             const Option[string] supplied = args[arg];
             let string value = switch supplied {
-                case Some(text) { text }
-                case None { "" }
+                case Some(text) {
+                    text
+                }
+                case None {
+                    ""
+                }
             };
             arg = arg + 1;
             if precision >= 0 && value.len() > precision {

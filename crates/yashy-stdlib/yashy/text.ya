@@ -17,7 +17,9 @@ pub enum TextError {
 /// A human-readable rendering of a codec error with its byte offset.
 pub fn describe_text(TextError error) -> string {
     return switch error {
-        case Invalid(at) { "invalid text at byte ${at}" }
+        case Invalid(at) {
+            "invalid text at byte ${at}"
+        }
     };
 }
 

@@ -25,7 +25,9 @@ impl Recorder for Mock {
 
 /// A fresh mock with no calls.
 pub fn new() -> Mock {
-    return Mock { calls: "" };
+    return Mock {
+        calls: ""
+    };
 }
 
 /// Record one call, returning the updated mock.
