@@ -42,7 +42,10 @@ pub fn outline_of(model: &IndexModel, file: &str) -> Vec<String> {
         .collect()
 }
 
-/// The module graph: `{"nodes":[…],"edges":[{"from","to","kind":"import"|"call"}]}`.
+/// The module graph:
+/// `{"nodes":[…],"edges":[{"from","to","kind","span"}]}`. `kind` is `import`,
+/// `call`, `owns`, `raises` or `capability`; every edge derived from a symbol's
+/// source also carries the byte `span` of the occurrence it names.
 pub fn graph_json(model: &IndexModel) -> Json {
     let mut nodes: Vec<String> = model.files.clone();
     nodes.sort();
@@ -67,6 +70,8 @@ pub fn graph_json(model: &IndexModel) -> Json {
     // Owns and raises are additive edge kinds over the same symbol spans the
     // index renders. The names are lexer facts inside a symbol's own source:
     // allocation/release builtins for `owns`, `?` for fallible propagation.
+    // Each edge carries the byte span of the occurrence it names, so a reader
+    // can go to the call rather than to the enclosing symbol.
     for symbol in &model.symbols {
         let Ok(text) = std::fs::read_to_string(&symbol.file) else {
             continue;
@@ -97,6 +102,18 @@ pub fn graph_json(model: &IndexModel) -> Json {
             edge.set("from", Json::string(&symbol.name));
             edge.set("to", Json::string(&target));
             edge.set("kind", Json::string(kind));
+            edge.set("span", span_json(token.span.start, token.span.end));
+            edges.push(edge);
+        }
+        // A capability read is an edge from the symbol to the permission name,
+        // one per read site: the index already knows the sites, so the graph
+        // does not re-lex for them.
+        for site in &symbol.capability_sites {
+            let mut edge = Json::object();
+            edge.set("from", Json::string(&symbol.name));
+            edge.set("to", Json::string(&site.kind));
+            edge.set("kind", Json::string("capability"));
+            edge.set("span", span_json(site.start, site.end));
             edges.push(edge);
         }
     }
@@ -124,12 +141,21 @@ pub fn graph_json(model: &IndexModel) -> Json {
     root
 }
 
+/// A byte span rendered the same way the index renders a site.
+fn span_json(start: u32, end: u32) -> Json {
+    let mut span = Json::object();
+    span.set("start", Json::number(start as i64));
+    span.set("end", Json::number(end as i64));
+    span
+}
+
 /// The graph restricted to nodes reachable from `from` within `depth` edges.
 ///
-/// `edges` names the kinds to follow (`import`, `call`); an empty slice follows
-/// every kind. Both import and call edges are followed by their `from`/`to`
-/// names; a symbol with no outgoing edge returns just itself. The shape is the
-/// same as [`graph_json`], so a consumer does not need a second parser.
+/// `edges` names the kinds to follow (`import`, `call`, `owns`, `raises`,
+/// `capability`); an empty slice follows every kind. Edges are followed by
+/// their `from`/`to` names; a symbol with no outgoing edge returns just itself.
+/// The shape is the same as [`graph_json`], so a consumer does not need a
+/// second parser.
 pub fn graph_scope_json(model: &IndexModel, from: &str, depth: usize, edges: &[&str]) -> Json {
     fn field<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
         let Json::Object(fields) = value else {

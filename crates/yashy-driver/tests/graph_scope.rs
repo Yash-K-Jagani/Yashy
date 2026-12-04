@@ -85,7 +85,10 @@ fn an_unmodelled_edge_kind_is_a_usage_error() {
         .expect("the CLI must run");
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("import, call, owns and raises"), "{stderr}");
+    assert!(
+        stderr.contains("import, call, owns, raises and capability"),
+        "{stderr}"
+    );
 }
 
 #[test]

@@ -1075,7 +1075,8 @@ dropped:
   qualify-import, add-missing-arm, single-expression inline-function,
   defaulted-parameter change-signature and parameterless extract-function);
   the rest of the generic graph
-  (type ids; `owns`/`raises` edges and capability reads now ship, and symbol
+  (type ids; `owns`/`raises`/`capability` edges now ship with the byte span of
+  the site they name, and symbol
   facts already render from one model in `index --json`, `graph --json` and
   `doc`), held-out
   agent benchmark with an external runner (the ten-task harness, recorded CI

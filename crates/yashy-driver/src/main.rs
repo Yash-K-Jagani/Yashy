@@ -7268,10 +7268,13 @@ fn graph_cmd(args: &[String]) -> ExitCode {
                             "call" | "calls" => edges.push("call".to_string()),
                             "owns" | "own" => edges.push("owns".to_string()),
                             "raises" | "raise" => edges.push("raises".to_string()),
+                            "capability" | "capabilities" => {
+                                edges.push("capability".to_string())
+                            }
                             "" => {}
                             other => {
                                 return usage_error(&format!(
-                                    "unknown edge kind `{other}`; the graph models import, call, owns and raises"
+                                    "unknown edge kind `{other}`; the graph models import, call, owns, raises and capability"
                                 ))
                             }
                         }

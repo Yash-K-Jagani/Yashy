@@ -1163,18 +1163,24 @@ byte-identical across runs.
 
 `outline` prints one file's symbols in source order, one line each.
 `graph` prints the module graph plus the call graph; `--json` is
-`{"nodes":[...],"edges":[{"from","to","kind":"import"|"call"}]}` and
-`--dot` is Graphviz. The JSON also carries a `symbols` array rendered from the
+`{"nodes":[...],"edges":[{"from","to","kind","span"}]}` and `--dot` is
+Graphviz. `kind` is `import`, `call`, `owns`, `raises` or `capability`; an edge
+derived from a symbol's source also carries the byte `span` of the occurrence it
+names, so a consumer can go to the call rather than to the enclosing symbol.
+The JSON also carries a `symbols` array rendered from the
 same model as `index --json`: name, kind, file, span, signature, effects,
 contracts, typestate, visibility, docs, `ownership_sites` and `unsafe_sites`.
-`nodes` and `edges` keep schema v1; `symbols` is additive, so a caller that
+`nodes` and `edges` keep their schema v1 shape; the edge `span` and the
+`symbols` array are additive, so a caller that
 only reads the graph is unaffected. `--from <symbol> --depth <n>` is a JSON query over that
 same graph: it returns the start node, every node reachable within `n` edges
 and only the edges that led there; `--depth 0` has no edges. `--edges
-import,call,owns,raises` restricts the query to the named kinds. `owns` names
-allocation and release builtins in a symbol's source, `raises` names fallible
-`?` propagation, and each symbol carries `capability_reads` from the manifest's
-closed name set. An unknown edge kind is a usage error rather than a silent
+import,call,owns,raises,capability` restricts the query to the named kinds.
+`owns` names allocation and release builtins in a symbol's source, `raises`
+names fallible `?` propagation, `capability` names a read of a manifest
+capability, and each symbol carries `capability_reads` from the manifest's
+closed name set plus `capability_sites` with the span of each read. An unknown
+edge kind is a usage error rather than a silent
 empty answer. A scope cannot be combined with `--dot`. `search` matches symbols and doc text, ranked exact
 name, then prefix, then doc match; no match exits 0 with an empty result.
 

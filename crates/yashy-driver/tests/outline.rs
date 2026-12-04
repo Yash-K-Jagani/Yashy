@@ -133,6 +133,47 @@ fn graph_carries_owns_and_raises_edges_from_symbol_sources() {
 }
 
 #[test]
+fn a_capability_read_is_an_edge_to_the_permission_name() {
+    let dir = common::work_dir("graph-capability");
+    common::write(
+        &dir,
+        "yashy.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[capabilities]\nnet = [\"*\"]\n",
+    );
+    // `net` is an ordinary identifier here; the manifest's closed name set is
+    // what makes the read a fact, so the graph can point at the exact token.
+    let source = "pub fn listen(int net) -> int {\n    return net + 1;\n}\nfn main() {}\n";
+    common::write(&dir, "main.ya", source);
+
+    let (ok, graph, stderr) = run(&["graph", "--json", dir.to_str().unwrap()]);
+    assert!(ok, "graph must succeed: {stderr}");
+    assert!(graph.contains("\"kind\": \"capability\""), "{graph}");
+    assert!(graph.contains("\"to\": \"net\""), "{graph}");
+
+    let offset = source
+        .find("net) ->")
+        .expect("the parameter is in the fixture");
+    assert!(
+        graph.contains(&format!("\"start\": {offset}")),
+        "the edge points at the read, not the symbol:\n{graph}"
+    );
+
+    let (ok, scoped, stderr) = run(&[
+        "graph",
+        "--from",
+        "listen",
+        "--depth",
+        "1",
+        "--edges",
+        "capability",
+        dir.to_str().unwrap(),
+    ]);
+    assert!(ok, "a scoped capability query must succeed: {stderr}");
+    assert!(scoped.contains("\"kind\": \"capability\""), "{scoped}");
+    assert!(!scoped.contains("\"kind\": \"call\""), "{scoped}");
+}
+
+#[test]
 fn the_dot_output_is_a_digraph() {
     let dir = fixture_dir("graph-dot");
     let (ok, stdout, stderr) = run(&["graph", "--dot", dir.to_str().unwrap()]);

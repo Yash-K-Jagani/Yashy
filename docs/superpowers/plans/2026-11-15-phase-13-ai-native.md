@@ -168,6 +168,13 @@ agent run reproducible.
   `crates/yashy-driver/tests/outline.rs` pins that the fact for one item is
   byte-identical in both surfaces. Generic type ids, `owns`/`raises` edges and
   capability-read spans are still not modelled, so those parts stay owed.
+  *Closed 2026-12-04 for capability-read spans:* every symbol now carries
+  `capability_sites` (one `{kind,start,end}` per identifier that spells a
+  manifest capability), and the graph renders each as a `capability` edge to
+  the permission name with the span of the read. `owns`, `raises` and
+  `capability` edges all carry the byte `span` of the occurrence they name, so
+  a consumer can go to the call rather than the enclosing symbol. Generic type
+  ids remain owed.
 
 - [x] **Step 2: One model, rendered twice.** `index --json`, `context`, `doc`,
   the LSP and the MCP server read the same graph. The human rendering is
@@ -193,6 +200,10 @@ agent run reproducible.
   `crates/yashy-driver/tests/outline.rs` pins the facts and an `owns`-only
   scoped query; `crates/yashy-driver/tests/graph_scope.rs` pins that an unknown
   kind is still a usage error.
+  *Closed 2026-12-04:* `capability` is a fifth selectable kind, so
+  `--edges capability --from <symbol> --depth 1` answers "what does this
+  function touch"; `crates/yashy-driver/tests/outline.rs` pins the edge, its
+  span at the read offset, and that the scoped query filters to it.
 
 - [x] **Step 4: Byte-stable.** Two runs produce byte-identical JSON on both
   OSes: sorted keys, sorted ids, no addresses, no timestamps, no hash-map order.

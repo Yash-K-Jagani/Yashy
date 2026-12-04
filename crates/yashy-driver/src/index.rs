@@ -103,6 +103,10 @@ pub struct Symbol {
     /// The names come from the manifest's closed set, so a string or a comment
     /// mentioning one is not a read.
     pub capability_reads: Vec<String>,
+    /// Where each capability name is read, as `kind` = the capability name.
+    /// A name can be read at more than one site; this is the span the graph
+    /// edge points at, so an agent can go to the call instead of the symbol.
+    pub capability_sites: Vec<Site>,
 }
 
 /// The spelling a `derive(..)` clause contributes to a symbol's signature.
@@ -547,6 +551,7 @@ fn collect_file(
                     ownership_sites,
                     unsafe_sites,
                     capability_reads: Vec::new(),
+                    capability_sites: Vec::new(),
                 });
             }
             HirItem::Struct(s) => {
@@ -569,6 +574,7 @@ fn collect_file(
                     ownership_sites: Vec::new(),
                     unsafe_sites: Vec::new(),
                     capability_reads: Vec::new(),
+                    capability_sites: Vec::new(),
                 });
             }
             HirItem::Enum(e) => {
@@ -591,6 +597,7 @@ fn collect_file(
                     ownership_sites: Vec::new(),
                     unsafe_sites: Vec::new(),
                     capability_reads: Vec::new(),
+                    capability_sites: Vec::new(),
                 });
             }
             HirItem::Import(_) => {}
@@ -616,6 +623,7 @@ fn collect_file(
             ownership_sites: Vec::new(),
             unsafe_sites: Vec::new(),
             capability_reads: Vec::new(),
+            capability_sites: Vec::new(),
         });
     }
     for item in &program.items {
@@ -750,6 +758,7 @@ pub fn build_index(root: &Path) -> Result<IndexModel, String> {
                             ownership_sites: Vec::new(),
                             unsafe_sites: Vec::new(),
                             capability_reads: Vec::new(),
+                            capability_sites: Vec::new(),
                         });
                     }
                     for item in &program.items {
@@ -799,10 +808,21 @@ pub fn build_index(root: &Path) -> Result<IndexModel, String> {
             let Some(name) = text.get(token.span.start as usize..token.span.end as usize) else {
                 continue;
             };
-            if model.capabilities.iter().any(|capability| capability == name)
-                && !symbol.capability_reads.iter().any(|read| read == name)
-            {
-                symbol.capability_reads.push(name.to_string());
+            if model.capabilities.iter().any(|capability| capability == name) {
+                if !symbol.capability_reads.iter().any(|read| read == name) {
+                    symbol.capability_reads.push(name.to_string());
+                }
+                if !symbol
+                    .capability_sites
+                    .iter()
+                    .any(|site| site.kind == name && site.start == token.span.start)
+                {
+                    symbol.capability_sites.push(Site {
+                        kind: name.to_string(),
+                        start: token.span.start,
+                        end: token.span.end,
+                    });
+                }
             }
         }
     }
@@ -997,6 +1017,10 @@ pub fn symbol_json(symbol: &Symbol) -> Json {
                 .map(|name| Json::string(name))
                 .collect(),
         ),
+    );
+    entry.set(
+        "capability_sites",
+        Json::array(symbol.capability_sites.iter().map(site_json).collect()),
     );
     entry.set("visibility", Json::string(&symbol.visibility));
     match &symbol.docs {
