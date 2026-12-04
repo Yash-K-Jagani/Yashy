@@ -29,19 +29,15 @@ pub fn expect_snapshot(string path, string value) -> bool {
         return write_snapshot(path, text);
     }
     const saved = read_file(path);
-    switch saved {
-        case Ok(old) {
-            if normalise(old) == text {
-                return true;
-            }
-            print("FAIL snapshot ${path}");
-            print("  expected: ${old}");
-            print("  actual:   ${text}");
-            return false;
+    if let Ok(old) = saved {
+        if normalise(old) == text {
+            return true;
         }
-        case Err(_) {
-            print("FAIL snapshot read ${path}");
-            return false;
-        }
+        print("FAIL snapshot ${path}");
+        print("  expected: ${old}");
+        print("  actual:   ${text}");
+        return false;
     }
+    print("FAIL snapshot read ${path}");
+    return false;
 }
