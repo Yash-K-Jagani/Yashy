@@ -1,0 +1,35 @@
+enum Shape {
+    Circle(int),
+    Rect { w: int, h: int },
+    Dot,
+}
+
+struct Point {
+    x: int,
+    y: int,
+}
+
+fn classify(Shape s) -> int {
+    return switch s {
+        case Circle(r) if r > 10 { 2 }
+        case Circle(r) { r }
+        case Rect { w: w, h: h } { w * h }
+        case Dot { 0 }
+    };
+}
+
+fn main() {
+    let Point p = Point { x: 1, y: 2 };
+    let Point { x: x, .. } = p;
+    const triple = [1, 2, 3];
+    let [first, .., last] = triple;
+    let whole @ [left, .., right] = triple;
+    let int grade = 7;
+    switch grade {
+        case 0..=5 { print(0); }
+        case 6 | 7 | 8 { print(1); }
+        default { print(2); }
+    }
+    print(classify(Shape.Circle(3)));
+    print(x + first + last + whole.len() + left + right);
+}

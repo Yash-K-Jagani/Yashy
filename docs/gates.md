@@ -1144,7 +1144,14 @@ dropped:
   memory-model reference now specifies provenance and the parameter facts the
   optimizer may assume, the null niche, and `stack_alloc`, and
   `--test docs` fails when any normative section has no `Corpus:` line or names
-  a corpus path that does not exist (2026-12-04). A signed
+  a corpus path that does not exist (2026-12-04). `docs/reference/grammar.md`
+  now states the surface grammar by hand (lexical structure, the closed
+  reserved-word list, delimiters and operators, items, statements, the
+  expression precedence ladder, patterns and types), and `--test reference`
+  pins the page against the lexer's own vocabulary and against one runnable
+  program per section; a generated `grammar.ebnf` is not shipped because the
+  recursive-descent parser has no grammar table to generate it from
+  (2026-12-04). A signed
   advisory feed now ships through `yashyc advisory --check`, with an explicit
   `--fetch` cached under `YASHY_CACHE_DIR`, a `--pin` over the exact bytes and
   an offline age check, and `audit --feed` matches it against the resolved

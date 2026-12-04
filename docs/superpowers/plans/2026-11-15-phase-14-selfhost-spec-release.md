@@ -154,6 +154,19 @@ end stays the reference for the 2.0 release (design call 7).
   reproduces its code, so the hundred-percent gate passes; sixteen codes whose
   evidence is a manifest, sandbox run or toolchain probe are listed with their
   own harnesses instead of being counted as missing source examples.
+  *2026-12-04 for the grammar chapter:* `docs/reference/grammar.md` states the
+  surface grammar by hand -- lexical structure, the closed reserved-word list,
+  delimiters and operators, items, statements, the expression precedence ladder,
+  patterns and types -- because the parser is hand-written recursive descent and
+  has no table to generate an EBNF from. The vocabulary cannot drift: `tests/reference.rs::every_reserved_spelling_is_named_below`
+  requires every keyword, type name, operator, delimiter, comment form, doc
+  prefix and literal form in `yashy_lexer::grammar::model()` to appear in
+  backticks on the page, and `::every_grammar_sample_is_the_program_its_corpus_names`
+  requires each section's `yashy` sample to be byte-identical to the program its
+  `Corpus:` link names and to pass `yashyc check`. The types, items and patterns
+  chapters are folded into this page rather than split into separate files; the
+  generated `grammar.ebnf` remains owed because there is no parser table to
+  generate it from, and it is named in `docs/gates.md` as the exception.
   *Closed 2026-11-26 with exception: needs a signed notarised macOS archive, external audit and a release tag. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
 
 - [x] **Step 2: The memory model is specified, not described.** Provenance,

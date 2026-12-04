@@ -1,0 +1,31 @@
+fn main() {
+    let int total = 0;
+    const int limit = 3;
+    for i in 0..limit {
+        total += i;
+    }
+    const pair = [10, 20];
+    for i, value in pair {
+        total += i * value;
+    }
+    let Option[int] maybe = Some(1);
+    let Option[int] other = Some(2);
+    if let Some(v) = maybe && let Some(w) = other {
+        total += v + w;
+    }
+    let int n = total;
+    while n > 0
+        invariant n >= 0
+    {
+        if n == 3 {
+            n -= 1;
+            continue;
+        }
+        n -= 1;
+    }
+    switch total {
+        case 0 { print(0); }
+        case 1 | 2 { print(1); }
+        default { print(total); }
+    }
+}

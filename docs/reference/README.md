@@ -19,6 +19,6 @@ and reported by `yashyc trace --fail-orphans`. The reference never claims a rule
 is checked when it is only written down. The [traceability matrix](../traceability.md)
 is the generated index from rule to code to test.
 
-The grammar, item and type chapters are still being written; see the
-[reference task](../superpowers/plans/2026-11-15-phase-14-selfhost-spec-release.md)
-for what remains.
+- [Surface grammar](grammar.md) - the lexical structure, reserved words,
+  operators and precedence, items, statements, expressions, patterns and types,
+  with a runnable sample per section.

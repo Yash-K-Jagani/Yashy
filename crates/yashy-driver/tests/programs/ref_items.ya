@@ -1,0 +1,61 @@
+type Meters = int;
+
+struct Point {
+    x: int,
+    y: int,
+}
+
+enum Shape {
+    Dot,
+    Circle(int),
+    Rect { w: int, h: int },
+}
+
+trait Area {
+    fn area(self) -> int;
+}
+
+impl Area for Point {
+    fn area(self) -> int {
+        return self.x * self.y;
+    }
+}
+
+object Counter {
+    value: int,
+    fn new(int start) -> Counter {
+        return Counter { value: start };
+    },
+    fn bump(self: *mut Counter) {
+        self[0].value = self[0].value + 1;
+    },
+    fn get(self) -> int {
+        return self.value;
+    },
+}
+
+pub pure fn distance_squared(Point a, Point b) -> int {
+    let int dx = a.x - b.x;
+    let int dy = a.y - b.y;
+    return dx * dx + dy * dy;
+}
+
+fn classify(Shape s) -> int {
+    return switch s {
+        case Dot { 0 }
+        case Circle(r) { r }
+        case Rect { w: w, h: h } { w * h }
+    };
+}
+
+fn main() {
+    let Meters m = 5;
+    let Point p = Point { x: 3, y: 4 };
+    let Counter c = Counter.new(0);
+    c.bump();
+    print(m);
+    print(distance_squared(p, p));
+    print(p.area());
+    print(c.get());
+    print(classify(Shape.Circle(2)));
+}
