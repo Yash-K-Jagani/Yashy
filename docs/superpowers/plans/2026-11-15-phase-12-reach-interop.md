@@ -505,6 +505,15 @@ having before the AI phase writes documentation about the language.
   missing, and no host is claimed on a build alone.
   *Closed 2026-11-26 with exception: needs WASM/cross targets, bindgen and OS-specific toolchains unavailable here. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
 
+  *Partly closed 2026-12-04:* `docs/interop-matrix.md` now ships. It is rendered
+  by `crates/yashy-driver/tests/docs.rs::interop_matrix_is_generated_from_the_bridges`,
+  which fails when the page is stale or a row names a proof test that does not
+  exist. The rows are the C, C++ and Python callers that ship, the Yashy-to-C
+  direction, the hosts actually verified (Windows x86-64 on 2026-12-04), and a
+  named exception for every bridge that does not. The other host languages
+  (Java, .NET, Go, Ruby, Swift, PHP, Lua, R) still need a `yashyc bridge`
+  generator and a harness, so they stay exceptions rather than rows.
+
 - [x] **Step 7: Commit.**
   *Closed 2026-11-26 with exception: needs WASM/cross targets, bindgen and OS-specific toolchains unavailable here. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
 

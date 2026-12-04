@@ -22,15 +22,11 @@
 #include "zstd/zstd.h"
 
 /* The driver compiles link inputs without the runtime include path, so the
- * three string ABI facts the shim needs are stated here. They are the same
- * declarations the generated IR uses for every string: a Yashy `string` is a
- * pointer to this four-word record. */
-typedef struct {
-    long long refcount;
-    long long len;
-    long long cap;
-    char *data;
-} yashy_str;
+ * string ABI facts the shim needs are stated here. The shim holds pointers and
+ * reads them through the runtime's accessors, so the record stays opaque: its
+ * layout, including the inline buffer a short string uses, lives in
+ * `crates/yashy-runtime/runtime.c` and is not copied here. */
+typedef struct yashy_str yashy_str;
 
 extern yashy_str *yashy_str_from_bytes(const uint8_t *bytes, long long len);
 extern long long yashy_str_len(const yashy_str *s);

@@ -127,6 +127,13 @@ print(lib.yashy_fn_twice(21))
 For a returned string, declare the `yashy_str` structure and call
 `yashy_str_len`/`yashy_str_byte_at`; do not read `data` directly.
 
+## The interop matrix
+
+[docs/interop-matrix.md](interop-matrix.md) lists each direction, the types
+that cross, who owns them, and the test that proves the row. It is generated
+from those tests by `cargo test -p yashy-driver --test docs`, so a host is
+never claimed on a build alone.
+
 ## Tests
 
 `crates/yashy-driver/tests/library.rs` pins the header and the archive.
