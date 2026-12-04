@@ -91,15 +91,14 @@ static int yashy_net_os_error(void) {
 #endif
 }
 
-static int yashy_net_error_code(int os_error) {
+/* An OS error number as the package's own error code. */
+static int yashy_net_errno_code(int os_error) {
 #if defined(_WIN32)
     switch (os_error) {
         case WSAECONNREFUSED: return 1;
         case WSAECONNRESET: return 2;
         case WSAETIMEDOUT: return 3;
         case WSAEINTR: return 4;
-        case WSAHOST_NOT_FOUND:
-        case WSANO_DATA: return 5;
         case WSAEADDRINUSE: return 6;
         default: return 7;
     }
@@ -110,17 +109,37 @@ static int yashy_net_error_code(int os_error) {
         case ETIMEDOUT:
         case EAGAIN: return 3;
         case EINTR: return 4;
-        case EAI_NONAME:
-        case EAI_AGAIN:
-        case EAI_FAIL: return 5;
         case EADDRINUSE: return 6;
         default: return 7;
     }
 #endif
 }
 
+/* A `getaddrinfo` status is a different space from `errno`, and on Darwin the
+ * two overlap: `EAI_FAIL` is 4, the same value as `EINTR`, and `EAI_AGAIN` is
+ * 2. One switch over both cannot compile there, and silently picking one
+ * meaning would report a resolver failure as an interrupted call. So the
+ * resolver status gets its own function and the comparisons are written as
+ * `if`s, which a duplicate value cannot break. */
+static int yashy_net_resolver_code(int status) {
+#if defined(_WIN32)
+    if (status == WSAHOST_NOT_FOUND || status == WSANO_DATA) {
+        return 5;
+    }
+    return 7;
+#else
+    if (status == EAI_NONAME || status == EAI_FAIL) {
+        return 5;
+    }
+    if (status == EAI_AGAIN) {
+        return 3;
+    }
+    return 7;
+#endif
+}
+
 static void yashy_net_note_last_error(void) {
-    yashy_net_error = yashy_net_error_code(yashy_net_os_error());
+    yashy_net_error = yashy_net_errno_code(yashy_net_os_error());
 }
 
 static yashy_net_socket yashy_invalid_socket(void) {
@@ -173,7 +192,7 @@ static int yashy_resolve(const char *host, int64_t port, int passive, struct add
     hints.ai_flags = passive ? AI_PASSIVE : 0;
     int status = getaddrinfo(host, service, &hints, out);
     if (status != 0) {
-        yashy_net_error = yashy_net_error_code(status);
+        yashy_net_error = yashy_net_resolver_code(status);
         return -1;
     }
     yashy_net_error = 0;
@@ -235,7 +254,7 @@ int64_t yashy_tcp_accept(int64_t listener) {
             continue;
         }
 #endif
-        yashy_net_error = yashy_net_error_code(os_error);
+        yashy_net_error = yashy_net_errno_code(os_error);
         return -1;
     }
 }
@@ -357,7 +376,7 @@ int64_t yashy_tcp_read(int64_t fd, uint8_t *buf, int64_t len) {
             continue;
         }
 #endif
-        yashy_net_error = yashy_net_error_code(os_error);
+        yashy_net_error = yashy_net_errno_code(os_error);
         return -1;
     }
 }
@@ -441,7 +460,7 @@ int64_t yashy_tcp_write(int64_t fd, const uint8_t *buf, int64_t len) {
             continue;
         }
 #endif
-        yashy_net_error = yashy_net_error_code(os_error);
+        yashy_net_error = yashy_net_errno_code(os_error);
         return -1;
     }
     return offset;
@@ -558,7 +577,7 @@ int64_t yashy_udp_open(const char *host, int64_t port, int passive) {
     hints.ai_flags = passive ? AI_PASSIVE : 0;
     int status = getaddrinfo(host, service, &hints, &addresses);
     if (status != 0) {
-        yashy_net_error = yashy_net_error_code(status);
+        yashy_net_error = yashy_net_resolver_code(status);
         return -1;
     }
     for (address = addresses; address != NULL; address = address->ai_next) {
@@ -666,7 +685,7 @@ yashy_str *yashy_dns_resolve(const char *host, int64_t port) {
     hints.ai_protocol = IPPROTO_TCP;
     int status = getaddrinfo(host, service, &hints, &addresses);
     if (status != 0) {
-        yashy_net_error = yashy_net_error_code(status);
+        yashy_net_error = yashy_net_resolver_code(status);
         return yashy_str_from_bytes((const uint8_t *)"", 0);
     }
     size_t capacity = 128;

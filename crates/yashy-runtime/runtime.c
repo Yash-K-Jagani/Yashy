@@ -21,6 +21,11 @@
 #include <direct.h>
 #include <fcntl.h>
 #include <io.h>
+#if defined(_MSC_VER)
+/* `_Interlocked*` lives here; the atomic helpers below need it before the
+ * first use, which is in the trace hook far above the allocator counters. */
+#include <intrin.h>
+#endif
 /* SRW locks and condition variables are Vista-era, and `_beginthreadex` is
  * the CRT's thread entry point: the body calls `printf` and `malloc`, so the
  * CRT is entitled to per-thread state that `CreateThread` would not set up. */
@@ -80,6 +85,28 @@ static const char *yashy_trace_path = NULL;
 
 static void yashy_trace_flush(void);
 
+/* Thread-local storage and the two atomics the runtime needs, spelled once for
+ * both compilers. MSVC's C front end rejects C11 `_Thread_local` and has none
+ * of the `__sync_*` builtins, so the portable spelling is a macro plus two
+ * helpers rather than a builtin at each use. */
+#if defined(_MSC_VER)
+#define YASHY_THREAD_LOCAL __declspec(thread)
+static int yashy_atomic_claim(volatile int *flag) {
+    return _InterlockedCompareExchange((volatile long *)flag, 1, 0) == 0;
+}
+static long long yashy_atomic_add(volatile long long *counter, long long delta) {
+    return (long long)_InterlockedExchangeAdd64((volatile __int64 *)counter, delta);
+}
+#else
+#define YASHY_THREAD_LOCAL _Thread_local
+static int yashy_atomic_claim(volatile int *flag) {
+    return __sync_bool_compare_and_swap(flag, 0, 1);
+}
+static long long yashy_atomic_add(volatile long long *counter, long long delta) {
+    return __sync_fetch_and_add(counter, delta);
+}
+#endif
+
 #if defined(__clang__) || defined(__GNUC__)
 #define YASHY_TRACE_CALLER() ((unsigned long long)(size_t)__builtin_return_address(0))
 #else
@@ -92,8 +119,7 @@ static void yashy_trace_configure(void) {
     }
     yashy_trace_path = getenv("YASHY_TRACE_FILE");
     yashy_trace_enabled = yashy_trace_path != NULL && yashy_trace_path[0] != '\0';
-    if (yashy_trace_enabled
-        && __sync_bool_compare_and_swap(&yashy_trace_registered, 0, 1)) {
+    if (yashy_trace_enabled && yashy_atomic_claim(&yashy_trace_registered)) {
         atexit(yashy_trace_flush);
     }
 }
@@ -104,7 +130,7 @@ void yashy_trace_record(int kind, long long size, unsigned long long pc,
     if (!yashy_trace_enabled) {
         return;
     }
-    long long slot = __sync_fetch_and_add(&yashy_trace_next, 1);
+    long long slot = yashy_atomic_add(&yashy_trace_next, 1);
     if (slot < YASHY_TRACE_CAPACITY) {
         yashy_trace_events[slot].seq = slot + 1;
         yashy_trace_events[slot].kind = kind;
@@ -118,7 +144,7 @@ void yashy_trace_record(int kind, long long size, unsigned long long pc,
         yashy_trace_events[slot].stack[1] = 0;
         yashy_trace_events[slot].stack[2] = 0;
     } else {
-        __sync_fetch_and_add(&yashy_trace_dropped, 1);
+        yashy_atomic_add(&yashy_trace_dropped, 1);
     }
 }
 
@@ -419,11 +445,10 @@ static volatile long long yashy_live_allocations = 0;
 static volatile long long yashy_str_header_allocations = 0;
 /* Per-thread view so a test can count its own allocations while other
  * test threads are building strings. */
-static _Thread_local long long yashy_str_thread_headers = 0;
+static YASHY_THREAD_LOCAL long long yashy_str_thread_headers = 0;
 static int yashy_leak_report_armed = 0;
 
 #if defined(_MSC_VER)
-#include <intrin.h>
 static void yashy_count_add(volatile long long *counter, long long delta) {
     (void)_InterlockedExchangeAdd64(counter, delta);
 }
