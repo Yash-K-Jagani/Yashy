@@ -148,6 +148,28 @@ fn baseline_path() -> PathBuf {
     ))
 }
 
+/// Whether this operating system has a recorded baseline.
+///
+/// The rows are recorded on the release platforms (`features-linux.bench`,
+/// `features-windows.bench`). Another OS still builds and runs both programs,
+/// but has nothing to compare against, so the gate is a reasoned skip rather
+/// than a failure about a file the platform never wrote.
+fn baseline_recorded() -> bool {
+    baseline_path().is_file()
+}
+
+/// Skip the row with a note when this OS has no baseline.
+fn skip_without_baseline() -> bool {
+    if baseline_recorded() {
+        return false;
+    }
+    eprintln!(
+        "no feature-row baseline for {}; the row is measured only on the platforms that recorded one",
+        std::env::consts::OS
+    );
+    true
+}
+
 fn baseline(key: &str) -> f64 {
     let path = baseline_path();
     let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
@@ -224,6 +246,9 @@ fn assert_no_regression(name: &str, pair: &Pair) {
 
 #[test]
 fn map_array_is_measured_against_rust() {
+    if skip_without_baseline() {
+        return;
+    }
     let pair = measure_row("map_array");
     assert_no_regression("map_array", &pair);
 }
@@ -233,6 +258,9 @@ fn debug_format_is_measured_against_rust() {
     // `debug_format` is the allocation-heavy row: a million debug-formatted
     // points, so it is the row the short-string and builder changes are
     // expected to move. The bound is recorded, not assumed.
+    if skip_without_baseline() {
+        return;
+    }
     let pair = measure_row("debug_format");
     assert_no_regression("debug_format", &pair);
 }
@@ -242,6 +270,9 @@ fn map_scan_is_measured_against_rust() {
     // The third row the 2026-11-13 table carried over 1.8x: `keys()` and
     // `values()` copy the table into fresh arrays where Rust borrows its own
     // storage. It is measured here so the carried row moves visibly.
+    if skip_without_baseline() {
+        return;
+    }
     let pair = measure_row("map_scan");
     assert_no_regression("map_scan", &pair);
 }

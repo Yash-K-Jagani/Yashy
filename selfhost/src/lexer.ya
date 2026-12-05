@@ -83,7 +83,11 @@ fn is_radix_digit(int byte, int radix) -> bool {
 fn find_eol(string source, int from) -> int {
     let at = from;
     while at < source.len() {
-        if byte_or(source, at) == 10 {
+        const byte = byte_or(source, at);
+        // Stop at either newline kind, exactly as the Rust lexer does: the
+        // `\r` of a CRLF file is a line terminator, not part of the comment
+        // text, so a doc-comment token must not include it.
+        if byte == 10 || byte == 13 {
             return at;
         }
         at = at + 1;

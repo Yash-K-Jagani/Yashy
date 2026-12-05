@@ -315,12 +315,18 @@ fn the_committed_completion_scripts_are_the_rendered_ones() {
 fn the_committed_completion_scripts_parse() {
     // `bash -n` parses without executing, which is the check CI needs. The
     // zsh script deliberately uses no bash-only syntax, so one parser covers
-    // both; a host without bash skips the check rather than failing.
+    // both; a host without bash skips the check rather than failing. A Windows
+    // runner can carry a WSL `bash.exe` stub that starts and then exits
+    // non-zero because no distribution is installed, so a version probe that
+    // does not succeed is also a skip: the check is about the scripts, not
+    // about proving the host has a usable shell.
     let bash = Command::new("bash").arg("--version").output();
     let Ok(version) = bash else {
         return;
     };
-    assert!(version.status.success(), "`bash --version` must succeed");
+    if !version.status.success() {
+        return;
+    }
     for (shell, file) in SHELLS.iter().filter(|(shell, _)| *shell != "powershell") {
         let path = format!("scripts/completions/{file}");
         let output = Command::new("bash")

@@ -634,9 +634,10 @@ fn bundled_runtime_archive(target: &str) -> Option<PathBuf> {
     // parallel would have all of them see "absent" and write the same path.
     // A direct write lets one linker read the file while another process is
     // still writing it, which on Windows is a sharing violation and an archive
-    // with unresolved members. Stage under a per-process name and rename: a
-    // reader only ever sees a complete file, and a rename that loses the race
-    // is just a cache hit.
+    // with unresolved members. Stage under a per-process name that keeps the
+    // archive extension (the linker decides how to read a file by its suffix)
+    // and rename: a reader only ever sees a complete file, and a rename that
+    // loses the race is just a cache hit.
     let expected = BUNDLED_RUNTIME.len() as u64;
     let complete = |path: &Path| {
         fs::metadata(path)
@@ -645,25 +646,25 @@ fn bundled_runtime_archive(target: &str) -> Option<PathBuf> {
     };
     if !complete(&path) {
         let staged = dir.join(format!(
-            "runtime-bundled-{digest}.{}.tmp",
+            "runtime-bundled-{digest}.{}.partial.{extension}",
             std::process::id()
         ));
         if fs::write(&staged, BUNDLED_RUNTIME).is_err() {
             let _ = fs::remove_file(&staged);
             return None;
         }
-        // On Windows a rename cannot replace an existing file, so a stale
-        // truncated cache left by an older compiler has to go first. Losing
-        // that race only means another process replaced it with a complete
-        // archive, which the final `complete` check accepts.
-        if path.exists() && !complete(&path) {
-            let _ = fs::remove_file(&path);
-        }
+        // Publish with one rename. The destination is never removed first: a
+        // reader that already resolved this path would then open a missing
+        // file. `fs::rename` replaces a complete archive atomically, and a
+        // rename that loses the race (or fails because a linker holds the
+        // destination open) leaves a complete staged file that only this
+        // process knows about, so the link still gets the right bytes.
         if fs::rename(&staged, &path).is_err() {
-            let _ = fs::remove_file(&staged);
-            if !complete(&path) {
-                return None;
+            if complete(&path) {
+                let _ = fs::remove_file(&staged);
+                return Some(path);
             }
+            return Some(staged);
         }
     }
     Some(path)
@@ -1235,7 +1236,10 @@ fn module_compile_flags(
             .map(|flag| flag.to_string()),
     );
     flags.extend(reproducibility_flags(options, target));
-    if options.shared || options.static_library {
+    // Position independence is an ELF/Mach-O property. Clang rejects `-fPIC`
+    // outright for an MSVC target, and a Windows DLL needs no such flag, so
+    // only a non-MSVC object asks for it.
+    if (options.shared || options.static_library) && !target.contains("msvc") {
         flags.push("-fPIC".to_string());
     }
     flags.extend(
@@ -2425,7 +2429,7 @@ pub fn compile_hir_timed(
             None => runtime_cache_dir().and_then(|cache_dir| {
                 let key = runtime_cache_key(&toolchain.llc, target, options.opt, pic);
                 let mut flags = extra_flags.clone();
-                if pic {
+                if pic && !target.contains("msvc") {
                     flags.push("-fPIC".to_string());
                 }
                 let mut objects = Vec::with_capacity(RUNTIME_SOURCE_NAMES.len());
@@ -2620,8 +2624,9 @@ fn link_arguments(
     // shared library, a static archive, ThinLTO, an instrumented build). Clang
     // compiles those sources as part of the link, so position independence has
     // to be requested here too; without it a thread-local runtime global keeps
-    // its executable-model relocation and `-shared` refuses it.
-    if options.shared || options.static_library {
+    // its executable-model relocation and `-shared` refuses it. An MSVC target
+    // has no such flag and no such relocation model, so it is skipped there.
+    if (options.shared || options.static_library) && !target.contains("msvc") {
         args.push("-fPIC".to_string());
     }
     // The differential sanitizer corpus is the one caller that wants
@@ -3274,7 +3279,12 @@ pub(crate) fn run_tool(
     }
 
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let summary = first_meaningful_line(&stderr).unwrap_or("no output from the tool");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // `link.exe` writes its diagnostics (including `LNK2019: unresolved
+    // external symbol`) to stdout, while clang's own summary goes to stderr.
+    // Reading only stderr showed "linker command failed with exit code 1120"
+    // and hid the symbol; read both and prefer the line that names it.
+    let summary = linker_summary(&stdout, &stderr).unwrap_or("no output from the tool");
     if let Some(library) = missing_library(&stderr) {
         return Err(vec![toolchain_diagnostic(
             entry_name,
@@ -3312,6 +3322,31 @@ fn toolchain_diagnostic(entry_name: &str, message: String) -> Diagnostic {
         proof: None,
         suggestions: Vec::new(),
     }
+}
+
+/// The line of tool output that names the failure.
+///
+/// A linker writes its unresolved-symbol line to stdout on Windows and clang's
+/// generic summary to stderr, so both streams are searched and the specific
+/// line wins. When neither stream names a symbol, the stderr summary is the
+/// answer, exactly as before.
+fn linker_summary<'a>(stdout: &'a str, stderr: &'a str) -> Option<&'a str> {
+    for line in stdout.lines().chain(stderr.lines()) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lowered = trimmed.to_ascii_lowercase();
+        if lowered.contains("lnk2019")
+            || lowered.contains("lnk2001")
+            || lowered.contains("unresolved external")
+            || lowered.contains("undefined symbol")
+            || lowered.contains("undefined reference")
+        {
+            return Some(trimmed);
+        }
+    }
+    first_meaningful_line(stderr)
 }
 
 /// The line of tool output worth quoting.
