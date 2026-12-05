@@ -62,6 +62,10 @@ crates/yashy-runtime/src/unicode_data.h text eol=lf
 # reason that has nothing to do with the table under test.
 scripts/completions/* text eol=lf
 docs/lints.md text eol=lf
+# The rule registry page is generated with `\n` and compared byte for byte by
+# `tests/rules.rs`; without this line a Windows checkout turns every line into
+# a CRLF and the test reports a stale page that is actually identical.
+docs/rules.md text eol=lf
 
 # The editor grammars are compared byte for byte with the renderer's output.
 # A CRLF checkout would make that comparison fail for a reason that has

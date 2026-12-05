@@ -95,6 +95,13 @@ fn host_target() -> String {
 /// The libraries the runtime archive references on this target.
 fn platform_link_flags(target: &str) -> Vec<&'static str> {
     if target.contains("windows") {
+        // No `-lucrt` here. This caller is a C/C++ program compiled by the
+        // host driver, which already chooses a CRT and names the matching
+        // import libraries; forcing the dynamic UCRT next to a static default
+        // makes `lld-link` reject the duplicate `_wctype` and
+        // `_invalid_parameter_noinfo`. The compiler's own link line names
+        // `ucrt` because it controls that whole command; a foreign caller
+        // owns its CRT choice.
         vec!["-lws2_32", "-lbcrypt"]
     } else if target.contains("apple") {
         vec!["-lpthread", "-lm"]
@@ -142,7 +149,11 @@ fn compile(
         .arg(archive)
         .args(platform_link_flags(target))
         .arg("-o")
-        .arg(out)
+        // Name the output with the platform's executable suffix. MSVC's
+        // linker writes exactly the name it is given, so `-o caller` leaves a
+        // file called `caller`; every caller here runs it through
+        // `common::exe`, which appends `.exe` on Windows.
+        .arg(common::exe(dir, out))
         .current_dir(dir);
     command.output().expect("the C compiler must run")
 }
