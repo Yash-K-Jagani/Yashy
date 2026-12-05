@@ -1172,7 +1172,10 @@ dropped:
   `docs/errors/` (2026-12-04). A C-boundary chapter now states the `extern`
   declaration (`link`, `link_name`, the one-symbol rule), the `unsafe` call,
   variadic arguments, C-pointer aliasing, the null niche, `repr(C)` layout and
-  the symbol prefix, each section pinned to a corpus (2026-12-05). A signed
+  the symbol prefix, each section pinned to a corpus (2026-12-05). An
+  attributes chapter now states `cfg` (closed key set, three positions, decided
+  before resolution), `derive` expansion, doc comments and the inferred
+  parameter facts (2026-12-05). A signed
   advisory feed now ships through `yashyc advisory --check`, with an explicit
   `--fetch` cached under `YASHY_CACHE_DIR`, a `--pin` over the exact bytes and
   an offline age check, and `audit --feed` matches it against the resolved

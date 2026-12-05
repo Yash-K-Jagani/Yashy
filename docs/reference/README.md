@@ -12,6 +12,8 @@ same facts.
 - [Aliasing](aliasing.md) — the owning/FFI split and the view-source rule.
 - [Determinism](determinism.md) — what a pure program may and may not observe.
 - [Layout](layout.md) — `repr` clauses, alignment and the layout table.
+- [Attributes and clauses](attributes.md) — `cfg`, `derive`, doc comments and
+  the parameter facts the optimizer may assume.
 - [Effects and async](effects.md) — effect declarations, `unsafe` and tasks.
 - [The C boundary](ffi.md) — `extern` declarations, `unsafe` calls, C pointers,
   `repr(C)` layout and symbol names.
