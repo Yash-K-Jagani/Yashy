@@ -629,8 +629,42 @@ fn bundled_runtime_archive(target: &str) -> Option<PathBuf> {
     let digest = bundled_runtime_sha256();
     let extension = if target.contains("msvc") { "lib" } else { "a" };
     let path = dir.join(format!("runtime-bundled-{digest}.{extension}"));
-    if !path.is_file() {
-        fs::write(&path, BUNDLED_RUNTIME).ok()?;
+    // A cold cache is filled by every concurrent build at once: the test
+    // suite starts a compiler per program, and a suite that builds a corpus in
+    // parallel would have all of them see "absent" and write the same path.
+    // A direct write lets one linker read the file while another process is
+    // still writing it, which on Windows is a sharing violation and an archive
+    // with unresolved members. Stage under a per-process name and rename: a
+    // reader only ever sees a complete file, and a rename that loses the race
+    // is just a cache hit.
+    let expected = BUNDLED_RUNTIME.len() as u64;
+    let complete = |path: &Path| {
+        fs::metadata(path)
+            .map(|meta| meta.len() == expected)
+            .unwrap_or(false)
+    };
+    if !complete(&path) {
+        let staged = dir.join(format!(
+            "runtime-bundled-{digest}.{}.tmp",
+            std::process::id()
+        ));
+        if fs::write(&staged, BUNDLED_RUNTIME).is_err() {
+            let _ = fs::remove_file(&staged);
+            return None;
+        }
+        // On Windows a rename cannot replace an existing file, so a stale
+        // truncated cache left by an older compiler has to go first. Losing
+        // that race only means another process replaced it with a complete
+        // archive, which the final `complete` check accepts.
+        if path.exists() && !complete(&path) {
+            let _ = fs::remove_file(&path);
+        }
+        if fs::rename(&staged, &path).is_err() {
+            let _ = fs::remove_file(&staged);
+            if !complete(&path) {
+                return None;
+            }
+        }
     }
     Some(path)
 }
@@ -2581,6 +2615,14 @@ fn link_arguments(
     let mut args: Vec<String> = vec![options.opt.flag().to_string(), format!("--target={target}")];
     if options.shared {
         args.push("-shared".to_string());
+    }
+    // The runtime may reach the linker as C sources rather than objects (a
+    // shared library, a static archive, ThinLTO, an instrumented build). Clang
+    // compiles those sources as part of the link, so position independence has
+    // to be requested here too; without it a thread-local runtime global keeps
+    // its executable-model relocation and `-shared` refuses it.
+    if options.shared || options.static_library {
+        args.push("-fPIC".to_string());
     }
     // The differential sanitizer corpus is the one caller that wants
     // instrumentation, and it says so in the environment rather than in the

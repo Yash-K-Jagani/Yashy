@@ -116,11 +116,15 @@ static void yashy_startup_begin(void) {
 
 /* Called at the end of `yashy_runtime_init`, before the loop starts. */
 void yashy_startup_mark_init(void) {
+#if !defined(__GNUC__) && !defined(__clang__)
+    /* No constructor attribute: the first mark is the earliest point the
+     * runtime runs, so it starts the clock. This has to happen before the
+     * `yashy_startup_on` test below, or the fallback never turns the report
+     * on and a compiler without constructors prints nothing at all. */
+    yashy_startup_begin();
+#endif
     if (!yashy_startup_on) {
         return;
-    }
-    if (yashy_startup_origin < 0.0) {
-        yashy_startup_begin();
     }
     yashy_startup_after_init = yashy_startup_now_ms();
 }

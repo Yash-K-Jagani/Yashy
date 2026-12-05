@@ -127,6 +127,12 @@ void *yashy_os_calloc(size_t count, size_t size);
 void *yashy_os_realloc(void *ptr, size_t size);
 void yashy_os_free(void *ptr);
 
+/* The address the main executable's image is loaded at, or `0` when the
+ * platform cannot name it. The sampler and the event trace subtract it so a
+ * recorded address is image-relative and one symbolizer invocation resolves it
+ * whatever address-space randomisation did to the run. */
+unsigned long long yashy_image_base(void);
+
 /* One successful allocation's bookkeeping: arms the leak report the first time
  * and adds `delta` to the live-block count. Out of line because the arming is
  * once-per-process state and the count is updated atomically; not part of the

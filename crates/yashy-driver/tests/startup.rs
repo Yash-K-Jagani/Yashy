@@ -168,10 +168,13 @@ fn hello_starts_in_under_two_milliseconds() {
         report.args_ms
     );
     // The stages are a partition of the total, so their sum is the total. A
-    // negative or inflated stage means one timestamp was never taken.
+    // negative or inflated stage means one timestamp was never taken. Each of
+    // the three numbers is printed with three decimals, so the independent
+    // roundings can differ by up to 0.0015 ms; the bound has to leave room for
+    // that rather than for a real gap.
     let sum = report.init_ms + report.args_ms;
     assert!(
-        (sum - report.startup_ms).abs() < 0.001,
+        (sum - report.startup_ms).abs() < 0.002,
         "stages {sum:.3} ms do not add up to the {:.3} ms total",
         report.startup_ms
     );

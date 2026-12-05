@@ -33,6 +33,15 @@ function New-TempDirectory {
     return $dir
 }
 
+function Expand-YashyArchive([string]$Archive, [string]$Destination) {
+    # `Expand-Archive` delegates to a three-argument `ExtractToDirectory`
+    # overload that some PowerShell/.NET combinations on Windows runners do not
+    # expose ("Cannot find an overload ... argument count: 3"). The two-argument
+    # overload exists everywhere, and every caller hands it a fresh directory.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($Archive, $Destination)
+}
+
 function Get-Sha256([string]$Path) {
     # Use the .NET hash directly rather than `Get-FileHash`: the cmdlet lives in
     # a module that a locked-down PowerShell host may not load, while the
@@ -157,7 +166,7 @@ try {
         }
         Assert-Checksum $archive $Checksums
         $stage = New-TempDirectory
-        Expand-Archive -LiteralPath $archive -DestinationPath $stage -Force
+        Expand-YashyArchive $archive $stage
     }
     elseif ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'yashyc.exe'))) {
         # Running install.ps1 from an extracted release zip: install the files
@@ -177,7 +186,7 @@ try {
         Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile $sums
         Assert-Checksum $archive $sums
         $stage = New-TempDirectory
-        Expand-Archive -LiteralPath $archive -DestinationPath $stage -Force
+        Expand-YashyArchive $archive $stage
     }
 
     $source = Find-PackageRoot $stage

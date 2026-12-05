@@ -123,8 +123,8 @@ static void yashy_trace_configure(void) {
         /* The table is 56 bytes per slot; keeping it static put a megabyte of
          * zeroes in every program's image. It exists only while a trace is
          * being recorded, which is also the only time the hook writes. */
-        yashy_trace_events =
-            (yashy_trace_event_record *)calloc(YASHY_TRACE_CAPACITY, sizeof(yashy_trace_event_record));
+        yashy_trace_events = (yashy_trace_event_record *)yashy_os_calloc(
+            YASHY_TRACE_CAPACITY, sizeof(yashy_trace_event_record));
         if (yashy_trace_events == NULL) {
             yashy_trace_enabled = 0;
             return;
@@ -140,6 +140,15 @@ void yashy_trace_record(int kind, long long size, unsigned long long pc,
     yashy_trace_configure();
     if (!yashy_trace_enabled) {
         return;
+    }
+    /* Record the address relative to the image base. A position-independent
+     * executable is loaded at a randomised address, and the symbolizer reads
+     * image-relative offsets, so an absolute caller address would resolve to
+     * `??` on every run. The sampler has always done this; the trace does it
+     * too now, which is what lets an allocation report name a source line. */
+    unsigned long long base = yashy_image_base();
+    if (base != 0 && pc >= base) {
+        pc -= base;
     }
     long long slot = yashy_atomic_add(&yashy_trace_next, 1);
     if (slot < YASHY_TRACE_CAPACITY && yashy_trace_events != NULL) {
@@ -2813,7 +2822,8 @@ static yashy_rc_cell *yashy_rc_table(void) {
         return yashy_rc_cells;
     }
     if (yashy_atomic_claim(&yashy_rc_ready)) {
-        yashy_rc_cells = (yashy_rc_cell *)calloc(YASHY_RC_CAPACITY, sizeof(yashy_rc_cell));
+        yashy_rc_cells = (yashy_rc_cell *)yashy_os_calloc(YASHY_RC_CAPACITY,
+                                                           sizeof(yashy_rc_cell));
         yashy_rc_ready = 2;
     } else {
         while (yashy_rc_ready != 2) {

@@ -39,6 +39,11 @@ fuzz/corpus/**             -text
 # LF sources (or the reverse) disagree on every doc-block line.
 crates/yashy-stdlib/yashy/*.ya text eol=lf
 docs/stdlib.md text eol=lf
+# The traceability and interop pages are generated with `\n` and compared
+# byte for byte, exactly like `docs/stdlib.md`; a CRLF checkout would make
+# every line disagree for a reason unrelated to the registry or the bridges.
+docs/traceability.md text eol=lf
+docs/interop-matrix.md text eol=lf
 
 # Vendored Unicode data files are hashed byte for byte and recorded in the
 # generated header and SBOM. A checkout that rewrote their line endings would

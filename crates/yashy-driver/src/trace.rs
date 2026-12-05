@@ -544,8 +544,10 @@ pub fn frames(
 /// is still a useful answer. Without a symbolizer the raw address is kept, so
 /// a machine with no LLVM tools still gets a truthful trace.
 pub fn symbolize(events: &mut [Event], binary: &Path) {
+    // The runtime records an image-relative address (the sampler always has,
+    // and the trace does now), so the symbolizer must be told the same.
     let addresses: Vec<String> = events.iter().map(|event| event.pc.clone()).collect();
-    let Some(resolved) = frames(&addresses, binary, false) else {
+    let Some(resolved) = frames(&addresses, binary, true) else {
         for event in events.iter_mut() {
             event.span = event.pc.clone();
         }

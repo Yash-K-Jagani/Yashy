@@ -190,6 +190,14 @@ each row closes when its own table in `benchmarks/README.md` moves:
 The failure mode this replaces is the one the phase 4 gate table had: a number
 with no row behind it cannot be corrected, only deleted.
 
+The in-suite `feature_rows` tripwire uses the same 20% ratio bound for every
+row except `debug_format`, whose ratio bound is 50% since 2026-12-05. A million
+`format!` calls are dominated by the allocator and the formatter, and the ratio
+moved from 1.48x on the recording machine to 2.01x on a faster CI runner whose
+absolute Yashy row was 72% *under* the recorded time. The absolute row keeps
+the 20% gate; the ratio is still a tripwire for a large regression, not a claim
+that a machine 3.5x faster must produce the same normalized number.
+
 
 ### Phase 5 — syntax ergonomics
 
@@ -937,7 +945,13 @@ claimed green here.
   the timezone, Unicode and locale tables are read lazily, so a program that
   does not use them does not pay.
   With `YASHY_STARTUP` unset the constructor reads the variable once and every
-  mark is one branch.
+  mark is one branch. On a compiler without `__attribute__((constructor))` —
+  the MSVC `cl.exe` that `cc` uses for the Windows build — the first mark in
+  `yashy_runtime_init` starts the clock instead, so the report still prints and
+  `init` measures from runtime entry rather than from process load. That
+  branch used to test `yashy_startup_on` before starting the clock, so it
+  never turned the report on and the Windows row printed nothing; the
+  `startup` suite caught it on the MSVC runner on 2026-12-05.
 
 - **1M-key map row** — **measured 2026-12-03.** `crates/yashy-runtime/tests/maps.rs`
   inserts 1,000,000 integer keys, checks the length equals the insert count,
@@ -1021,6 +1035,12 @@ claimed green here.
   SHA-256 (the human form is `runtime: bundled <triple> sha256:...`). The
   archive is the compiler's host triple; a cross target, a shared library, a
   static archive, ThinLTO and an instrumented corpus keep the source path.
+  The cache is filled atomically: a cold cache is written by every concurrent
+  compiler at once, so the archive is staged under a per-process name and
+  renamed into place, and a reader only ever sees a complete file. A direct
+  write let a linker open a half-written `.lib` on Windows, which surfaced as
+  `LNK1120: unresolved externals` in the async-conformance and `cfg` programs
+  on the MSVC runner (2026-12-05).
 - **Still owed and named**: `llc` object emission and the linker/sysroot
   abstraction, ThinLTO/PGO/coverage on the `llvm-*` tools, the signed toolchain
   package, and the clean-machine matrix. This host's LLVM ships no `llc`,

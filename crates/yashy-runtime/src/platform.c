@@ -46,6 +46,11 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#if defined(__APPLE__)
+/* `_dyld_get_image_header` names the main executable's image base without
+ * `dladdr`, which `_XOPEN_SOURCE` hides in Apple's `dlfcn.h`. */
+#include <mach-o/dyld.h>
+#endif
 #include <signal.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
@@ -1326,6 +1331,32 @@ static void yashy_sample_flush(void) {
     fclose(out);
 }
 
+unsigned long long yashy_image_base(void) {
+    static unsigned long long base = 0;
+    static int ready = 0;
+    if (ready) {
+        return base;
+    }
+#if defined(_WIN32)
+    base = (unsigned long long)(uintptr_t)GetModuleHandleW(NULL);
+#elif defined(__APPLE__)
+    /* The main executable's Mach-O header is the image base `dladdr` would
+     * report, and dyld exposes it without the feature-test macro that hides
+     * `Dl_info` under `_XOPEN_SOURCE`. */
+    const struct mach_header *image = _dyld_get_image_header(0);
+    if (image != NULL) {
+        base = (unsigned long long)(uintptr_t)image;
+    }
+#else
+    Dl_info image;
+    if (dladdr((void *)&yashy_image_base, &image) != 0 && image.dli_fbase != NULL) {
+        base = (unsigned long long)(uintptr_t)image.dli_fbase;
+    }
+#endif
+    ready = 1;
+    return base;
+}
+
 /* Called once from `yashy_runtime_init`, before the program's first
  * statement. A program without `YASHY_SAMPLE_FILE` leaves every field alone. */
 void yashy_sample_configure(void) {
@@ -1343,8 +1374,8 @@ void yashy_sample_configure(void) {
     /* The table is half a megabyte of zeroes in a program that never samples;
      * allocate it only when a file was asked for, before the timer or the
      * sampler thread is armed so the signal handler never allocates. */
-    yashy_sample_events =
-        (unsigned long long *)calloc(YASHY_SAMPLE_CAPACITY, sizeof(unsigned long long));
+    yashy_sample_events = (unsigned long long *)yashy_os_calloc(
+        YASHY_SAMPLE_CAPACITY, sizeof(unsigned long long));
     if (yashy_sample_events == NULL) {
         yashy_sample_path = NULL;
         return;
@@ -1370,12 +1401,23 @@ void yashy_sample_configure(void) {
         yashy_sample_thread = (HANDLE)thread;
     }
 #else
+#if defined(__APPLE__)
+    /* The main executable's Mach-O header is the image base `dladdr` would
+     * report, and dyld exposes it without the feature-test macro that hides
+     * `Dl_info` under `_XOPEN_SOURCE`. */
+    const struct mach_header *image = _dyld_get_image_header(0);
+    if (image != NULL) {
+        yashy_sample_base = (unsigned long long)(uintptr_t)image;
+        yashy_sample_relative = 1;
+    }
+#else
     Dl_info image;
     if (dladdr((void *)&yashy_sample_configure, &image) != 0
         && image.dli_fbase != NULL) {
         yashy_sample_base = (unsigned long long)(uintptr_t)image.dli_fbase;
         yashy_sample_relative = 1;
     }
+#endif
     struct sigaction action;
     memset(&action, 0, sizeof(action));
     action.sa_sigaction = yashy_sample_signal;
