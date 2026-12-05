@@ -23,11 +23,16 @@ stdout:
       },
       "contracts": [],
       "typestate": null,
+      "ownership_sites": [],
+      "unsafe_sites": [],
+      "capability_reads": [],
+      "capability_sites": [],
       "visibility": "private",
       "docs": null
     }
   ],
   "imports": [],
-  "tests": []
+  "tests": [],
+  "capabilities": []
 }
 stderr:

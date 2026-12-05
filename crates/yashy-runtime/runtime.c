@@ -76,7 +76,7 @@ typedef struct {
     unsigned long long stack[3];
 } yashy_trace_event_record;
 
-static yashy_trace_event_record yashy_trace_events[YASHY_TRACE_CAPACITY];
+static yashy_trace_event_record *yashy_trace_events = NULL;
 static long long yashy_trace_next = 0;
 static long long yashy_trace_dropped = 0;
 static int yashy_trace_enabled = -1;
@@ -98,7 +98,7 @@ static long long yashy_atomic_add(volatile long long *counter, long long delta) 
     return (long long)_InterlockedExchangeAdd64((volatile __int64 *)counter, delta);
 }
 #else
-#define YASHY_THREAD_LOCAL _Thread_local
+#define YASHY_THREAD_LOCAL __thread
 static int yashy_atomic_claim(volatile int *flag) {
     return __sync_bool_compare_and_swap(flag, 0, 1);
 }
@@ -119,6 +119,17 @@ static void yashy_trace_configure(void) {
     }
     yashy_trace_path = getenv("YASHY_TRACE_FILE");
     yashy_trace_enabled = yashy_trace_path != NULL && yashy_trace_path[0] != '\0';
+    if (yashy_trace_enabled) {
+        /* The table is 56 bytes per slot; keeping it static put a megabyte of
+         * zeroes in every program's image. It exists only while a trace is
+         * being recorded, which is also the only time the hook writes. */
+        yashy_trace_events =
+            (yashy_trace_event_record *)calloc(YASHY_TRACE_CAPACITY, sizeof(yashy_trace_event_record));
+        if (yashy_trace_events == NULL) {
+            yashy_trace_enabled = 0;
+            return;
+        }
+    }
     if (yashy_trace_enabled && yashy_atomic_claim(&yashy_trace_registered)) {
         atexit(yashy_trace_flush);
     }
@@ -131,7 +142,7 @@ void yashy_trace_record(int kind, long long size, unsigned long long pc,
         return;
     }
     long long slot = yashy_atomic_add(&yashy_trace_next, 1);
-    if (slot < YASHY_TRACE_CAPACITY) {
+    if (slot < YASHY_TRACE_CAPACITY && yashy_trace_events != NULL) {
         yashy_trace_events[slot].seq = slot + 1;
         yashy_trace_events[slot].kind = kind;
         yashy_trace_events[slot].size = size;
@@ -149,7 +160,7 @@ void yashy_trace_record(int kind, long long size, unsigned long long pc,
 }
 
 static void yashy_trace_flush(void) {
-    if (!yashy_trace_enabled || yashy_trace_path == NULL) {
+    if (!yashy_trace_enabled || yashy_trace_path == NULL || yashy_trace_events == NULL) {
         return;
     }
     FILE *out = fopen(yashy_trace_path, "w");
@@ -185,13 +196,6 @@ void yashy_startup_mark_args(void);
  *   taking the same block is a data race (see the string section);
  * - the stdout-mode flag below, because the switch it guards is idempotent and
  *   repeating it per thread is cheaper than sharing a flag. */
-
-#if defined(_MSC_VER)
-/* MSVC (and clang with the MSVC target) spell thread-local storage this way. */
-#define YASHY_THREAD_LOCAL __declspec(thread)
-#else
-#define YASHY_THREAD_LOCAL __thread
-#endif
 
 /* Yashy strings are byte strings, so `print_str("\n")` has to write exactly one
  * 0x0A byte. Windows opens stdout in text mode, where the C library rewrites
@@ -236,6 +240,10 @@ static void yashy_sched_exit(void) {
 void yashy_runtime_init(void) {
     yashy_stdout_binary();
     yashy_sample_configure();
+    /* Decide tracing here, before any task can run: the table is allocated on
+     * the path that enables it, and doing that once on the main thread keeps a
+     * two-thread first event from racing two allocations. */
+    yashy_trace_configure();
     yashy_leak_arm();
     /* Opt-in deterministic mode: one thread, cooperative tasks and a virtual
      * clock. Normal runs keep the OS scheduler. */
@@ -2793,7 +2801,28 @@ typedef struct {
     int atomic;
 } yashy_rc_cell;
 
-static yashy_rc_cell yashy_rc_cells[YASHY_RC_CAPACITY];
+static yashy_rc_cell *yashy_rc_cells = NULL;
+static volatile int yashy_rc_ready = 0; /* 0 = absent, 1 = allocating, 2 = done */
+
+/* The table is 32 bytes per slot and only exists once a program uses `rc` or
+ * `arc`; a static array put 128 KB of zeroes in every image. The first claim
+ * allocates it; a second thread that arrives during the allocation waits for
+ * it rather than claiming a slot in a half-built table. */
+static yashy_rc_cell *yashy_rc_table(void) {
+    if (yashy_rc_cells != NULL) {
+        return yashy_rc_cells;
+    }
+    if (yashy_atomic_claim(&yashy_rc_ready)) {
+        yashy_rc_cells = (yashy_rc_cell *)calloc(YASHY_RC_CAPACITY, sizeof(yashy_rc_cell));
+        yashy_rc_ready = 2;
+    } else {
+        while (yashy_rc_ready != 2) {
+            /* The allocating thread is a few instructions away; there is no
+             * portable yield that is cheaper than the wait itself. */
+        }
+    }
+    return yashy_rc_cells;
+}
 
 static long long yashy_rc_add(yashy_rc_cell *cell, long long *field, long long delta) {
 #if defined(_MSC_VER)
@@ -2839,7 +2868,7 @@ static int yashy_rc_cas(yashy_rc_cell *cell, long long *field, long long *expect
  * leak or a cycle -- the runtime cannot tell which without an object graph. */
 static void yashy_rc_flush(void) {
     const char *path = getenv("YASHY_RC_FILE");
-    if (path == NULL || path[0] == '\0') return;
+    if (path == NULL || path[0] == '\0' || yashy_rc_cells == NULL) return;
     FILE *out = fopen(path, "w");
     if (out == NULL) return;
     for (long long i = 0; i < YASHY_RC_CAPACITY; i++) {
@@ -2865,13 +2894,14 @@ static int yashy_rc_claim(yashy_rc_cell *cell) {
 }
 
 static yashy_rc_cell *yashy_rc_cell_of(long long handle) {
-    if (handle <= 0 || handle > YASHY_RC_CAPACITY) {
+    if (handle <= 0 || handle > YASHY_RC_CAPACITY || yashy_rc_cells == NULL) {
         return NULL;
     }
     return &yashy_rc_cells[(size_t)(handle - 1)];
 }
 
 long long yashy_rc_new(long long value, int atomic) {
+    if (yashy_rc_table() == NULL) return 0;
     for (long long i = 0; i < YASHY_RC_CAPACITY; i++) {
         yashy_rc_cell *cell = &yashy_rc_cells[i];
         if (!yashy_rc_claim(cell)) continue;
@@ -2966,7 +2996,12 @@ long long yashy_now_ms(void) {
     /* In deterministic mode the virtual clock is the only clock a program
      * sees; it starts at the seed and moves only when a task sleeps. */
     if (yashy_sched_active()) {
-        return yashy_sched_now_ms();
+        /* Deterministic mode installs the scheduler, whose virtual clock is
+         * the only clock the program sees. A read is still a clock read, so it
+         * is recorded: `yashyc trace --events` must name it on this path too. */
+        long long virtual_now = yashy_sched_now_ms();
+        yashy_trace_record(YASHY_TRACE_CLOCK, virtual_now, YASHY_TRACE_CALLER(), 0);
+        return virtual_now;
     }
     /* The clock is a capability: `--deterministic` fixes it to the same seed
      * the entropy source and the log sink use. A reader is named in

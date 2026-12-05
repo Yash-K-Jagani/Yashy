@@ -13,6 +13,10 @@ same facts.
 - [Determinism](determinism.md) — what a pure program may and may not observe.
 - [Layout](layout.md) — `repr` clauses, alignment and the layout table.
 - [Effects and async](effects.md) — effect declarations, `unsafe` and tasks.
+- [Contracts](contracts.md) — `requires`, `ensures`, loop `invariant` and what
+  the verifier can prove.
+- [Typestate](typestate.md) — the state a mutex, channel, socket or pointer is
+  in, and which operations each state allows.
 
 A rule that has no diagnostic yet is listed as unenforced on the relevant page
 and reported by `yashyc trace --fail-orphans`. The reference never claims a rule

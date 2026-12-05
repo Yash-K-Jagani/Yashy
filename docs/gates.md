@@ -924,11 +924,18 @@ claimed green here.
   `examples/hello`, requires under 2 ms, checks that the two stages partition
   the total, records the binary size, and fails on more than 10% over the
   checked-in median (with a 20 µs absolute floor, below one scheduler slice of
-  the clock). `benchmarks/baselines/startup-windows.bench` records **0.076 ms**
-  startup (0.067 init, 0.009 args) and a 397,312-byte binary;
-  `startup-linux.bench` records **0.031 ms** (0.025, 0.006) and 378,088 bytes.
-  Init is stdio and the leak-report arm; the timezone, Unicode and locale
-  tables are read lazily, so a program that does not use them does not pay.
+  the clock). `benchmarks/baselines/startup-windows.bench` records **0.062 ms**
+  startup (0.060 init, 0.003 args) and a 375,296-byte binary, re-recorded
+  2026-12-05 after the trace, sample and `rc` tables moved from static arrays
+  to lazily allocated buffers: at their old sizes they put 1.7 MB of zeroes in
+  every program's `.data`. The archive is now compiled with `-O2` and without
+  C debug info it never read, so a debug compiler hands a program an optimized
+  runtime instead of an `-O0` one. `startup-linux.bench` still holds the
+  2026-12-03 row (**0.031 ms**, 378,088 bytes) and the Linux runner re-records
+  it on the next run; the binary there can only shrink. Init is stdio and the
+  leak-report arm;
+  the timezone, Unicode and locale tables are read lazily, so a program that
+  does not use them does not pay.
   With `YASHY_STARTUP` unset the constructor reads the variable once and every
   mark is one branch.
 
@@ -1056,6 +1063,12 @@ dropped:
   ships with the compiler (2026-12-04, `--test runtime_archive`): a default
   build links the embedded archive and compiles no C, `--runtime-source` keeps
   the development path, and `doctor` reports the mode and hash.
+- Coverage maps the runtime's C sources, not Yashy lines (2026-12-05). The
+  emitter writes `!dbg` on instructions but no compile-unit metadata, so clang
+  builds a coverage mapping only for the C sources it compiles; `coverage`
+  reports those files and names the measured program in `source`. Closing it
+  needs a `!llvm.dbg.cu`/`DISubprogram` tree emitted beside the instruction
+  locations, and the two coverage tests then assert `.ya` files again.
 - Phase 12: WASM/cross targets, JS bridge, bindgen, portable SIMD, `dlopen`,
   the `-sys` convention and the embedding matrix. C++ through the C ABI, a C
   caller and a Python `ctypes` caller now ship (2026-12-04,
@@ -1151,7 +1164,12 @@ dropped:
   pins the page against the lexer's own vocabulary and against one runnable
   program per section; a generated `grammar.ebnf` is not shipped because the
   recursive-descent parser has no grammar table to generate it from
-  (2026-12-04). A signed
+  (2026-12-04). The reference now also has a contracts chapter (`requires`,
+  `ensures`, loop `invariant`, and the prover's domain) and a typestate
+  chapter (the state of a mutex, channel, socket or pointer, and which
+  operations each state allows), each section pinned to a corpus; `--test
+  reference` fails when a page names a diagnostic code with no page under
+  `docs/errors/` (2026-12-04). A signed
   advisory feed now ships through `yashyc advisory --check`, with an explicit
   `--fetch` cached under `YASHY_CACHE_DIR`, a `--pin` over the exact bytes and
   an offline age check, and `audit --feed` matches it against the resolved

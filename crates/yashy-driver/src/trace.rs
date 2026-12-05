@@ -509,12 +509,22 @@ pub fn frames(
     drop(stdin);
     let output = child.wait_with_output().ok()?;
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    let lines: Vec<&str> = text.lines().collect();
+    // `llvm-symbolizer` separates two addresses with a blank line. Counting
+    // only the lines that carry a frame keeps the pairs aligned; a symbolizer
+    // that omits the separator parses the same way.
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
     Some(
         (0..addresses.len())
             .map(|index| {
+                let function = lines.get(index * 2).copied().unwrap_or("??");
+                // The backend prefixes every source function with `yashy_fn_`;
+                // a report names the function the source wrote, not the symbol.
+                let function = function.strip_prefix("yashy_fn_").unwrap_or(function);
                 (
-                    lines.get(index * 2).copied().unwrap_or("??").to_string(),
+                    function.to_string(),
                     lines
                         .get(index * 2 + 1)
                         .copied()

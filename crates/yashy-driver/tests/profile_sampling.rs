@@ -144,8 +144,21 @@ fn an_allocation_site_carries_its_source_span_and_a_leak_is_named() {
     );
 }
 
+/// Coverage needs the LLVM profile runtime for the host target, exactly as the
+/// `coverage` verb reports; a host without it is a stated usage error, not a
+/// silent pass.
+fn coverage_tools_available() -> bool {
+    let Ok(toolchain) = yashy_driver::toolchain::detect() else {
+        return false;
+    };
+    yashy_driver::coverage::available(&toolchain, yashy_codegen::host_target_triple())
+}
+
 #[test]
 fn coverage_reports_executed_lines() {
+    if !coverage_tools_available() {
+        return;
+    }
     let dir = common::work_dir("profile-sampling-coverage");
     common::write(&dir, "main.ya", COVERAGE_WORKLOAD);
     let output = Command::new(common::yashyc())

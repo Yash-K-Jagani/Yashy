@@ -143,6 +143,16 @@ fn an_invariant_established_before_the_loop_and_kept_by_the_body_is_silent() {
 }
 
 #[test]
+fn the_loop_condition_narrows_the_state_the_body_is_checked_from() {
+    // `n > 0` at the head and `n - 1` in the body preserve `n >= 0`, but only
+    // if the body starts from the condition's bound: the fixpoint widens `n`,
+    // and the condition is what puts the lower bound back. The reference
+    // chapter's example is this program.
+    let source = "fn main() { let n = 3; while n > 0 invariant n >= 0 { n -= 1; } }";
+    assert!(verify_source(source).diagnostics.is_empty());
+}
+
+#[test]
 fn an_invariant_that_does_not_hold_at_the_first_iteration_is_reported() {
     let source = "fn main() { let n = 3; for i in 0..n invariant i > 0 { let y = i; } }";
     let report = verify_source(source);

@@ -29,7 +29,7 @@ fn server(limits: Limits) -> Server {
     Server::with_paths(limits, compiler(), root)
 }
 
-/// The escape corpus: the ten attempts that must not escape.
+/// The escape corpus: the attempts that must not escape.
 fn corpus() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
@@ -47,7 +47,10 @@ fn corpus() -> Vec<PathBuf> {
 fn every_escape_attempt_is_denied() {
     let mut server = server(Limits::default());
     let files = corpus();
-    assert!(files.len() >= 10, "the corpus must have its ten attempts");
+    assert!(
+        files.len() >= 10,
+        "the corpus must hold its escape attempts"
+    );
     for path in files {
         let source = std::fs::read_to_string(&path).expect("the corpus file must be readable");
         let reply = server.handle(
@@ -97,6 +100,15 @@ fn every_escape_attempt_is_denied() {
                 assert!(
                     exit != 0 && text.contains("E1901"),
                     "{name} must end with the time limit:\n{text} (exit {exit})"
+                );
+            }
+            // The output cap is enforced the same way: the driver kills the
+            // child the moment it prints one byte past the cap, so the exit is
+            // non-zero and E1901 names the limit.
+            "chatty" => {
+                assert!(
+                    exit != 0 && text.contains("E1901"),
+                    "{name} must end with the output cap:\n{text} (exit {exit})"
                 );
             }
             other => panic!("the corpus has an attempt the test does not know: {other}"),

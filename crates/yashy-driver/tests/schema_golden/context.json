@@ -6,6 +6,8 @@ stdout:
   "task": "fix the bug in main",
   "tokens": 19,
   "budget": 8000,
+  "untrusted": true,
+  "injected_instructions": [],
   "included": [
     "enclosing function"
   ],

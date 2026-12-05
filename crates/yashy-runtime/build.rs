@@ -48,6 +48,23 @@ fn main() {
         .file("src/sched.c")
         .file("src/startup.c")
         .include("include")
+        // The archive is linked into both executables and the shared libraries
+        // `yashyc build --shared` produces. A thread-local with the default
+        // initial-exec model cannot be linked into a shared object, so the
+        // runtime's thread-locals use the dynamic model; the loader resolves it
+        // in an executable too. MSVC has no such flag and ignores it.
+        .flag_if_supported("-ftls-model=global-dynamic")
+        // The archive is compiled once and embedded; a debug build of the
+        // compiler must not hand every program a `-O0` runtime. Feature rows
+        // measure the runtime's loops, and CI builds the compiler in debug.
+        .opt_level(2)
+        // The archive is embedded in the compiler and linked into every program
+        // it builds, so its size is every user program's size. Runtime C debug
+        // info is never read: a Yashy program's `!dbg` comes from its own IR,
+        // and the coverage verb compiles the sources it maps itself. A debug
+        // compiler would otherwise carry a multi-megabyte archive into every
+        // `yashyc build` output.
+        .debug(false)
         .warnings(true)
         .compile("yashy_runtime");
 

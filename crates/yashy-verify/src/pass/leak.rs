@@ -881,10 +881,22 @@ mod tests {
     }
 
     #[test]
-    fn storing_the_pointer_in_a_struct_field_is_not_a_leak() {
+    fn a_struct_field_cannot_hold_an_owned_pointer() {
+        // The aggregate is copied by value and has no destructor, so two copies
+        // would free one handle; the language refuses the field before the leak
+        // pass sees it (`docs/tutorial/04-structs.md`). The supported spelling
+        // is an `int` handle.
         let source = "struct Holder { p: *mut int } \
                       fn main() { let buf = alloc(16); let h = Holder { p: buf }; }";
-        assert!(verify_source(source).diagnostics.is_empty());
+        let report = verify_source(source);
+        assert_eq!(codes(&report), vec!["<uncoded>"]);
+        assert!(
+            report.diagnostics[0]
+                .message
+                .contains("a struct field cannot hold `*mut int`"),
+            "{}",
+            report.diagnostics[0].message
+        );
     }
 
     #[test]

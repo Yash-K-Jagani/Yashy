@@ -160,3 +160,45 @@ fn every_grammar_sample_is_the_program_its_corpus_names() {
     }
     assert!(sampled > 0, "the grammar page must hold samples");
 }
+
+/// A reference page that names a diagnostic must name one that exists, so a
+/// code cannot be renamed in the compiler and left stale on a normative page.
+#[test]
+fn every_code_named_in_the_reference_has_a_page() {
+    let reference = root().join("docs").join("reference");
+    let errors = root().join("docs").join("errors");
+    let mut pages: Vec<PathBuf> = std::fs::read_dir(&reference)
+        .expect("docs/reference must be readable")
+        .map(|entry| entry.expect("a reference entry must be readable").path())
+        .filter(|path| path.extension().and_then(|value| value.to_str()) == Some("md"))
+        .collect();
+    pages.sort();
+
+    let mut named = 0;
+    for page in pages {
+        let text = std::fs::read_to_string(&page)
+            .unwrap_or_else(|error| panic!("{} must be readable: {error}", page.display()));
+        let bytes = text.as_bytes();
+        let mut at = 0;
+        while at + 5 <= bytes.len() {
+            if bytes[at] == b'E' && bytes[at + 1..at + 5].iter().all(u8::is_ascii_digit) {
+                let code = std::str::from_utf8(&bytes[at..at + 5]).expect("a code is ASCII");
+                let target = errors.join(format!("{code}.md"));
+                assert!(
+                    target.is_file(),
+                    "{} names {code} but {} does not exist",
+                    page.display(),
+                    target.display()
+                );
+                named += 1;
+                at += 5;
+            } else {
+                at += 1;
+            }
+        }
+    }
+    assert!(
+        named > 0,
+        "the reference must name at least one diagnostic code"
+    );
+}

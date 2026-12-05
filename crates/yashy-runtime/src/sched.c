@@ -19,6 +19,12 @@
  * `swapcontext` (POSIX) or Windows fibers.
  */
 
+#if defined(__APPLE__) && !defined(_XOPEN_SOURCE)
+/* Apple's SDK guards the `ucontext` routines behind X/Open, and the macro has
+ * to be set before any system header. */
+#define _XOPEN_SOURCE 700
+#endif
+
 #include "yashy_runtime.h"
 #include "yashy_sched.h"
 

@@ -18,6 +18,18 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+
+/// The startup tests each build and run a program; timing a minimum while a
+/// sibling test starts processes measures the scheduler, not the runtime.
+/// Serialise them, as the feature rows do.
+static MEASURE: Mutex<()> = Mutex::new(());
+
+fn timed() -> std::sync::MutexGuard<'static, ()> {
+    MEASURE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// One parsed startup report.
 struct Report {
@@ -145,6 +157,7 @@ fn scratch() -> PathBuf {
 
 #[test]
 fn hello_starts_in_under_two_milliseconds() {
+    let _guard = timed();
     let binary = build(&hello_source(), &scratch(), "hello");
     let report = measure(&binary);
     assert!(
@@ -166,6 +179,7 @@ fn hello_starts_in_under_two_milliseconds() {
 
 #[test]
 fn a_static_initialised_program_reports_its_init_cost() {
+    let _guard = timed();
     // Yashy has no eager static initialisers: constants are resolved at compile
     // time and the runtime's tables (timezone, Unicode) are read lazily. The
     // row still has to be visible, so this program is literal-heavy and the
@@ -211,6 +225,7 @@ fn main() {
 
 #[test]
 fn the_startup_row_stays_within_ten_percent_of_the_baseline() {
+    let _guard = timed();
     let binary = build(&hello_source(), &scratch(), "hello_baseline");
     let report = measure_repeated(&binary, 9);
     let expected = baseline("hello_startup_ms");

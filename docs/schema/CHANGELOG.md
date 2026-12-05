@@ -17,3 +17,14 @@ were regenerated when the binary became `yashyc` (2026-11-15). It is declared as
 a free string, so no field was added, removed or retyped and the schema stays
 v1; `check`, `verify`, `test`, `explain` and `fmt` report their own verb in that
 field and did not move.
+
+The `index` payload gained five additive fields: `ownership_sites`,
+`unsafe_sites`, `capability_reads` and `capability_sites` on each symbol, and a
+top-level `capabilities` array (2026-12-04). Each is a list of byte spans; no
+existing field changed type or meaning, so the schema stays v1. The `index`
+golden was regenerated; the other frozen payloads did not move.
+
+The `context` payload gained `untrusted` (a boolean saying the assembled
+context is untrusted input) and `injected_instructions` (the prompt-injection
+warnings found in it), both additive (2026-12-05). The `context` golden was
+regenerated with the same change; the schema stays v1.

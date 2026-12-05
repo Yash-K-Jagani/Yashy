@@ -1,3 +1,9 @@
+#if defined(__APPLE__) && !defined(_XOPEN_SOURCE)
+/* Apple's SDK guards the `ucontext` routines the sampler uses behind X/Open,
+ * and the macro has to be set before any system header. */
+#define _XOPEN_SOURCE 700
+#endif
+
 #if !defined(_WIN32) && !defined(_GNU_SOURCE)
 /* `REG_RIP` and friends are GNU extensions on glibc. The sampling signal
  * handler needs them, and the macro has to be set before any system header. */
@@ -1195,9 +1201,22 @@ yashy_str *yashy_stdin_record(void) {
 #define YASHY_SAMPLE_CAPACITY 65536
 #define YASHY_SAMPLE_DEFAULT_INTERVAL_US 1000
 
-static unsigned long long yashy_sample_events[YASHY_SAMPLE_CAPACITY];
+static unsigned long long *yashy_sample_events = NULL;
 static long long yashy_sample_next = 0;
 static long long yashy_sample_dropped = 0;
+
+/* The counter update, spelled for both C front ends: MSVC has no `__sync_*`
+ * builtins, so the sample slot is claimed with the interlocked exchange. */
+#if defined(_MSC_VER)
+#include <intrin.h>
+static long long yashy_sample_atomic_add(volatile long long *value, long long delta) {
+    return (long long)_InterlockedExchangeAdd64((volatile __int64 *)value, delta);
+}
+#else
+static long long yashy_sample_atomic_add(volatile long long *value, long long delta) {
+    return __sync_fetch_and_add(value, delta);
+}
+#endif
 static unsigned long long yashy_sample_base = 0;
 /* A copy, not `getenv`'s pointer: a program may replace the environment
  * before it exits, and the flush happens last. */
@@ -1267,17 +1286,17 @@ static void yashy_sample_signal(int signal_number, siginfo_t *info, void *contex
 #endif
 
 static void yashy_sample_capture(unsigned long long pc) {
-    long long slot = __sync_fetch_and_add(&yashy_sample_next, 1);
-    if (slot < YASHY_SAMPLE_CAPACITY) {
+    long long slot = yashy_sample_atomic_add(&yashy_sample_next, 1);
+    if (slot < YASHY_SAMPLE_CAPACITY && yashy_sample_events != NULL) {
         yashy_sample_events[slot] =
             pc >= yashy_sample_base ? pc - yashy_sample_base : pc;
     } else {
-        __sync_fetch_and_add(&yashy_sample_dropped, 1);
+        yashy_sample_atomic_add(&yashy_sample_dropped, 1);
     }
 }
 
 static void yashy_sample_flush(void) {
-    if (yashy_sample_path == NULL) {
+    if (yashy_sample_path == NULL || yashy_sample_events == NULL) {
         return;
     }
 #if defined(_WIN32)
@@ -1321,6 +1340,15 @@ void yashy_sample_configure(void) {
     }
     snprintf(yashy_sample_path_storage, sizeof yashy_sample_path_storage, "%s",
              requested_path);
+    /* The table is half a megabyte of zeroes in a program that never samples;
+     * allocate it only when a file was asked for, before the timer or the
+     * sampler thread is armed so the signal handler never allocates. */
+    yashy_sample_events =
+        (unsigned long long *)calloc(YASHY_SAMPLE_CAPACITY, sizeof(unsigned long long));
+    if (yashy_sample_events == NULL) {
+        yashy_sample_path = NULL;
+        return;
+    }
     yashy_sample_path = yashy_sample_path_storage;
 #if defined(_WIN32)
     yashy_sample_base = (unsigned long long)(uintptr_t)GetModuleHandleW(NULL);

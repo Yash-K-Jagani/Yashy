@@ -13,7 +13,22 @@ fn root() -> PathBuf {
 }
 
 fn bytes(path: &Path) -> Vec<u8> {
-    std::fs::read(path).unwrap_or_else(|error| panic!("{} must be readable: {error}", path.display()))
+    let raw = std::fs::read(path)
+        .unwrap_or_else(|error| panic!("{} must be readable: {error}", path.display()));
+    // The pin is over the bytes git stores, and git stores text with LF. A
+    // Windows checkout may rewrite them to CRLF, so normalise before hashing:
+    // the lock must name the same file on every host.
+    let mut normalised = Vec::with_capacity(raw.len());
+    let mut index = 0;
+    while index < raw.len() {
+        if raw[index] == b'\r' && raw.get(index + 1) == Some(&b'\n') {
+            index += 1;
+            continue;
+        }
+        normalised.push(raw[index]);
+        index += 1;
+    }
+    normalised
 }
 
 fn files_for(name: &str) -> Vec<&'static str> {

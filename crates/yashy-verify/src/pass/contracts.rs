@@ -474,6 +474,13 @@ impl<'p, 'o> ContractPass<'p, 'o> {
         for invariant in &invariants {
             self.assume(&invariant.expr, &mut head);
         }
+        // The body runs only when the condition held at the head, so that fact
+        // belongs in the state the body is checked from. Without it a widening
+        // step loses the bound the condition gave (`n > 0` before `n -= 1`),
+        // and an invariant the loop obviously preserves is reported as broken.
+        if let Some(cond) = cond {
+            self.assume(cond, &mut head);
+        }
 
         // Find a head environment the body maps back into itself. Widening a
         // binding the body changed to "unknown" is what makes the search end:
@@ -491,12 +498,18 @@ impl<'p, 'o> ContractPass<'p, 'o> {
             for invariant in &invariants {
                 self.assume(&invariant.expr, &mut next);
             }
+            if let Some(cond) = cond {
+                self.assume(cond, &mut next);
+            }
             if next == head {
                 break;
             }
             head = head.widen(&next);
             for invariant in &invariants {
                 self.assume(&invariant.expr, &mut head);
+            }
+            if let Some(cond) = cond {
+                self.assume(cond, &mut head);
             }
         }
         self.quiet = was_quiet;

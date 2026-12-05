@@ -25,7 +25,7 @@ Compression uses **miniz 1.14** (<https://github.com/richgel999/miniz>, tag
 
 | File | SHA-256 |
 |---|---|
-| `native/miniz.c` | `254342f2712562d9cd86a1c5a5d7a6875d1d9f87e56a7b39b86d847368f9bebe` |
+| `native/miniz.c` | `a5adb206d395e3c099475cb6d0ad8bb9ecb9ba7dc1b85cabf0daa90bca5eca6f` |
 
 It supplies the zlib-compatible `mz_compress2`/`mz_uncompress` entry points;
 the shim adds only hex conversion and the explicit output cap. Gzip and zstd

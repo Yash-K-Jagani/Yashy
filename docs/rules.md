@@ -28,6 +28,7 @@ Every catalog code names one rule. Rules the design names without a code yet are
 | `CONST-5` | [E1524](errors/E1524.md) | not a constant |
 | `CONST-6` | [E1525](errors/E1525.md) | compile-time assertion failed |
 | `CONTRACT-1` | [E1100](errors/E1100.md) | undischarged contract |
+| `CTX-1` | [E2204](errors/E2204.md) | stale context pack revision |
 | `DET-1` | [E1302](errors/E1302.md) | nondeterministic pure function |
 | `DET-4` | [E1405](errors/E1405.md) | uninitialised allocation outside unsafe |
 | `DOC-1` | [E2100](errors/E2100.md) | doc comment with no item |
@@ -67,6 +68,8 @@ Every catalog code names one rule. Rules the design names without a code yet are
 | `PAT-7` | [E0606](errors/E0606.md) | invalid fixed-array pattern |
 | `PKG-1` | [E1800](errors/E1800.md) | manifest syntax |
 | `PKG-10` | [E1809](errors/E1809.md) | registry index mismatch |
+| `PKG-11` | [E1810](errors/E1810.md) | dependency source missing |
+| `PKG-12` | [E1811](errors/E1811.md) | dependency version not found |
 | `PKG-2` | [E1801](errors/E1801.md) | dependency cycle |
 | `PKG-3` | [E1802](errors/E1802.md) | lockfile mismatch |
 | `PKG-4` | [E1803](errors/E1803.md) | package missing from the offline store |
@@ -78,6 +81,7 @@ Every catalog code names one rule. Rules the design names without a code yet are
 | `RANGE-1` | [E1518](errors/E1518.md) | a range needs integer or character bounds |
 | `RUNTIME-1` | [E1200](errors/E1200.md) | grapheme index out of range |
 | `RUNTIME-2` | [E1201](errors/E1201.md) | provable integer overflow |
+| `RUNTIME-3` | [E1202](errors/E1202.md) | recursive stack reservation |
 | `SANDBOX-1` | [E1900](errors/E1900.md) | sandbox capability denied |
 | `SANDBOX-2` | [E1901](errors/E1901.md) | sandbox limit breached |
 | `THREAD-1` | [E1400](errors/E1400.md) | double close |
