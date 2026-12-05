@@ -13,6 +13,8 @@ same facts.
 - [Determinism](determinism.md) — what a pure program may and may not observe.
 - [Layout](layout.md) — `repr` clauses, alignment and the layout table.
 - [Effects and async](effects.md) — effect declarations, `unsafe` and tasks.
+- [The C boundary](ffi.md) — `extern` declarations, `unsafe` calls, C pointers,
+  `repr(C)` layout and symbol names.
 - [Contracts](contracts.md) — `requires`, `ensures`, loop `invariant` and what
   the verifier can prove.
 - [Typestate](typestate.md) — the state a mutex, channel, socket or pointer is

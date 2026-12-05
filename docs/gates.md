@@ -1169,7 +1169,10 @@ dropped:
   chapter (the state of a mutex, channel, socket or pointer, and which
   operations each state allows), each section pinned to a corpus; `--test
   reference` fails when a page names a diagnostic code with no page under
-  `docs/errors/` (2026-12-04). A signed
+  `docs/errors/` (2026-12-04). A C-boundary chapter now states the `extern`
+  declaration (`link`, `link_name`, the one-symbol rule), the `unsafe` call,
+  variadic arguments, C-pointer aliasing, the null niche, `repr(C)` layout and
+  the symbol prefix, each section pinned to a corpus (2026-12-05). A signed
   advisory feed now ships through `yashyc advisory --check`, with an explicit
   `--fetch` cached under `YASHY_CACHE_DIR`, a `--pin` over the exact bytes and
   an offline age check, and `audit --feed` matches it against the resolved
