@@ -734,10 +734,19 @@ claimed green here.
   above: warmup, N iterations, median/p95, outlier rejection, interleaved A/B
   and `--save-baseline` are implemented and tested.
 
-- **Full mutation campaign and `test --mutate`** — owner: compiler/core.
-  The operator inventory, deterministic score and floor are tested; the
-  campaign runner, `Option`/`Result` arm and ownership mutants, and the nightly
-  `cargo-mutants` job remain owed.
+- **Full mutation campaign and `test --mutate`** — **closed 2026-12-06.**
+  `yashyc mutate run <file.ya>` is the campaign runner: the baseline must build
+  and pass leak-free, then every mutant is spliced at its span, rebuilt and
+  rerun under a per-mutant timeout with the leak report classifying `DEL`
+  (deleted `.free()`) kills. Beyond the original six operators, `OPT`
+  (`Some`→`None`), `TRY` (drop `?`), `MOV` (drop `move`), `ARM` (swap adjacent
+  switch-arm bodies — the Option/Result arm mutant) and `DEL` are implemented
+  in `yashy-mutate` with the runner in `yashy-driver::mutate_run` (splice,
+  timeout and verdict logic unit-tested; the end-to-end campaign pinned by
+  `--test mutate`, including determinism and baseline refusal). The nightly
+  `cargo-mutants` job (`.github/workflows/mutants.yml`) mutants the
+  `yashy-mutate` crate itself on a schedule; equivalence is never
+  auto-detected and stays the reader's recorded fact.
 
 - **Second-opinion differential runs** — owner: compiler/core. The normalised
   comparison harness is tested against itself; the 1.0-vs-2.0, second-LLVM and

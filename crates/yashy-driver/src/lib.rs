@@ -46,6 +46,7 @@ pub mod mcp;
 pub mod migrate;
 pub mod mcp_extras;
 pub mod modules;
+pub mod mutate_run;
 pub mod opt_report;
 pub mod outline;
 pub mod pack;

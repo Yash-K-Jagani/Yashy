@@ -598,13 +598,31 @@ run a bounded campaign yet.
 ## `yashyc mutate --list [--json]`
 
 Lists the AST-level mutation operators with stable names (`AOR`, `ROR`, `COR`,
-`BOOL`, `ZERO`, `NEXT`) and what each changes. The mutator lives in the `yashy-mutate` crate;
-this verb is its inventory. A mutation score must name the operator that
-survived, so an unnamed operator is not a score. `mutate --score
-killed:survived:timed_out:equivalent` computes a deterministic percentage from
-campaign counts (equivalent and timed-out mutants are outside the denominator)
-and prints a schema-v1 report; `--fail-under <pct>` gates a project on it. The
-campaign runner itself is still owed.
+`BOOL`, `ZERO`, `NEXT`, `OPT`, `TRY`, `MOV`, `ARM`, `DEL`) and what each changes.
+The mutator lives in the `yashy-mutate` crate; this verb is its inventory. A
+mutation score must name the operator that survived, so an unnamed operator is
+not a score. `mutate --score killed:survived:timed_out:equivalent` computes a
+deterministic percentage from campaign counts (equivalent and timed-out mutants
+are outside the denominator) and prints a schema-v1 report; `--fail-under
+<pct>` gates a project on it.
+
+## `yashyc mutate run <file.ya> [--json] [--fail-under <pct>] [--timeout-secs <n>] [--operator <name>]`
+
+Runs a campaign against one self-contained program (the shape every test
+program has): the baseline must build and pass leak-free first, then each
+mutant is spliced into the source at its span, rebuilt and rerun under a
+per-mutant timeout with the leak report on. A mutant that does not build, exits
+nonzero or leaks is killed; a timeout is reported separately; anything else
+survived, and equivalence is never guessed (the `equivalent` count stays zero —
+a surviving mutant believed equivalent is the reader's fact to record). The
+`ARM` operator swaps adjacent switch-arm bodies — the Option/Result arm
+mutant — `MOV` drops a `move`, `TRY` drops a `?`, `OPT` turns `Some(x)` into
+`None`, and `DEL` deletes a `.free()` statement (killed by the leak report).
+`--json` prints the schema-v1 counts plus one record per mutant
+(`operator`, `line`, `column`, `verdict`, `reason`); the human output names
+every survivor. `--operator <name>` runs one operator's mutants only.
+`--fail-under <pct>` exits nonzero below the floor. The Rust mutator itself is
+mutated nightly by the `Mutants` workflow (`cargo mutants` on `yashy-mutate`).
 
 `--affected <file>` reads a newline-separated list of changed paths and runs
 only the tests that changed, import a module whose file changed, or reach a

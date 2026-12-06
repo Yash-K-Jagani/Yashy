@@ -2098,12 +2098,17 @@ fn fuzz_cmd(args: &[String]) -> ExitCode {
     exit_code(EXIT_OK)
 }
 
-/// `yashyc mutate --list`.
+/// `yashyc mutate --list` | `--score` | `run <file.ya>`.
 ///
-/// Lists the AST-level mutation operators with stable names. The mutator
-/// itself lives in `yashy-mutate`; this verb is the inventory, not a campaign
-/// runner. A score without a named operator is not a score.
+/// Lists the AST-level mutation operators with stable names, scores a
+/// recorded campaign, or runs one: `run` applies every mutant in a target
+/// program, rebuilds and reruns it per mutant, and reports the score. The
+/// mutator itself lives in `yashy-mutate`; the campaign runner lives in
+/// `yashy_driver::mutate_run`.
 fn mutate_cmd(args: &[String]) -> ExitCode {
+    if args.first().is_some_and(|arg| arg == "run") {
+        return mutate_run_cmd(&args[1..]);
+    }
     if let Some(at) = args.iter().position(|arg| arg == "--score") {
         let Some(value) = args.get(at + 1) else {
             return usage_error("`--score` needs killed:survived:timed_out:equivalent");
@@ -2165,7 +2170,110 @@ fn mutate_cmd(args: &[String]) -> ExitCode {
             return usage_error(&format!("unknown option `{argument}` for `mutate`"));
         }
     }
-    usage_error("`mutate` takes `--list` or `--json`")
+    usage_error("`mutate` takes `--list`, `--score` or `run <file.ya>`")
+}
+
+/// `yashyc mutate run <file.ya> [--json] [--fail-under <pct>]
+/// [--timeout-secs <n>] [--operator <name>]`.
+fn mutate_run_cmd(args: &[String]) -> ExitCode {
+    use yashy_driver::mutate_run::{CampaignError, CampaignOptions};
+
+    let mut json = false;
+    let mut fail_under: Option<f64> = None;
+    let mut timeout_secs: u64 = 10;
+    let mut operator: Option<String> = None;
+    let mut target: Option<PathBuf> = None;
+    let mut index = 0;
+    while index < args.len() {
+        let argument = &args[index];
+        match argument.as_str() {
+            "--json" => json = true,
+            "--fail-under" => {
+                let Some(value) = args.get(index + 1) else {
+                    return usage_error("`--fail-under` needs a percentage");
+                };
+                match value.parse::<f64>() {
+                    Ok(floor) => fail_under = Some(floor),
+                    Err(_) => return usage_error("`--fail-under` needs a percentage"),
+                }
+                index += 1;
+            }
+            "--timeout-secs" => {
+                let Some(value) = args.get(index + 1) else {
+                    return usage_error("`--timeout-secs` needs a whole number of seconds");
+                };
+                match value.parse::<u64>() {
+                    Ok(seconds) if seconds > 0 => timeout_secs = seconds,
+                    _ => return usage_error("`--timeout-secs` needs a positive whole number"),
+                }
+                index += 1;
+            }
+            "--operator" => {
+                let Some(value) = args.get(index + 1) else {
+                    return usage_error("`--operator` needs an operator name (see `--list`)");
+                };
+                if !yashy_mutate::OPERATORS
+                    .iter()
+                    .any(|(name, _)| *name == value)
+                {
+                    return usage_error(&format!("unknown mutation operator `{value}`"));
+                }
+                operator = Some(value.clone());
+                index += 1;
+            }
+            other if other.starts_with('-') => {
+                return usage_error(&format!("unknown option `{other}` for `mutate run`"));
+            }
+            other => {
+                if target.is_some() {
+                    return usage_error("`mutate run` takes one target program");
+                }
+                target = Some(PathBuf::from(other));
+            }
+        }
+        index += 1;
+    }
+    let Some(target) = target else {
+        return usage_error("`mutate run` needs a target program");
+    };
+    let options = CampaignOptions {
+        timeout: std::time::Duration::from_secs(timeout_secs.max(1)),
+        operator,
+    };
+    let report = match yashy_driver::mutate_run::run_campaign(&target, &options) {
+        Ok(report) => report,
+        Err(CampaignError::Baseline(message)) => {
+            eprintln!("error: {message}");
+            return exit_code(EXIT_COMPILE_ERROR);
+        }
+        Err(CampaignError::Internal(message)) => {
+            eprintln!("error: {message}");
+            return exit_code(EXIT_INTERNAL);
+        }
+    };
+    let score = report.counts.score();
+    if json {
+        println!("{}", report.to_json().render());
+    } else {
+        println!(
+            "mutation score: {score:.2}% ({} killed, {} survived, {} timed out)",
+            report.counts.killed, report.counts.survived, report.counts.timed_out
+        );
+        for mutant in &report.mutants {
+            if mutant.verdict == "survived" {
+                println!(
+                    "survived: {} at {}:{}",
+                    mutant.operator, mutant.line, mutant.col
+                );
+            }
+        }
+    }
+    if let Some(floor) = fail_under {
+        if score < floor {
+            return exit_code(EXIT_COMPILE_ERROR);
+        }
+    }
+    exit_code(EXIT_OK)
 }
 
 fn trace_edits_cmd(root: &Path, json: bool) -> ExitCode {

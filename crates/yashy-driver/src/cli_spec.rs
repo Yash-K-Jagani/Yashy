@@ -302,9 +302,16 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "mutate",
-        summary: "list AST mutation operators",
-        usage: "yashyc mutate --list [--json] | mutate --score <k>:<s>:<t>:<e> [--fail-under <pct>] [--json]",
-        flags: &["--list", "--json", "--score", "--fail-under"],
+        summary: "list AST mutation operators and run mutation campaigns",
+        usage: "yashyc mutate --list [--json] | mutate --score <k>:<s>:<t>:<e> [--fail-under <pct>] [--json] | mutate run <file.ya> [--json] [--fail-under <pct>] [--timeout-secs <n>] [--operator <name>]",
+        flags: &[
+            "--list",
+            "--json",
+            "--score",
+            "--fail-under",
+            "--timeout-secs",
+            "--operator",
+        ],
         takes_path: false,
     },
     CommandSpec {

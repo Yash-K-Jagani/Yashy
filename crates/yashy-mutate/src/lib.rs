@@ -59,6 +59,14 @@ pub const OPERATORS: &[(&str, &str)] = &[
     ("BOOL", "negate a boolean literal"),
     ("ZERO", "replace a non-zero integer literal with zero"),
     ("NEXT", "replace an integer literal with the next one"),
+    ("OPT", "replace a Some(x) construction with None"),
+    ("TRY", "drop the ? propagation operator"),
+    ("MOV", "drop a move ownership transfer"),
+    (
+        "ARM",
+        "swap the bodies of adjacent switch arms (the Option/Result arm mutant)",
+    ),
+    ("DEL", "delete a .free() release statement"),
 ];
 
 /// One AST-level mutation of one expression.
@@ -167,8 +175,81 @@ pub fn mutants(expr: &Expr) -> Vec<Mutant> {
             }
             out
         }
+        Expr::CompareChain {
+            operands,
+            ops,
+            span,
+        } => {
+            let mut out = Vec::new();
+            for (index, op) in ops.iter().enumerate() {
+                if let Some(replacement) = relational(*op) {
+                    let mut replaced = ops.clone();
+                    replaced[index] = replacement;
+                    out.push(Mutant {
+                        operator: "ROR",
+                        expr: Expr::CompareChain {
+                            operands: operands.clone(),
+                            ops: replaced,
+                            span: *span,
+                        },
+                    });
+                }
+            }
+            out
+        }
+        Expr::Call {
+            callee, args, span, ..
+        } if callee.len() == 1 && callee[0] == "Some" && args.len() == 1 => {
+            vec![Mutant {
+                operator: "OPT",
+                expr: Expr::Ident(vec!["None".to_string()], *span),
+            }]
+        }
+        Expr::Try { expr, .. } => vec![Mutant {
+            operator: "TRY",
+            expr: (**expr).clone(),
+        }],
+        Expr::Move(inner, _) => vec![Mutant {
+            operator: "MOV",
+            expr: (**inner).clone(),
+        }],
         _ => Vec::new(),
     }
+}
+
+/// The arm-swap mutants of a switch expression: each adjacent pair of arms
+/// with its bodies exchanged.
+///
+/// Swapping bodies is the Option/Result arm mutant. The patterns stay put,
+/// so `Some` still reaches the first arm and `None` the second — only what
+/// each arm *does* changes, which is exactly the behaviour a test that
+/// exercises one arm but asserts the other's answer cannot tell apart
+/// unless it checks both. Arms keep their patterns, guards and spans.
+pub fn switch_mutants(expr: &Expr) -> Vec<Mutant> {
+    let Expr::SwitchExpr {
+        subject,
+        arms,
+        span,
+    } = expr
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for index in 0..arms.len().saturating_sub(1) {
+        let mut swapped = arms.clone();
+        let first_body = swapped[index].body.clone();
+        swapped[index].body = swapped[index + 1].body.clone();
+        swapped[index + 1].body = first_body;
+        out.push(Mutant {
+            operator: "ARM",
+            expr: Expr::SwitchExpr {
+                subject: subject.clone(),
+                arms: swapped,
+                span: *span,
+            },
+        });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -252,6 +333,126 @@ mod tests {
     fn every_operator_name_is_documented() {
         for (name, description) in OPERATORS {
             assert!(!name.is_empty() && !description.is_empty());
+        }
+    }
+
+    fn call1(name: &str, arg: Expr) -> Expr {
+        Expr::Call {
+            callee: vec![name.to_string()],
+            type_args: Vec::new(),
+            args: vec![yashy_parser::ast::CallArg {
+                name: None,
+                value: arg,
+                span: Span::new(0, 1),
+            }],
+            unsafe_call: false,
+            span: Span::new(0, 4),
+        }
+    }
+
+    #[test]
+    fn some_becomes_none() {
+        let original = call1("Some", Expr::Literal(Literal::I64(3), Span::new(5, 6)));
+        let found = mutants(&original);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].operator, "OPT");
+        match &found[0].expr {
+            Expr::Ident(path, span) => {
+                assert_eq!(path, &vec!["None".to_string()]);
+                assert_eq!(*span, Span::new(0, 4));
+            }
+            other => panic!("expected a None ident, got {other:?}"),
+        }
+        // Ok is not an Option constructor: no OPT mutant is invented for it.
+        let ok = call1("Ok", Expr::Literal(Literal::I64(3), Span::new(3, 4)));
+        assert!(mutants(&ok).is_empty());
+    }
+
+    #[test]
+    fn try_and_move_drop_their_keyword() {
+        let inner = Expr::Literal(Literal::I64(1), Span::new(4, 5));
+        let propagated = Expr::Try {
+            expr: Box::new(inner.clone()),
+            span: Span::new(4, 6),
+        };
+        let found = mutants(&propagated);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].operator, "TRY");
+        assert_eq!(found[0].expr, inner);
+
+        let moved = Expr::Move(Box::new(inner.clone()), Span::new(0, 6));
+        let found = mutants(&moved);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].operator, "MOV");
+        assert_eq!(found[0].expr, inner);
+    }
+
+    #[test]
+    fn each_compare_chain_operator_mutates() {
+        let chain = Expr::CompareChain {
+            operands: vec![
+                Expr::Literal(Literal::I64(1), Span::new(0, 1)),
+                Expr::Literal(Literal::I64(2), Span::new(3, 4)),
+                Expr::Literal(Literal::I64(3), Span::new(8, 9)),
+            ],
+            ops: vec![BinOp::Lt, BinOp::Eq],
+            span: Span::new(0, 9),
+        };
+        let found = mutants(&chain);
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|m| m.operator == "ROR"));
+        match &found[0].expr {
+            Expr::CompareChain { ops, .. } => assert_eq!(ops, &vec![BinOp::Le, BinOp::Eq]),
+            other => panic!("expected a compare chain, got {other:?}"),
+        }
+        match &found[1].expr {
+            Expr::CompareChain { ops, .. } => assert_eq!(ops, &vec![BinOp::Lt, BinOp::Ne]),
+            other => panic!("expected a compare chain, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn adjacent_switch_arm_bodies_swap() {
+        use yashy_parser::ast::{Pattern, SwitchArm};
+        let arm = |body: i64, start: u32| SwitchArm {
+            pattern: Pattern::Wildcard(Span::new(start, start + 1)),
+            guard: None,
+            body: Expr::Literal(Literal::I64(body), Span::new(start, start + 1)),
+            is_default: false,
+            span: Span::new(start, start + 1),
+        };
+        let switch = Expr::SwitchExpr {
+            subject: Box::new(Expr::Literal(Literal::I64(1), Span::new(7, 8))),
+            arms: vec![arm(10, 20), arm(20, 30), arm(30, 40)],
+            span: Span::new(0, 50),
+        };
+        let found = switch_mutants(&switch);
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|m| m.operator == "ARM"));
+        match &found[0].expr {
+            Expr::SwitchExpr { arms, .. } => {
+                let bodies: Vec<i64> = arms
+                    .iter()
+                    .map(|a| match &a.body {
+                        Expr::Literal(Literal::I64(v), _) => *v,
+                        other => panic!("expected a literal body, got {other:?}"),
+                    })
+                    .collect();
+                assert_eq!(bodies, vec![20, 10, 30]);
+            }
+            other => panic!("expected a switch, got {other:?}"),
+        }
+        // A non-switch expression has no arm mutants.
+        assert!(switch_mutants(&binary(BinOp::Add)).is_empty());
+    }
+
+    #[test]
+    fn the_campaign_operators_are_registered() {
+        for name in ["OPT", "TRY", "MOV", "ARM", "DEL"] {
+            assert!(
+                OPERATORS.iter().any(|(op, _)| *op == name),
+                "{name} must be in the operator inventory"
+            );
         }
     }
 }

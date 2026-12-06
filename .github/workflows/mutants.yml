@@ -1,0 +1,47 @@
+name: Mutants
+
+# The nightly mutation campaign over the Rust mutator itself
+# (`crates/yashy-mutate`): the operators that rewrite Yashy programs are
+# ordinary Rust, and cargo-mutants measures whether their unit tests would
+# catch a wrong rewrite. A red run means a mutant survived — a test gap to
+# read, not a build break — so the job reports rather than gating merges:
+# it runs on a schedule and on manual dispatch only, never on pull
+# requests. The driver-side campaign runner (`yashyc mutate run`) is
+# covered end to end by `--test mutate` in CI instead; mutating the whole
+# driver library nightly would spend hours re-running its integration
+# suites per mutant for no extra signal over those pins.
+
+on:
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: mutants-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutants:
+    name: cargo mutants (yashy-mutate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@cargo-mutants
+
+      - name: Run mutation tests
+        run: cargo mutants --package yashy-mutate --jobs 2 --in-place
+
+      - name: Upload the mutant report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-yashy-mutate
+          path: mutants.out/
+          if-no-files-found: ignore
