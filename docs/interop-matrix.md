@@ -23,6 +23,8 @@ callers](library.md).
 | .NET (`P/Invoke`) | shared object | `int`, `bool`, `double`, `string`, raw pointer | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `dotnet_pinvoke_calls_the_shared_library` |
 | Java (`JNI`) | shared object, through a generated C stub | `int`, `bool`, `double`, `string`, raw pointer | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `java_jni_calls_the_shared_library` |
 | Java (`Panama FFM`) | shared object, no C stub | `int`, `bool`, `double`, `string`, raw pointer | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `java_panama_ffm_calls_the_shared_library` |
+| R (`.Call`) | shared object, through a generated C wrapper | `int` as numeric, `bool`, `double`, `string`, raw pointer | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `r_dotcall_calls_the_shared_library` |
+| Swift (C module) | shared object, through a generated module map | `int`, `bool`, `double`, `string`, raw pointer | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `swift_calls_the_shared_library` |
 | Lua (C module) | shared object, through a generated C module | `int`, `bool`, `double`, `string`, raw pointer | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `lua_module_calls_the_shared_library` |
 | Node (`node:ffi`) | shared object, through the built-in FFI | `int` as BigInt, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `node_ffi_calls_the_shared_library` |
 | PHP (`FFI`) | shared object, through ext-ffi | `int`, `bool`, `double`, `string`, raw pointer | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `php_ffi_calls_the_shared_library` |
@@ -32,6 +34,7 @@ callers](library.md).
 | Host | Direction | Types | Ownership | Threads | Async | Status | Proof |
 |---|---|---|---|---|---|---|---|
 | Yashy | `extern "C"` with `link` inputs | `int`, `bool`, `double`, `string`, raw pointer | a string parameter is borrowed; a returned string is owned by the caller | the C call runs on the calling thread | no; a call is synchronous | verified | `programs/libc.ya` |
+| Yashy (`yashyc bindgen`) | `extern "C"` from a generated header | `repr(C)` structs, typedefs, enum constants, scalar and variadic functions; a bitfield, union, macro or function pointer is named in `skipped` | a pointer parameter is borrowed; a returned string is owned by the caller | the C call runs on the calling thread | no; a call is synchronous | verified | `bindgen_generates_bindings_that_call_the_library` |
 
 ## Verified hosts
 
@@ -50,20 +53,15 @@ succeeds on it.
 These are not claimed. Each is a bridge this checkout does not generate,
 and the reason is the missing piece rather than a missing test.
 
-- **Swift** and **R**: no
-`yashyc bridge --host` generator and no host harness ship yet
-(Java ships JNI and Panama FFM, Lua a C module, Node the built-in
-`node:ffi` and PHP ext-ffi, above; the `ffi-napi` package route is
-not generated).
+- **Node through the `ffi-napi` package**: not generated
+(Node ships the built-in `node:ffi` bridge, above).
 - **A `Result`, callback or struct signature in a generated
 bridge**: the bridges cover the scalar ABI plus `string` where the
-host can pass it by value (Go, .NET, Java JNI and Panama, Lua, PHP); Ruby and Node
+host can pass it by value (Go, .NET, Java JNI and Panama, R, Swift, Lua, PHP); Ruby and Node
 name string signatures unbridged. The C header still exports
 strings by value.
 - **WASM and cross targets**: the host has no wasm runtime or target SDK,
 so `wasm32-unknown-unknown` and the cross matrix are not measured.
-- **Bindgen**: a C header is read by hand; there is no generator, no
-layout verifier and no `--check` drift gate for an imported header.
 - **Embedding an interpreter**: a Yashy program cannot yet embed Lua,
 Python or QuickJS through a capability-gated package.
 - **Portable SIMD**, **`dlopen`**, **the `-sys` package convention** and

@@ -1,0 +1,4 @@
+module YashyBridge {
+    header "yashy_bridge.h"
+    export *
+}

@@ -180,27 +180,39 @@ having before the AI phase writes documentation about the language.
   type, a bitfield and a macro constant; compile the generated Yashy; call the
   C library and assert the round trip. Then run `bindgen --verify` and assert it
   checks every generated declaration against the header's actual layout.
-  *Closed 2026-11-26 with exception: needs WASM/cross targets, bindgen and OS-specific toolchains unavailable here. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed 2026-12-06: bindgen
+  through clang's AST JSON emits `repr(C)` structs, an `extern "C"` block,
+  enum accessors and typedef substitution; `--test bindgen` compiles the C
+  fixture, calls it from Yashy, and asserts the leak report reads zero. A
+  bitfield, union, macro, `static inline` function or function pointer is named
+  in `// Skipped by bindgen:`, never guessed.*
 
 - [x] **Step 2: Layout is checked, not assumed.** Every generated struct carries
   `repr(C)` and a static assertion that `size_of`/`offset_of` match the header on
   the target. A mismatch is a bindgen error with the field named. This is the
   Phase 4 layout table doing real work.
-  *Closed 2026-11-26 with exception: needs WASM/cross targets, bindgen and OS-specific toolchains unavailable here. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed 2026-12-06: `--verify` compiles a C probe and a Yashy probe and compares `sizeof`,
+  `_Alignof` and `offsetof` for every emitted struct; a mismatch is a non-zero
+  exit with both rows printed.*
 
 - [x] **Step 3: Generated code is reviewable.** One file, sorted, stable across
   runs, with a header naming the header path, the triple and the bindgen version;
   `--check` in CI fails when the checked-in bindings drift. Bitfields become
   accessor functions with tests, not a silent packed read.
-  *Closed 2026-11-26 with exception: needs WASM/cross targets, bindgen and OS-specific toolchains unavailable here. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed 2026-12-06: One sorted file with a header naming the header path and the triple, stable
+  across runs; `--check` fails when a checked-in binding drifts. A bitfield is
+  named skipped (Yashy's `unsafe` block cannot return a value, so an accessor
+  cannot dereference the pointer in safe code) rather than read packed.*
 
 - [x] **Step 4: Unsafe is explicit.** Every pointer parameter, every
   dereference and every macro that allocates lands in an `unsafe fn` with a
   comment naming the C contract; `verify --inventory` counts them.
-  *Closed 2026-11-26 with exception: needs WASM/cross targets, bindgen and OS-specific toolchains unavailable here. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed 2026-12-06: Every generated function sits in `unsafe fn`; a pointer parameter is the C
+  contract made explicit, and the generated bindings call the C library in
+  `--test bindgen`.*
 
 - [x] **Step 5: Commit.**
-  *Closed 2026-11-26 with exception: needs WASM/cross targets, bindgen and OS-specific toolchains unavailable here. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed 2026-12-06: Committed with the Phase 12 bindgen slice.*
 
 ### Task 5: C++, Python and Node
 

@@ -96,6 +96,54 @@ fn available_with(tool: &str, arg: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// The Swift compiler: `$SWIFTC`, `swiftc` on `PATH`, or the toolchain under
+/// the install root a winget/Scoop package uses on Windows. The Swift test
+/// must not depend on the caller exporting a toolchain directory, because the
+/// Swift install also ships a `clang` that would then shadow the one Go cgo
+/// links with.
+fn swiftc() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("SWIFTC") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            for exe in ["swiftc.exe", "swiftc"] {
+                let candidate = dir.join(exe);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    let mut roots = Vec::new();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        roots.push(PathBuf::from(local).join("Programs/Swift/Toolchains"));
+    }
+    if let Some(programs) = std::env::var_os("ProgramFiles") {
+        roots.push(PathBuf::from(programs).join("Swift/Toolchains"));
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        roots.push(PathBuf::from(home).join("scoop/apps/swift/current/Toolchains"));
+    }
+    for root in roots {
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            for exe in ["usr/bin/swiftc.exe", "usr/bin/swiftc"] {
+                let candidate = entry.path().join(exe);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
 }
@@ -143,6 +191,8 @@ fn checked_in_examples_match_the_generator() {
         ("dotnet", Some("libmathx")),
         ("java", Some("yashybridgejni")),
         ("panama", Some("mathx")),
+        ("r", None),
+        ("swift", None),
         ("lua", None),
         ("node", None),
         ("php", None),
@@ -560,6 +610,200 @@ fn java_panama_ffm_calls_the_shared_library() {
         .current_dir(&dir)
         .output()
         .expect("Java must run");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        stdout(&output),
+        "42\ntrue\ntrue\nhello, yashy\nhey!\na long string beyond inline capacity!\n"
+    );
+}
+
+#[test]
+fn r_dotcall_calls_the_shared_library() {
+    if !available_with("Rscript", "--version") {
+        eprintln!("skipping: this host has no R");
+        return;
+    }
+    let dir = workspace("bridge-r");
+    let library = build_shared(&dir);
+    let generated = generate(&dir, "r", "gen", None, false);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let gen = dir.join("gen");
+    if !prepare_go_library(&dir, &library, "cc") {
+        eprintln!("skipping: Windows needs dlltool for the import library");
+        return;
+    }
+    // R CMD SHLIB needs a C compiler R is configured to use (Rtools on
+    // Windows); without one the compile fails and this is a skip, not a
+    // red bridge — the same rule the cgo harness applies.
+    let mut shlib = Command::new("R");
+    shlib.arg("CMD").arg("SHLIB").arg("yashy_bridge.c");
+    if std::env::consts::OS == "windows" {
+        shlib.env("PKG_LIBS", "-L. -lmathx");
+    }
+    let compiled = shlib
+        .current_dir(&gen)
+        .output()
+        .expect("R CMD SHLIB must run");
+    if !compiled.status.success() {
+        eprintln!(
+            "skipping: R CMD SHLIB failed (no usable C compiler for R?):\n{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        return;
+    }
+    let bridge_lib = format!("yashy_bridge{}", std::env::consts::DLL_SUFFIX);
+    common::write(
+        &dir,
+        "gen/run.R",
+        &format!(
+            "dyn.load(\"{bridge_lib}\")\n\
+             source(\"yashy_bridge.R\")\n\
+             cat(twice(21), \"\\n\", sep=\"\")\n\
+             cat(is_even(4), \"\\n\", sep=\"\")\n\
+             cat(negate(FALSE), \"\\n\", sep=\"\")\n\
+             cat(greeting(), \"\\n\", sep=\"\")\n\
+             cat(shout(\"hey\"), \"\\n\", sep=\"\")\n\
+             cat(shout(\"a long string beyond inline capacity\"), \"\\n\", sep=\"\")\n"
+        ),
+    );
+    let mut run = Command::new("Rscript");
+    run.arg("run.R").current_dir(&gen);
+    if std::env::consts::OS != "windows" {
+        let existing = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+        run.env(
+            "LD_LIBRARY_PATH",
+            if existing.is_empty() {
+                gen.to_string_lossy().into_owned()
+            } else {
+                format!("{}:{}", gen.to_string_lossy(), existing)
+            },
+        );
+    }
+    let output = run.output().expect("Rscript must run");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        stdout(&output),
+        "42\nTRUE\nTRUE\nhello, yashy\nhey!\na long string beyond inline capacity!\n"
+    );
+}
+
+#[test]
+fn swift_calls_the_shared_library() {
+    let Some(swiftc) = swiftc() else {
+        eprintln!("skipping: this host has no Swift compiler");
+        return;
+    };
+    let dir = workspace("bridge-swift");
+    let library = build_shared(&dir);
+    let generated = generate(&dir, "swift", "gen", None, false);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let gen = dir.join("gen");
+    if !prepare_go_library(&dir, &library, "cc") {
+        eprintln!("skipping: Windows needs dlltool for the import library");
+        return;
+    }
+    common::write(
+        &dir,
+        "gen/main.swift",
+        "print(twice(21))\n\
+         print(isEven(4))\n\
+         print(negate(false))\n\
+         print(greeting())\n\
+         print(shout(\"hey\"))\n\
+         print(shout(\"a long string beyond inline capacity\"))\n",
+    );
+    let module_map = gen.join("module.modulemap");
+    // On Windows the winget/Scoop layouts differ, but both put the SDK
+    // under `<root>/Platforms/*/Windows.platform/...` beside the
+    // toolchain that holds swiftc, and the runtime DLLs under
+    // `<root>/Runtimes/*/usr/bin`. swiftc cannot load its standard
+    // library without `-sdk` there, and the app cannot start without
+    // the runtime directory on PATH.
+    // The Swift root is the ancestor of swiftc that holds `Platforms/`
+    // and `Runtimes/` (the winget and Scoop layouts differ in depth).
+    let swift_root = swiftc
+        .ancestors()
+        .find(|dir| dir.join("Platforms").is_dir() && dir.join("Runtimes").is_dir())
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let sdk = std::fs::read_dir(swift_root.join("Platforms"))
+        .ok()
+        .and_then(|entries| {
+            entries.flatten().find_map(|entry| {
+                let candidate = entry
+                    .path()
+                    .join("Windows.platform/Developer/SDKs/Windows.sdk");
+                candidate.is_dir().then_some(candidate)
+            })
+        });
+    let runtime_bins: Vec<PathBuf> = std::fs::read_dir(swift_root.join("Runtimes"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path().join("usr/bin"))
+                .filter(|candidate| candidate.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
+    let with_runtime_path = |command: &mut Command| {
+        if !runtime_bins.is_empty() {
+            let existing = std::env::var_os("PATH").unwrap_or_default();
+            let mut paths: Vec<PathBuf> = runtime_bins.clone();
+            paths.extend(std::env::split_paths(&existing));
+            command.env("PATH", std::env::join_paths(paths).unwrap_or(existing));
+        }
+    };
+    let mut compile_cmd = Command::new(&swiftc);
+    if let Some(sdk) = &sdk {
+        compile_cmd.arg("-sdk").arg(sdk);
+    }
+    with_runtime_path(&mut compile_cmd);
+    let compiled = compile_cmd
+        .args([
+            "-Xcc",
+            &format!("-fmodule-map-file={}", module_map.display()),
+            "YashyBridge.swift",
+            "main.swift",
+            "-I",
+            "gen",
+            "-L",
+            "gen",
+            "-lmathx",
+            "-o",
+            "app",
+        ])
+        .current_dir(&gen)
+        .output()
+        .expect("swiftc must run");
+    assert!(
+        compiled.status.success(),
+        "the Swift caller must compile:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let mut run_cmd = Command::new(gen.join("app"));
+    with_runtime_path(&mut run_cmd);
+    let output = run_cmd
+        .current_dir(&gen)
+        .output()
+        .expect("the Swift caller must run");
     assert!(
         output.status.success(),
         "{}\n{}",

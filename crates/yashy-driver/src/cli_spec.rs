@@ -48,6 +48,23 @@ pub const COMMANDS: &[CommandSpec] = &[
         takes_path: true,
     },
     CommandSpec {
+        name: "bindgen",
+        summary: "generate Yashy declarations from a C header",
+        usage: "yashyc bindgen <header.h> [--out <file.ya>] [--check <file.ya>] [--include <dir>] [--define <name>] [--allow <symbol>] [--target <triple>] [--link <path>] [--verify] [--json]",
+        flags: &[
+            "--out",
+            "--check",
+            "--include",
+            "--define",
+            "--allow",
+            "--target",
+            "--link",
+            "--verify",
+            "--json",
+        ],
+        takes_path: true,
+    },
+    CommandSpec {
         name: "bridge",
         summary: "generate a host-language bridge for a Yashy library",
         usage: "yashyc bridge --host ruby|go|dotnet|java|panama|r|swift|lua|node|php <file.ya> [--out <dir>] [--library <name>] [--check] [--json]",

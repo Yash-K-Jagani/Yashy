@@ -226,6 +226,7 @@ fn dispatch(args: &[String]) -> ExitCode {
         }
         "build" => build(CommandKind::Build, rest),
         "bridge" => bridge_cmd(rest),
+        "bindgen" => bindgen_cmd(rest),
         "run" => run(rest),
         "tasks" => tasks(rest),
         "check" => check(rest),
@@ -6507,12 +6508,202 @@ fn fix_cmd(args: &[String]) -> ExitCode {
     }
 }
 
-/// `yashyc bridge --host <host> [--out <dir>] [--library <name>] [--check] <file.ya>`
+/// `yashyc bindgen <header.h> [--out <file.ya>] [--check <file.ya>] [--include <dir>]
+/// [--define <name>] [--allow <symbol>] [--target <triple>] [--link <path>]
+/// [--verify] [--json]`
 ///
-/// The bridge is rendered from the same checked HIR and public surface as the C
-/// header, so a signature the header promises is the signature a host declares.
-/// `--check` compares each generated file byte for byte and names the command
-/// that regenerates a drifted one.
+/// The declarations are rendered from clang's own AST (`-Xclang -ast-dump=json`),
+/// and `--verify` compiles a C probe and a Yashy probe and compares
+/// `sizeof`/`_Alignof`/`offsetof` for every emitted `repr(C)` struct.
+/// `--check` compares the generated text byte for byte and names the command
+/// that regenerates a drifted file.
+fn bindgen_cmd(args: &[String]) -> ExitCode {
+    use yashy_driver::bindgen::{bindgen, verify_layout, BindgenOptions};
+
+    let mut out: Option<PathBuf> = None;
+    let mut check: Option<PathBuf> = None;
+    let mut verify = false;
+    let mut json = false;
+    let mut options = BindgenOptions::default();
+    let mut header: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" => {
+                if i + 1 < args.len() {
+                    out = Some(PathBuf::from(&args[i + 1]));
+                    i += 1;
+                } else {
+                    return usage_error("`--out` needs a file path");
+                }
+            }
+            "--check" => {
+                if i + 1 < args.len() {
+                    check = Some(PathBuf::from(&args[i + 1]));
+                    i += 1;
+                } else {
+                    return usage_error("`--check` needs a file path");
+                }
+            }
+            "--include" => {
+                if i + 1 < args.len() {
+                    options.include.push(PathBuf::from(&args[i + 1]));
+                    i += 1;
+                } else {
+                    return usage_error("`--include` needs a directory");
+                }
+            }
+            "--define" => {
+                if i + 1 < args.len() {
+                    options.defines.push(args[i + 1].clone());
+                    i += 1;
+                } else {
+                    return usage_error("`--define` needs a name");
+                }
+            }
+            "--allow" => {
+                if i + 1 < args.len() {
+                    options.allowlist.push(args[i + 1].clone());
+                    i += 1;
+                } else {
+                    return usage_error("`--allow` needs a symbol name");
+                }
+            }
+            "--target" => {
+                if i + 1 < args.len() {
+                    options.target = args[i + 1].clone();
+                    i += 1;
+                } else {
+                    return usage_error("`--target` needs a triple");
+                }
+            }
+            "--link" => {
+                if i + 1 < args.len() {
+                    options.link = Some(args[i + 1].clone());
+                    i += 1;
+                } else {
+                    return usage_error("`--link` needs a library path");
+                }
+            }
+            "--verify" => verify = true,
+            "--json" => json = true,
+            other if other.starts_with('-') => {
+                return usage_error(&format!("unknown option `{other}` for `bindgen`"));
+            }
+            other => {
+                if header.is_some() {
+                    return usage_error(&format!("unexpected extra argument `{other}`"));
+                }
+                header = Some(PathBuf::from(other));
+            }
+        }
+        i += 1;
+    }
+    let Some(header) = header else {
+        return usage_error("`bindgen` needs a header file");
+    };
+    let toolchain = match detect() {
+        Ok(toolchain) => toolchain,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return exit_code(EXIT_INTERNAL);
+        }
+    };
+    // bindgen parses with clang itself; the selected tool is clang on
+    // every host that can build, but name its sibling when llc won.
+    let clang = if toolchain.found == "clang" {
+        toolchain.llc.clone()
+    } else {
+        toolchain
+            .llc
+            .parent()
+            .map(|parent| parent.join("clang"))
+            .unwrap_or_else(|| toolchain.llc.clone())
+    };
+    let bindings = match bindgen(&header, &options, &clang) {
+        Ok(bindings) => bindings,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return exit_code(EXIT_COMPILE_ERROR);
+        }
+    };
+    if let Some(path) = &check {
+        let pinned = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("error: cannot read {}: {error}", path.display());
+                return exit_code(EXIT_USAGE);
+            }
+        };
+        if pinned != bindings.text {
+            eprintln!(
+                "error: {} is stale; regenerate it with `yashyc bindgen {} --out {}`",
+                path.display(),
+                header.display(),
+                path.display()
+            );
+            return exit_code(EXIT_COMPILE_ERROR);
+        }
+    }
+    if verify {
+        let dir = std::env::temp_dir().join(format!("yashy-bindgen-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let result = verify_layout(&header, &bindings, &options, &clang, &dir);
+        let _ = fs::remove_dir_all(&dir);
+        match result {
+            Ok(note) => {
+                if !json {
+                    eprintln!("bindgen: {note}");
+                }
+            }
+            Err(message) => {
+                eprintln!("error: {message}");
+                return exit_code(EXIT_COMPILE_ERROR);
+            }
+        }
+    }
+    if json {
+        let mut report = Json::object();
+        report.set("schema_version", Json::number(1));
+        report.set("tool", Json::string("bindgen"));
+        report.set("header", Json::string(header.to_string_lossy().into_owned()));
+        report.set("structs", Json::number(bindings.structs.len() as i64));
+        report.set(
+            "skipped",
+            Json::array(
+                bindings
+                    .skipped
+                    .iter()
+                    .map(|reason| Json::string(reason.clone()))
+                    .collect(),
+            ),
+        );
+        println!("{}", report.render());
+    }
+    match out {
+        Some(path) => {
+            if let Err(error) = fs::write(&path, &bindings.text) {
+                eprintln!("error: cannot write {}: {error}", path.display());
+                return exit_code(EXIT_INTERNAL);
+            }
+            if !json {
+                println!("{}", path.display());
+            }
+        }
+        None => {
+            if !json {
+                print!("{}", bindings.text);
+            }
+        }
+    }
+    if !bindings.skipped.is_empty() && !json {
+        for reason in &bindings.skipped {
+            eprintln!("bindgen: skipped {reason}");
+        }
+    }
+    exit_code(EXIT_OK)
+}
+
 fn bridge_cmd(args: &[String]) -> ExitCode {
     let mut host: Option<yashy_driver::bridge::Host> = None;
     let mut out: Option<PathBuf> = None;

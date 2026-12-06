@@ -356,6 +356,26 @@ const INBOUND: &[Bridge] = &[
         proof: "java_panama_ffm_calls_the_shared_library",
     },
     Bridge {
+        host: "R (`.Call`)",
+        direction: "shared object, through a generated C wrapper",
+        types: "`int` as numeric, `bool`, `double`, `string`, raw pointer",
+        ownership: "a pointer parameter or result is borrowed; ownership stays in Yashy",
+        threads: "the caller's thread enters the runtime directly",
+        asynchronous: "not exported",
+        status: "partial",
+        proof: "r_dotcall_calls_the_shared_library",
+    },
+    Bridge {
+        host: "Swift (C module)",
+        direction: "shared object, through a generated module map",
+        types: "`int`, `bool`, `double`, `string`, raw pointer",
+        ownership: "a pointer parameter or result is borrowed; ownership stays in Yashy",
+        threads: "the caller's thread enters the runtime directly",
+        asynchronous: "not exported",
+        status: "partial",
+        proof: "swift_calls_the_shared_library",
+    },
+    Bridge {
         host: "Lua (C module)",
         direction: "shared object, through a generated C module",
         types: "`int`, `bool`, `double`, `string`, raw pointer",
@@ -388,16 +408,28 @@ const INBOUND: &[Bridge] = &[
 ];
 
 /// The other direction: a Yashy program calling a C library.
-const OUTBOUND: &[Bridge] = &[Bridge {
-    host: "Yashy",
-    direction: "`extern \"C\"` with `link` inputs",
-    types: "`int`, `bool`, `double`, `string`, raw pointer",
-    ownership: "a string parameter is borrowed; a returned string is owned by the caller",
-    threads: "the C call runs on the calling thread",
-    asynchronous: "no; a call is synchronous",
-    status: "verified",
-    proof: "programs/libc.ya",
-}];
+const OUTBOUND: &[Bridge] = &[
+    Bridge {
+        host: "Yashy",
+        direction: "`extern \"C\"` with `link` inputs",
+        types: "`int`, `bool`, `double`, `string`, raw pointer",
+        ownership: "a string parameter is borrowed; a returned string is owned by the caller",
+        threads: "the C call runs on the calling thread",
+        asynchronous: "no; a call is synchronous",
+        status: "verified",
+        proof: "programs/libc.ya",
+    },
+    Bridge {
+        host: "Yashy (`yashyc bindgen`)",
+        direction: "`extern \"C\"` from a generated header",
+        types: "`repr(C)` structs, typedefs, enum constants, scalar and variadic functions; a bitfield, union, macro or function pointer is named in `skipped`",
+        ownership: "a pointer parameter is borrowed; a returned string is owned by the caller",
+        threads: "the C call runs on the calling thread",
+        asynchronous: "no; a call is synchronous",
+        status: "verified",
+        proof: "bindgen_generates_bindings_that_call_the_library",
+    },
+];
 
 fn render_bridge_table(out: &mut String, rows: &[Bridge]) {
     out.push_str(
@@ -449,20 +481,15 @@ fn interop_matrix() -> String {
          ## Named exceptions\n\n\
          These are not claimed. Each is a bridge this checkout does not generate,\n\
          and the reason is the missing piece rather than a missing test.\n\n\
-         - **Swift** and **R**: no\n\
-           `yashyc bridge --host` generator and no host harness ship yet\n\
-           (Java ships JNI and Panama FFM, Lua a C module, Node the built-in\n\
-           `node:ffi` and PHP ext-ffi, above; the `ffi-napi` package route is\n\
-           not generated).\n\
+         - **Node through the `ffi-napi` package**: not generated\n\
+           (Node ships the built-in `node:ffi` bridge, above).\n\
          - **A `Result`, callback or struct signature in a generated\n\
            bridge**: the bridges cover the scalar ABI plus `string` where the\n\
-           host can pass it by value (Go, .NET, Java JNI and Panama, Lua, PHP); Ruby and Node\n\
+           host can pass it by value (Go, .NET, Java JNI and Panama, R, Swift, Lua, PHP); Ruby and Node\n\
            name string signatures unbridged. The C header still exports\n\
            strings by value.\n\
          - **WASM and cross targets**: the host has no wasm runtime or target SDK,\n\
            so `wasm32-unknown-unknown` and the cross matrix are not measured.\n\
-         - **Bindgen**: a C header is read by hand; there is no generator, no\n\
-           layout verifier and no `--check` drift gate for an imported header.\n\
          - **Embedding an interpreter**: a Yashy program cannot yet embed Lua,\n\
            Python or QuickJS through a capability-gated package.\n\
          - **Portable SIMD**, **`dlopen`**, **the `-sys` package convention** and\n\
@@ -483,6 +510,8 @@ fn interop_matrix_is_generated_from_the_bridges() {
         .expect("the interop tests must be readable");
     let bridges = std::fs::read_to_string(tests.join("bridge.rs"))
         .expect("the bridge tests must be readable");
+    let bindgen = std::fs::read_to_string(tests.join("bindgen.rs"))
+        .expect("the bindgen test must be readable");
     for bridge in INBOUND.iter().chain(OUTBOUND) {
         if bridge.proof.ends_with(".ya") {
             assert!(
@@ -493,7 +522,8 @@ fn interop_matrix_is_generated_from_the_bridges() {
         } else {
             assert!(
                 interop.contains(&format!("fn {}(", bridge.proof))
-                    || bridges.contains(&format!("fn {}(", bridge.proof)),
+                    || bridges.contains(&format!("fn {}(", bridge.proof))
+                    || bindgen.contains(&format!("fn {}(", bridge.proof)),
                 "the matrix names a test that does not exist: {}",
                 bridge.proof
             );

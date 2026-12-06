@@ -62,8 +62,9 @@ C module), `node` (the built-in `node:ffi`) and `php` (FFI); each covers the
 scalar ABI (`int`, `bool`, `double`, raw pointer,
 `void`) and names every other export unbridged in a comment and on stderr. A
 `string` crosses by value through the runtime's `yashy_str` staging on Go,
-.NET, Java, Lua and PHP; Ruby and Node name string signatures unbridged
-(their FFI layers cannot pass the record by value on every ABI).
+.NET, Java (JNI and Panama), R, Swift, Lua and PHP; Ruby and Node name string
+signatures unbridged (their FFI layers cannot pass the record by value on every
+ABI).
 See [the interop matrix](interop-matrix.md) and `examples/interop/`.
 
 ```text
@@ -74,11 +75,46 @@ yashyc bridge --host dotnet lib.ya --library libmathx --check
 
 | Option | Meaning |
 |---|---|
-| `--host <host>` | `ruby`, `go`, `dotnet`, `java`, `lua`, `node` or `php` (also `--host=<host>`). Required. |
+| `--host <host>` | `ruby`, `go`, `dotnet`, `java`, `panama`, `r`, `swift`, `lua`, `node` or `php` (also `--host=<host>`). Required. |
 | `--out <dir>` | Output directory. Default: `target/yashy-bridge/<host>`. |
-| `--library <name>` | The binding name Go links with `-l<name>`, .NET passes to `DllImport`, and Java passes to `System.loadLibrary` (the JNI shim). Ruby loads a path at run time and Lua's module name is fixed (`yashy_bridge`), so both ignore it. Default: `yashy`. |
+| `--library <name>` | The binding name Go links with `-l<name>`, .NET passes to `DllImport`, and Java passes to `System.loadLibrary` (the JNI shim). Ruby loads a path at run time, and Lua's module name is fixed (`yashy_bridge`), so both ignore it. Default: `yashy`. |
 | `--check` | Compare each generated file with the export list without writing. Exits `1` and names the regeneration command when a checked-in bridge has drifted. |
 | `--json` | Report `host`, `files` and `unbridged` as one JSON object. |
+
+## `yashyc bindgen <header.h>`
+
+Reads a C header through clang's own AST and writes checkable Yashy
+declarations: a `repr(C)` struct for each plain struct, an `extern "C"` block
+for each function, a zero-argument function (`pub fn RED() -> int`) for each
+enum constant, and a type substitution for each typedef. Only what maps
+cleanly is emitted; a bitfield, anonymous member, union, macro, `static inline`
+function or function pointer is named in a `// Skipped by bindgen:` comment
+rather than guessed.
+
+`--verify` compiles a C probe and a Yashy probe and compares `sizeof`,
+`_Alignof` and `offsetof` for every emitted struct, so a wrong type is a failed
+command rather than undefined behaviour at run time. `--check` is the drift
+gate for a generated file that is checked in.
+
+```text
+yashyc bindgen fixture.h --out bindings.ya --verify
+yashyc bindgen fixture.h --check bindings.ya --link fixlib.o
+yashyc bindgen fixture.h --allow add --allow Point --json
+```
+
+| Option | Meaning |
+|---|---|
+| `--out <file.ya>` | Write the declarations here. Without it only the report is printed. |
+| `--check <file.ya>` | Compare with an existing binding without writing; exits `1` and names the regeneration command on drift. |
+| `--include <dir>` | Add a header search directory (repeatable). |
+| `--define <name>` | Define a preprocessor name (repeatable). |
+| `--allow <symbol>` | Emit only these free functions/structs (repeatable). |
+| `--target <triple>` | Parse and probe for this triple instead of the host. |
+| `--link <path>` | Write the `extern "C" link "<path>"` clause so the bindings link the library or object they name. |
+| `--verify` | Compare struct layouts against a compiled C probe. |
+| `--json` | Report `header`, `structs` and `skipped` as one JSON object. |
+
+See [the interop matrix](interop-matrix.md).
 
 ## `yashyc run <file.ya>`
 

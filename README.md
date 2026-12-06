@@ -146,6 +146,7 @@ open optimisation, recorded in
 | Reference | |
 |---|---|
 | [CLI reference](docs/cli.md) | every command, option, exit code and JSON schema |
+| [Bindgen](docs/bindgen.md) | a C header becomes checkable Yashy declarations, with a layout probe |
 | [Terminal](docs/terminal.md) | colour, width, shell completion and the manual page |
 | [Debugging](docs/debugging.md) | native debugger backends, scripted sessions and honest limits |
 | [Profiling](docs/profiling.md) | what the profiler measures today |
