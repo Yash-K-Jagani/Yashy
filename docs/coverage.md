@@ -4,10 +4,11 @@
 source-based: the debug build attaches `!dbg` locations from HIR spans, clang
 writes a coverage mapping from them, and llvm-cov reads the recorded profile
 back as lcov records. Today the mapping clang produces covers the runtime's C
-sources, because the textual IR has instruction locations but no compile-unit
-metadata for clang to build a mapping from; the report's `source` field still
-names the Yashy program that was measured. Mapping Yashy lines is the named
-exception in `docs/gates.md`.
+sources: clang generates profile instrumentation and the coverage-map records in
+its front end, and an input that is already LLVM IR gets neither, even with the
+instrumentation flag on the link. The report's `source` field still names the
+Yashy program that was measured. Mapping Yashy lines is the named exception in
+`docs/gates.md`.
 
 ```text
 yashyc coverage main.ya

@@ -1122,12 +1122,17 @@ dropped:
   ships with the compiler (2026-12-04, `--test runtime_archive`): a default
   build links the embedded archive and compiles no C, `--runtime-source` keeps
   the development path, and `doctor` reports the mode and hash.
-- Coverage maps the runtime's C sources, not Yashy lines (2026-12-05). The
-  emitter writes `!dbg` on instructions but no compile-unit metadata, so clang
-  builds a coverage mapping only for the C sources it compiles; `coverage`
-  reports those files and names the measured program in `source`. Closing it
-  needs a `!llvm.dbg.cu`/`DISubprogram` tree emitted beside the instruction
-  locations, and the two coverage tests then assert `.ya` files again.
+- Coverage maps the runtime's C sources, not Yashy lines (2026-12-05, diagnosis
+  corrected 2026-12-06). The generated IR carries `!dbg` locations, a
+  `DICompileUnit` and `DISubprogram`s, but clang's front end is what generates
+  both profile instrumentation and the versioned `__llvm_covmap`/`__llvm_covfun`
+  records. An input that is already LLVM IR gets neither: passing
+  `-fprofile-instr-generate` with `-fcoverage-mapping` to a `.ll` file leaves
+  `llvm-profdata show` with zero functions, so only the C runtime sources
+  compiled during the link are mapped. `coverage` reports those files and names the measured program in
+  `source`. Closing it needs the compiler to emit the instrumentation and the
+  coverage-map records itself (tracking LLVM's coverage format version), and the
+  two coverage tests then assert `.ya` files again.
 - Phase 12: WASM/cross targets, JS bridge, bindgen, portable SIMD, `dlopen`,
   the `-sys` convention and the embedding matrix. C++ through the C ABI, a C
   caller and a Python `ctypes` caller now ship (2026-12-04,
