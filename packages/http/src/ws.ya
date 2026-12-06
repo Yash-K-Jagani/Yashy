@@ -1,11 +1,19 @@
 // WebSocket framing for the HTTP package (phase 6, Task 5).
 //
-// The handshake is carried forward: this module owns the wire format only.
-// Frames are strings of bytes; `byte_at` sees each byte and `slice` copies raw
-// bytes, so no UTF-8 assumption is made until `valid_text` is called on a
-// text frame's payload.
+// The handshake is computed here too: `accept_key` derives the
+// `Sec-WebSocket-Accept` value from the client's key (SHA-1 + base64,
+// RFC 6455 §4.2.2). Frames are strings of bytes; header bytes at or above
+// 128 (a FIN-set first byte, a high close-code byte, a masking key) are
+// built with `string.from_byte`, the raw-byte constructor, so no UTF-8
+// assumption is made until `valid_text` is called on a text frame's
+// payload. Masked client frames decode by XOR with their key; lengths
+// above 125 still refuse on both encode and decode (fragment instead).
+
+import crypto;
 
 import string;
+
+import text;
 
 pub enum WsError {
     Malformed,
@@ -20,17 +28,7 @@ pub struct Frame {
 }
 
 fn byte(int value) -> string {
-    const data = []char {
-        value.to_char()
-    };
-    return switch string.from_bytes(data) {
-        case Ok(text) {
-            text
-        }
-        case Err(_) {
-            ""
-        }
-    };
+    return string.from_byte(value);
 }
 
 fn number(string text, int index) -> int {
@@ -54,7 +52,8 @@ pub fn encode(bool fin, int opcode, string payload) -> Result[string, WsError] {
 
 /// Parse one frame, enforcing a frame limit and a message-size limit. A
 /// malformed header or a payload that would exceed either limit is a typed
-/// error rather than a panic.
+/// error rather than a panic. Masked (client) frames are unmasked with
+/// their four-byte key.
 pub fn decode_limited(string raw, int max_frame, int max_message) -> Result[Frame, WsError] {
     if raw.len() < 2 || max_frame < 2 || max_message < 0 {
         return Err(WsError.Malformed);
@@ -64,24 +63,36 @@ pub fn decode_limited(string raw, int max_frame, int max_message) -> Result[Fram
     }
     const first = number(raw, 0);
     const second = number(raw, 1);
-    if (second & 128) != 0 {
-        // A masked client frame needs a four-byte key before its payload.
-        if raw.len() < 6 {
-            return Err(WsError.Malformed);
-        }
-        return Err(WsError.Unsupported);
+    const masked = (second & 128) != 0;
+    let header = 2;
+    if masked {
+        header = 6;
+    }
+    if raw.len() < header {
+        return Err(WsError.Malformed);
     }
     const length = second & 127;
-    if length > 125 || raw.len() < 2 + length {
+    if length > 125 || raw.len() < header + length {
         return Err(WsError.Malformed);
     }
     if length > max_message {
         return Err(WsError.TooBig);
     }
+    let payload = raw.slice(header, header + length);
+    if masked {
+        let unmasked = "";
+        let index = 0;
+        while index < length {
+            const plain = number(payload, index) ^ number(raw, 2 + (index % 4));
+            unmasked = unmasked + byte(plain);
+            index = index + 1;
+        }
+        payload = unmasked;
+    }
     return Ok(Frame {
         fin: (first & 128) != 0,
         opcode: first & 15,
-        payload: raw.slice(2, 2 + length),
+        payload: payload,
     }
     );
 }
@@ -91,11 +102,49 @@ pub fn decode(string raw) -> Result[Frame, WsError] {
     return decode_limited(raw, 16384, 1048576);
 }
 
-/// Reply to a ping with a pong carrying the same payload. The FIN bit is left
-/// clear because the UTF-8 byte constructor cannot emit the 0x81 header byte;
-/// decoding a peer's FIN-set frame works on raw bytes from a socket.
+/// Encode one masked frame (the client shape): the mask bit set, the
+/// four-byte `mask_key` after the length, payload bytes XORed with the
+/// key cyclically. The key must be exactly four bytes.
+pub fn encode_masked(
+    bool fin,
+    int opcode,
+    string payload,
+    string mask_key,
+) -> Result[string, WsError] {
+    if opcode < 0 || opcode > 15 || payload.len() > 125 || mask_key.len() != 4 {
+        return Err(WsError.Unsupported);
+    }
+    let int first = opcode;
+    if fin {
+        first = first + 128;
+    }
+    let string raw = byte(first) + byte(128 + payload.len()) + mask_key;
+    let index = 0;
+    while index < payload.len() {
+        raw = raw + byte(number(payload, index) ^ number(mask_key, index % 4));
+        index = index + 1;
+    }
+    return Ok(raw);
+}
+
+/// The `Sec-WebSocket-Accept` answer for a client's `Sec-WebSocket-Key`:
+/// base64 of SHA-1(key + the RFC 6455 GUID). A key that is not the
+/// base64 shape a client sends still hashes (the GUID concatenation is
+/// the whole algorithm); the handshake caller validates the request.
+pub fn accept_key(string key) -> Result[string, WsError] {
+    const hashed = crypto.sha1_hex(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    if let Ok(hex) = hashed {
+        const decoded = text.hex_decode(hex);
+        if let Ok(bytes) = decoded {
+            return Ok(text.base64_encode(bytes));
+        }
+    }
+    return Err(WsError.Malformed);
+}
+
+/// Reply to a ping with a FIN-set pong carrying the same payload.
 pub fn pong(string payload) -> Result[string, WsError] {
-    return encode(false, 10, payload);
+    return encode(true, 10, payload);
 }
 
 fn code_of(string payload) -> int {
@@ -116,10 +165,10 @@ pub fn close_code(string payload) -> int {
     return code_of(payload);
 }
 
-/// A close frame echoing `code`. Codes whose two bytes are both below 128 can
-/// be built here; other codes are carried forward with the raw-byte gap.
+/// A FIN-set close frame echoing `code`. Both code bytes cross raw,
+/// including values at or above 128.
 pub fn close_frame(int code) -> Result[string, WsError] {
-    return encode(false, 8, close_bytes(code));
+    return encode(true, 8, close_bytes(code));
 }
 
 /// Whether `payload` is well-formed UTF-8. Continuation bytes, overlong forms,

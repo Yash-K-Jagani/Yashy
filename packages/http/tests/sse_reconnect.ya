@@ -1,0 +1,81 @@
+// Live SSE reconnect: read events until the server closes the stream,
+// reconnect with `Last-Event-ID`, and read the rest. The fixture drops
+// the first connection after two events and asserts the resume header on
+// the second.
+// Usage: sse_reconnect <port>
+
+import net;
+
+import sse;
+
+import string;
+
+fn main() {
+    const arguments = args();
+    const port_text = switch arguments[0] {
+        case Some(value) {
+            value
+        }
+        case None {
+            "0"
+        }
+    };
+    defer {
+        arguments.free();
+    }
+    const parsed_port = port_text.parse_i64();
+    const port = switch parsed_port {
+        case Some(number) {
+            number
+        }
+        case None {
+            0
+        }
+    };
+
+    let last = "";
+    let seen = []string {};
+    let round = 0;
+    while round < 3 && seen.len() < 3 {
+        const opened = net.net_connect("127.0.0.1", port);
+        let peer = switch opened {
+            case Ok(value) {
+                value
+            }
+            case Err(_) {
+                panic("sse: connect failed")
+            }
+        };
+        let request = "GET /events HTTP/1.1\r\nHost: x\r\n";
+        if last.len() > 0 {
+            request = request + sse.resume_header(last);
+        }
+        request = request + "Connection: close\r\n\r\n";
+        if let Err(_) = net.net_write(peer, request) {
+            panic("sse: write failed");
+        }
+        let buffer = "";
+        let eof = false;
+        while !eof {
+            const chunk = net.net_read(peer);
+            if let Ok(Some(text)) = chunk {
+                buffer = buffer + text;
+            } else {
+                eof = true;
+            }
+        }
+        net.net_close(peer);
+        let rest = buffer;
+        let event = sse.parse(rest);
+        while event.id.len() > 0 || event.data.len() > 0 {
+            if event.id.len() > 0 {
+                last = event.id;
+                seen.push(event.id);
+            }
+            rest = event.rest;
+            event = sse.parse(rest);
+        }
+        round = round + 1;
+    }
+    print(string.join_list(seen, ","));
+}

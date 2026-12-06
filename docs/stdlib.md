@@ -860,6 +860,16 @@ fn hmac_sha512_hex(string key, string message) -> Result[string, CryptoError]
 HMAC-SHA512 over the message bytes, as 128 lowercase hex characters. The
 key may be any non-empty byte string, as RFC 4231's vectors require.
 
+### `sha1_hex`
+
+```yashy
+fn sha1_hex(string message) -> Result[string, CryptoError]
+```
+
+SHA-1 over the message bytes, as 40 lowercase hex characters. SHA-1
+is collision-broken and must not protect data; it survives here for
+the one protocol that still names it (the WebSocket handshake).
+
 ### `sha3_256_hex`
 
 ```yashy
@@ -2606,6 +2616,16 @@ fn char_at(string text, int index) -> Option[string]
 
 The grapheme at `index`, or `None` outside `0..graphemes()`.
 
+### `from_byte`
+
+```yashy
+fn from_byte(int value) -> string
+```
+
+The one-byte string holding byte `value` &amp; 255, with no UTF-8
+validation. Bytes at or above 128 produce a string that is not valid
+text; that is the point — wire formats frame in bytes, not scalars.
+
 ### `from_bytes`
 
 ```yashy
@@ -2615,6 +2635,15 @@ fn from_bytes([]char data) -> Result[string, StringError]
 The string for `data`, or `Err(InvalidUtf8)` when `data` is not valid
 UTF-8: the scan is over the bytes of the input, so a dangling continuation
 or an overlong form is the error, not a silent substitution.
+
+### `from_raw_bytes`
+
+```yashy
+fn from_raw_bytes([]char data) -> string
+```
+
+The string for raw `data` bytes, with no UTF-8 validation: the
+unchecked sibling of `from_bytes`. The input is consumed.
 
 ### `join_list`
 

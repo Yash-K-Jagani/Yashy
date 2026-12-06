@@ -1,5 +1,7 @@
 sha512 true
 sha3 true
+sha1-empty true
+sha1 true
 hmac true
 argon2id true
 argon2id-range true

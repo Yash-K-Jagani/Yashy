@@ -21,6 +21,7 @@ extern "C" link "../../../packages/crypto/native/yashy_crypto_shim.c" {
     unsafe fn c_valid_hex(string text, int bytes) -> int link_name "yashy_crypto_valid_hex";
     unsafe fn c_valid_any_hex(string text) -> int link_name "yashy_crypto_valid_any_hex";
     unsafe fn c_sha512_hex(string message) -> string link_name "yashy_crypto_sha512_hex";
+    unsafe fn c_sha1_hex(string message) -> string link_name "yashy_crypto_sha1_hex";
     unsafe fn c_sha3_256_hex(string message) -> string link_name "yashy_crypto_sha3_256_hex";
     unsafe fn c_hmac_sha512_hex(string key, string message) -> string link_name "yashy_crypto_hmac_sha512_hex";
     unsafe fn c_hkdf_sha512_hex(string ikm, string salt, string info, int length) -> string link_name "yashy_crypto_hkdf_sha512_hex";
@@ -113,6 +114,13 @@ fn answer_or_invalid(string value) -> Result[string, CryptoError] {
 /// SHA-512 over the message bytes, as 128 lowercase hex characters.
 pub fn sha512_hex(string message) -> Result[string, CryptoError] {
     return answer(c_sha512_hex(message));
+}
+
+/// SHA-1 over the message bytes, as 40 lowercase hex characters. SHA-1
+/// is collision-broken and must not protect data; it survives here for
+/// the one protocol that still names it (the WebSocket handshake).
+pub fn sha1_hex(string message) -> Result[string, CryptoError] {
+    return answer(c_sha1_hex(message));
 }
 
 /// SHA3-256 over the message bytes, as 64 lowercase hex characters.

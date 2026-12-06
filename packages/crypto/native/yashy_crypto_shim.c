@@ -229,6 +229,85 @@ yashy_str *yashy_crypto_argon2id_hex(const yashy_str *password, const yashy_str 
     return result;
 }
 
+/* SHA-1 (FIPS 180-1), for the one protocol that still names it: the
+ * WebSocket handshake accept key. Collision-broken and never used here
+ * to protect data. The message is the string's raw bytes. */
+static uint32_t yashy_rol32(uint32_t value, int bits) {
+    return (value << bits) | (value >> (32 - bits));
+}
+
+static int yashy_sha1(const uint8_t *data, size_t len, uint8_t out[20]) {
+    uint32_t h[5] = {0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u};
+    size_t padded = len + 1;
+    while (padded % 64 != 56) padded++;
+    padded += 8;
+    uint8_t *buf = (uint8_t *)calloc(padded, 1);
+    if (buf == NULL) return 0;
+    if (len > 0) memcpy(buf, data, len);
+    buf[len] = 0x80;
+    uint64_t bitlen = (uint64_t)len * 8;
+    for (int i = 0; i < 8; i++) {
+        buf[padded - 1 - i] = (uint8_t)(bitlen >> (i * 8));
+    }
+    for (size_t base = 0; base < padded; base += 64) {
+        uint32_t w[80];
+        for (int i = 0; i < 16; i++) {
+            w[i] = ((uint32_t)buf[base + i * 4] << 24)
+                 | ((uint32_t)buf[base + i * 4 + 1] << 16)
+                 | ((uint32_t)buf[base + i * 4 + 2] << 8)
+                 | (uint32_t)buf[base + i * 4 + 3];
+        }
+        for (int i = 16; i < 80; i++) {
+            w[i] = yashy_rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        }
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+        for (int i = 0; i < 80; i++) {
+            uint32_t f, k;
+            if (i < 20) {
+                f = (b & c) | (~b & d);
+                k = 0x5A827999u;
+            } else if (i < 40) {
+                f = b ^ c ^ d;
+                k = 0x6ED9EBA1u;
+            } else if (i < 60) {
+                f = (b & c) | (b & d) | (c & d);
+                k = 0x8F1BBCDCu;
+            } else {
+                f = b ^ c ^ d;
+                k = 0xCA62C1D6u;
+            }
+            uint32_t temp = yashy_rol32(a, 5) + f + e + k + w[i];
+            e = d;
+            d = c;
+            c = yashy_rol32(b, 30);
+            b = a;
+            a = temp;
+        }
+        h[0] += a;
+        h[1] += b;
+        h[2] += c;
+        h[3] += d;
+        h[4] += e;
+    }
+    free(buf);
+    for (int i = 0; i < 5; i++) {
+        out[i * 4] = (uint8_t)(h[i] >> 24);
+        out[i * 4 + 1] = (uint8_t)(h[i] >> 16);
+        out[i * 4 + 2] = (uint8_t)(h[i] >> 8);
+        out[i * 4 + 3] = (uint8_t)h[i];
+    }
+    return 1;
+}
+
+yashy_str *yashy_crypto_sha1_hex(const yashy_str *message) {
+    size_t len = message == NULL ? 0 : (size_t)yashy_str_len(message);
+    const uint8_t *data = len > 0 ? (const uint8_t *)yashy_str_ptr(message)
+                                  : (const uint8_t *)"";
+    uint8_t digest[20];
+    if (!yashy_sha1(data, len, digest)) return NULL;
+    return yashy_hex_string(digest, sizeof(digest));
+}
+
 /* ---- Compression (miniz) ------------------------------------------------- */
 
 /* miniz.c is compiled from its own upstream source; these are its public

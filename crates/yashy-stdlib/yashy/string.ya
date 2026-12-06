@@ -4,6 +4,10 @@
 // `join_list` ties a list into one string, `pad_start`/`pad_end` fill to a width,
 // and `to_bytes`/`from_bytes` cross to `[]char`: `from_bytes` is UTF-8
 // validated, so invalid input is `Err`, never a replacement character.
+// `from_byte`/`from_raw_bytes` are the unchecked side of that crossing:
+// one raw byte at a time, no validation, for wire formats whose bytes
+// are not text (WebSocket framing is the motivating caller). The result
+// may not be valid UTF-8; validating it stays the caller's job.
 //
 // `char_at` answers the one grapheme at an index as an `Option`, where the
 // builtin `char_at` faults out of range: this one answers `None`. `join_list`
@@ -15,6 +19,38 @@
 /** A UTF-8 failure: the bytes are not valid text. */
 pub enum StringError {
     InvalidUtf8,
+}
+
+extern "C" {
+    unsafe fn yashy_str_single_byte(int byte) -> string;
+}
+
+/// The one-byte string holding byte `value` &amp; 255, with no UTF-8
+/// validation. Bytes at or above 128 produce a string that is not valid
+/// text; that is the point — wire formats frame in bytes, not scalars.
+pub fn from_byte(int value) -> string {
+    return yashy_str_single_byte(value & 255);
+}
+
+/// The string for raw `data` bytes, with no UTF-8 validation: the
+/// unchecked sibling of `from_bytes`. The input is consumed.
+pub fn from_raw_bytes([]char data) -> string {
+    let text = "";
+    let index = 0;
+    while index < data.len() {
+        const byte = switch data[index] {
+            case Some(c) {
+                c.to_int()
+            }
+            case None {
+                0
+            }
+        };
+        text = text + from_byte(byte);
+        index = index + 1;
+    }
+    data.free();
+    return text;
 }
 
 /// Join `parts` with `sep` between them.

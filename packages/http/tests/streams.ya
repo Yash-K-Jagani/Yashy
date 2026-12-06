@@ -1,5 +1,7 @@
 // WebSocket frames and SSE reconnection, exercised without a socket.
 
+import string;
+
 import ws;
 
 import sse;
@@ -62,6 +64,17 @@ fn decoded_name(Result[Frame, WsError] parsed) -> string {
     };
 }
 
+fn fin_of(Result[Frame, WsError] parsed) -> bool {
+    return switch parsed {
+        case Ok(frame) {
+            frame.fin
+        }
+        case Err(_) {
+            false
+        }
+    };
+}
+
 fn main() {
     const text = frame_text(ws.encode(false, 1, "hello"));
     assert(payload_of(ws.decode(text)) == "hello");
@@ -81,6 +94,39 @@ fn main() {
     assert(ws.join("hel", "lo") == "hello");
     assert(ws.valid_text("héllo"));
     assert(decoded_name(ws.decode("a")) == "malformed");
+
+    // FIN-set frames and masked client frames round-trip: both header
+    // bytes sit at or above 128, which the raw-byte constructor carries.
+    const fin_frame = frame_text(ws.encode(true, 1, "hi"));
+    assert(fin_of(ws.decode(fin_frame)));
+    assert(payload_of(ws.decode(fin_frame)) == "hi");
+
+    const masked = frame_text(ws.encode_masked(true, 1, "secret", "abcd"));
+    assert(payload_of(ws.decode(masked)) == "secret");
+    assert(opcode_of(ws.decode(masked)) == 1);
+    assert(fin_of(ws.decode(masked)));
+
+    // A close code whose low byte is at or above 128 crosses raw.
+    const big_close = frame_text(ws.close_frame(4000));
+    assert(ws.close_code(payload_of(ws.decode(big_close))) == 4000);
+    assert(fin_of(ws.decode(big_close)));
+
+    // The RFC 6455 handshake vector.
+    assert(
+        frame_text(ws.accept_key("dGhlIHNhbXBsZSBub25jZQ=="))
+        == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+    );
+
+    // UTF-8 validation pins: overlong, surrogate and stray-continuation
+    // payloads are refused; a well-formed two-byte sequence passes.
+    const overlong = string.from_raw_bytes([]char { 192.to_char(), 128.to_char() });
+    assert(!ws.valid_text(overlong));
+    const surrogate = string.from_raw_bytes([]char { 237.to_char(), 160.to_char(), 128.to_char() });
+    assert(!ws.valid_text(surrogate));
+    const stray = string.from_raw_bytes([]char { 128.to_char() });
+    assert(!ws.valid_text(stray));
+    const two_byte = string.from_raw_bytes([]char { 195.to_char(), 169.to_char() });
+    assert(ws.valid_text(two_byte));
 
     const first = sse.parse("id: 7\nevent: tick\ndata: one\ndata: two\n\nnext: 1\n");
     assert(first.id == "7");

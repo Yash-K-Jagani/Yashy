@@ -20,6 +20,8 @@ fn main() {
     // FIPS 180-4 and RFC 4231 published answers.
     print("sha512 ${show(crypto.sha512_hex("abc")) == "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"}");
     print("sha3 ${show(crypto.sha3_256_hex("abc")) == "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"}");
+    print("sha1-empty ${show(crypto.sha1_hex("")) == "da39a3ee5e6b4b0d3255bfef95601890afd80709"}");
+    print("sha1 ${show(crypto.sha1_hex("abc")) == "a9993e364706816aba3e25717850c26c9cd0d89d"}");
     const rfc4231_key = "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b";
     print("hmac ${show(crypto.hmac_sha512_hex(rfc4231_key, "Hi There")) == "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"}");
 

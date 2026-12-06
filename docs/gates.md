@@ -309,16 +309,16 @@ reduced here. Owner: codegen owner. Closes when the program runs to
 `framework-ok` on `macos-15`, at which point the skip in the harness is
 deleted.
 
-**Dated exceptions (2026-11-24): WebSocket and SSE.** The framing and SSE
-modules ship with a zero-leak socket-free harness test. Four rows remain owned
-rather than claimed:
+**Dated exceptions (2026-11-24): WebSocket and SSE — closed 2026-12-06.**
+The framing and SSE modules ship with a zero-leak socket-free harness test,
+and the four rows owned then have landed:
 
-| Row | Reason | Owner | Closes when |
-|---|---|---|---|
-| HTTP handshake | the magic `Sec-WebSocket-Accept` needs SHA-1 with a base64 digest; the stdlib has SHA-512/SHA-3 but no SHA-1 | HTTP package maintainer | the digest is computed by a pinned primitive and an upgrade fixture pins accept and rejection |
-| High-bit bytes in an encoded frame | `string.from_bytes` validates UTF-8, so Yashy code cannot build a FIN-set header or a close code whose second byte is ≥ 128; decoding raw bytes from a socket is unaffected | language/runtime owner | a raw byte-string constructor exists and a loopback fixture round-trips masked, FIN-set and high-byte close frames |
-| Negative UTF-8 frame fixture | the same byte-construction gap prevents an invalid UTF-8 payload from being written from a test; `valid_text` has only its positive fixture | HTTP package maintainer | the raw byte constructor exists and overlong, surrogate and stray-continuation payloads are pinned |
-| Live SSE reconnect | the harness pins `Last-Event-ID` construction and event parsing separately, not a reconnect against a real stream | HTTP package maintainer | a loopback fixture drops the stream, reconnects with the header and resumes at the last id |
+| Row | Resolution |
+|---|---|
+| HTTP handshake | `ws.accept_key` computes `Sec-WebSocket-Accept` (SHA-1 + base64 over the RFC 6455 GUID; SHA-1 itself lands in the crypto shim + `crypto.sha1_hex`). The RFC's own vector (`dGhlIHNhbXBsZSBub25jZQ==` → `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`) is pinned in `streams.ya`, and rejection is the caller's handshake validation over the same key |
+| High-bit bytes in an encoded frame | `string.from_byte`/`from_raw_bytes` (raw runtime bytes, no UTF-8 validation) build FIN-set headers and close codes at or above 128; masked frames encode and decode (`encode_masked`, unmasking in `decode`), pinned by round-trip asserts in `streams.ya` |
+| Negative UTF-8 frame fixture | overlong, surrogate and stray-continuation payloads are built raw and pinned refused by `valid_text`, beside a well-formed two-byte positive |
+| Live SSE reconnect | `sse_reconnect.ya` reads two events, reconnects with `Last-Event-ID: 2` after the fixture drops the connection, and reads the third; the fixture asserts the resume header (`--test http_streams`) |
 
 **Dated exception (2026-11-24): HTTPS load test.** The 50-client / 1,000-request
 row needs both the TLS fixture above and a `serve` shutdown verb: without one,

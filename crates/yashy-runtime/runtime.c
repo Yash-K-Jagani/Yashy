@@ -1998,6 +1998,14 @@ yashy_str *yashy_str_from_char(unsigned char value) {
     return yashy_str_new(&text, 1);
 }
 
+/* One raw byte as a string, under its own name for the stdlib's
+ * `string.from_byte`: the generated-code declaration of
+ * `yashy_str_from_char` (pointer return) cannot share a symbol with an
+ * extern spelling that returns the string by value. */
+yashy_str *yashy_str_single_byte(unsigned char value) {
+    return yashy_str_from_char(value);
+}
+
 unsigned char yashy_char_from_int(long long value) {
     if (value < 0 || value > 255) {
         fflush(stdout);
