@@ -13,9 +13,10 @@
 //!
 //! The renderers that ship are the ones whose hosts this checkout can
 //! actually run: Ruby (Fiddle), Go (cgo), .NET (P/Invoke), Java (JNI
-//! through a generated C stub), Lua (a generated C module), Node
-//! (the built-in `node:ffi`) and PHP (FFI). A host whose glue is not
-//! generated here stays a named exception in `docs/interop-matrix.md`.
+//! through a generated C stub, and Panama FFM with no C at all), Lua (a
+//! generated C module), Node (the built-in `node:ffi`) and PHP (FFI). A
+//! host whose glue is not generated here stays a named exception in
+//! `docs/interop-matrix.md`.
 
 use std::collections::BTreeSet;
 
@@ -30,6 +31,7 @@ pub enum Host {
     Go,
     DotNet,
     Java,
+    Panama,
     Lua,
     Node,
     Php,
@@ -43,6 +45,7 @@ impl Host {
             Host::Go => "go",
             Host::DotNet => "dotnet",
             Host::Java => "java",
+            Host::Panama => "panama",
             Host::Lua => "lua",
             Host::Node => "node",
             Host::Php => "php",
@@ -55,6 +58,7 @@ impl Host {
         Host::Go,
         Host::DotNet,
         Host::Java,
+        Host::Panama,
         Host::Lua,
         Host::Node,
         Host::Php,
@@ -67,6 +71,7 @@ impl Host {
             "go" => Ok(Host::Go),
             "dotnet" | "csharp" => Ok(Host::DotNet),
             "java" => Ok(Host::Java),
+            "panama" | "ffm" | "panama-ffm" => Ok(Host::Panama),
             "lua" => Ok(Host::Lua),
             "node" | "js" | "javascript" => Ok(Host::Node),
             "php" => Ok(Host::Php),
@@ -131,11 +136,7 @@ pub fn generate(
     for export in all {
         if bridged_for(host, &export) {
             bridged.push(export);
-        } else if export.ret == CType::Str
-            || export
-                .params
-                .iter()
-                .any(|(_, ty)| *ty == CType::Str)
+        } else if export.ret == CType::Str || export.params.iter().any(|(_, ty)| *ty == CType::Str)
         {
             let why = match host {
                 // Fiddle has no struct-by-value on the SysV ABI, and
@@ -182,6 +183,10 @@ pub fn generate(
                 contents: java_c(&bridged, &unbridged),
             },
         ],
+        Host::Panama => vec![GeneratedFile {
+            path: "YashyBridge.java".to_string(),
+            contents: panama(&bridged, &unbridged, &options.library),
+        }],
         Host::Lua => vec![GeneratedFile {
             path: "yashy_bridge_lua.c".to_string(),
             contents: lua_c(&bridged, &unbridged),
@@ -212,20 +217,16 @@ pub fn generate(
 fn bridged_for(host: Host, export: &Export) -> bool {
     let strings = matches!(
         host,
-        Host::Go | Host::DotNet | Host::Java | Host::Lua | Host::Php
+        Host::Go | Host::DotNet | Host::Java | Host::Panama | Host::Lua | Host::Php
     );
-    export
-        .params
-        .iter()
-        .all(|(_, ty)| match ty {
-            CType::Str => strings,
-            CType::Int | CType::Bool | CType::Double | CType::Ptr => true,
-            CType::Void => false,
-        })
-        && match export.ret {
-            CType::Str => strings,
-            CType::Int | CType::Bool | CType::Double | CType::Ptr | CType::Void => true,
-        }
+    export.params.iter().all(|(_, ty)| match ty {
+        CType::Str => strings,
+        CType::Int | CType::Bool | CType::Double | CType::Ptr => true,
+        CType::Void => false,
+    }) && match export.ret {
+        CType::Str => strings,
+        CType::Int | CType::Bool | CType::Double | CType::Ptr | CType::Void => true,
+    }
 }
 
 /// The ownership sentence every generated file carries.
@@ -368,9 +369,9 @@ fn go(exports: &[Export], unbridged: &[String], library: &str) -> String {
         out.push_str("import \"unsafe\"\n");
     }
     out.push('\n');
-    let has_strings = exports
-        .iter()
-        .any(|export| export.ret == CType::Str || export.params.iter().any(|(_, ty)| *ty == CType::Str));
+    let has_strings = exports.iter().any(|export| {
+        export.ret == CType::Str || export.params.iter().any(|(_, ty)| *ty == CType::Str)
+    });
     if has_strings {
         out.push_str(
             "func yashyString(s C.yashy_str) string {\n\t\
@@ -570,8 +571,8 @@ fn dotnet(exports: &[Export], unbridged: &[String], library: &str) -> String {
             .map(|(pname, ty)| dotnet_param(pname, *ty))
             .collect::<Vec<_>>()
             .join(", ");
-        let touches_strings = export.ret == CType::Str
-            || export.params.iter().any(|(_, ty)| *ty == CType::Str);
+        let touches_strings =
+            export.ret == CType::Str || export.params.iter().any(|(_, ty)| *ty == CType::Str);
         if !touches_strings {
             out.push_str(&format!(
                 "    [DllImport(Library, EntryPoint = \"{}\")]\n    {}public static extern {} {}({});\n\n",
@@ -792,9 +793,7 @@ fn java_c(exports: &[Export], unbridged: &[String]) -> String {
                          yashy_str_take(a{index}_heap, &a{index}_slot);\n    \
                          (*env)->ReleaseStringUTFChars(env, {name}, a{index}_chars);\n"
                     ));
-                    epilogue.push_str(&format!(
-                        "    yashy_str_release_value(&a{index}_slot);\n"
-                    ));
+                    epilogue.push_str(&format!("    yashy_str_release_value(&a{index}_slot);\n"));
                     args.push(format!("a{index}_slot"));
                 }
                 _ => args.push(jni_to_c(name, *ty)),
@@ -843,6 +842,262 @@ fn java_c(exports: &[Export], unbridged: &[String]) -> String {
             out.push_str(&format!("   {name}\n"));
         }
         out.push_str(" */\n");
+    }
+    out
+}
+
+fn panama_layout(ty: CType) -> &'static str {
+    match ty {
+        CType::Int => "ValueLayout.JAVA_LONG",
+        // C `bool` is one byte; the Foreign Function API has no boolean
+        // layout, so the byte crosses and the wrapper converts.
+        CType::Bool => "ValueLayout.JAVA_BYTE",
+        CType::Double => "ValueLayout.JAVA_DOUBLE",
+        CType::Ptr => "ValueLayout.ADDRESS",
+        CType::Str => "YASHY_STR",
+        CType::Void => "ValueLayout.JAVA_BYTE",
+    }
+}
+
+fn panama_descriptor(export: &Export) -> String {
+    let params = export
+        .params
+        .iter()
+        .map(|(_, ty)| panama_layout(*ty))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let args = if params.is_empty() {
+        String::new()
+    } else {
+        format!(", {params}")
+    };
+    match export.ret {
+        CType::Void => format!("FunctionDescriptor.ofVoid({params})"),
+        ret => format!("FunctionDescriptor.of({}{args})", panama_layout(ret)),
+    }
+}
+
+fn panama_handle(symbol: &str) -> String {
+    format!(
+        "MH_{}",
+        symbol
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_uppercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect::<String>()
+    )
+}
+
+fn panama(exports: &[Export], unbridged: &[String], library: &str) -> String {
+    let escaped = library.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut out = String::from(
+        "// Generated by `yashyc bridge --host panama`. Do not edit.\n//\n// Ownership: ",
+    );
+    out.push_str(ownership_lines());
+    out.push_str(&format!(
+        "\n//\n// No C stub: every call goes through the Foreign Function &\n\
+         // Memory API (Panama) directly. The library is named by the\n\
+         // `yashy.library` system property, defaulting to \"{escaped}\" (a\n\
+         // library name or an absolute path). Requires JDK 22+; on JDK 21\n\
+         // compile and run with `--enable-preview --release 21` /\n\
+         // `java --enable-preview`.\n\
+         import java.lang.foreign.Arena;\n\
+         import java.lang.foreign.FunctionDescriptor;\n\
+         import java.lang.foreign.Linker;\n\
+         import java.lang.foreign.MemoryLayout;\n\
+         import java.lang.foreign.MemorySegment;\n\
+         import java.lang.foreign.SymbolLookup;\n\
+         import java.lang.foreign.ValueLayout;\n\
+         import java.lang.invoke.MethodHandle;\n\
+         import java.nio.charset.StandardCharsets;\n\n\
+         public final class YashyBridge {{\n\
+         \x20   private static final String LIBRARY =\n\
+         \x20       System.getProperty(\"yashy.library\", \"{escaped}\");\n\n\
+         \x20   private static final MemoryLayout YASHY_STR = MemoryLayout.structLayout(\n\
+         \x20       ValueLayout.JAVA_LONG.withName(\"refcount\"),\n\
+         \x20       ValueLayout.JAVA_LONG.withName(\"len\"),\n\
+         \x20       ValueLayout.JAVA_LONG.withName(\"cap\"),\n\
+         \x20       ValueLayout.ADDRESS.withName(\"data\"),\n\
+         \x20       MemoryLayout.sequenceLayout(24, ValueLayout.JAVA_BYTE).withName(\"inline_bytes\")\n\
+         \x20   ).withName(\"yashy_str\");\n\n\
+         \x20   private static final MethodHandle MH_YASHY_STR_FROM_BYTES;\n\
+         \x20   private static final MethodHandle MH_YASHY_STR_TAKE;\n\
+         \x20   private static final MethodHandle MH_YASHY_STR_LEN;\n\
+         \x20   private static final MethodHandle MH_YASHY_STR_BYTE_AT;\n\
+         \x20   private static final MethodHandle MH_YASHY_STR_RELEASE_VALUE;\n"
+    ));
+    for export in exports {
+        out.push_str(&format!(
+            "    private static final MethodHandle {};\n",
+            panama_handle(&export.symbol)
+        ));
+    }
+    out.push_str(
+        "\n    static {\n        try {\n            SymbolLookup lookup = SymbolLookup.libraryLookup(LIBRARY, Arena.global());\n",
+    );
+    let helpers: [(&str, &str); 5] = [
+        (
+            "MH_YASHY_STR_FROM_BYTES",
+            "FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG)",
+        ),
+        (
+            "MH_YASHY_STR_TAKE",
+            "FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS)",
+        ),
+        (
+            "MH_YASHY_STR_LEN",
+            "FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS)",
+        ),
+        (
+            "MH_YASHY_STR_BYTE_AT",
+            "FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG)",
+        ),
+        (
+            "MH_YASHY_STR_RELEASE_VALUE",
+            "FunctionDescriptor.ofVoid(ValueLayout.ADDRESS)",
+        ),
+    ];
+    for (field, descriptor) in helpers {
+        let symbol = field.trim_start_matches("MH_").to_lowercase();
+        out.push_str(&format!(
+            "            {field} = link(lookup, \"{symbol}\", {descriptor});\n"
+        ));
+    }
+    for export in exports {
+        out.push_str(&format!(
+            "            {} = link(lookup, \"{}\", {});\n",
+            panama_handle(&export.symbol),
+            export.symbol,
+            panama_descriptor(export)
+        ));
+    }
+    out.push_str(
+        "        } catch (Throwable t) {\n            throw new ExceptionInInitializerError(t);\n        }\n    }\n\n\
+         \x20   private YashyBridge() {\n    }\n\n\
+         \x20   private static MethodHandle link(SymbolLookup lookup, String name, FunctionDescriptor descriptor) {\n\
+         \x20       MemorySegment address = lookup.find(name).orElseThrow(() -> new UnsatisfiedLinkError(name));\n\
+         \x20       return Linker.nativeLinker().downcallHandle(address, descriptor);\n\
+         \x20   }\n\n\
+         \x20   private static MemorySegment strFromString(String value) {\n\
+         \x20       byte[] bytes = value.getBytes(StandardCharsets.UTF_8);\n\
+         \x20       try (Arena arena = Arena.ofConfined()) {\n\
+         \x20           MemorySegment heap = (MemorySegment) MH_YASHY_STR_FROM_BYTES.invokeExact(\n\
+         \x20               arena.allocateFrom(bytes, StandardCharsets.UTF_8), (long) bytes.length);\n\
+         \x20           MemorySegment slot = Arena.ofAuto().allocate(YASHY_STR);\n\
+         \x20           MH_YASHY_STR_TAKE.invokeExact(heap, slot);\n\
+         \x20           return slot;\n\
+         \x20       } catch (Throwable t) {\n\
+         \x20           throw new RuntimeException(t);\n\
+         \x20       }\n\
+         \x20   }\n\n\
+         \x20   private static String strToString(MemorySegment result) {\n\
+         \x20       try {\n\
+         \x20           long len = (long) MH_YASHY_STR_LEN.invokeExact(result);\n\
+         \x20           byte[] bytes = new byte[(int) len];\n\
+         \x20           for (long i = 0; i < len; i++) {\n\
+         \x20               bytes[i] = (byte) (long) MH_YASHY_STR_BYTE_AT.invokeExact(result, i);\n\
+         \x20           }\n\
+         \x20           MH_YASHY_STR_RELEASE_VALUE.invokeExact(result);\n\
+         \x20           return new String(bytes, StandardCharsets.UTF_8);\n\
+         \x20       } catch (Throwable t) {\n\
+         \x20           throw new RuntimeException(t);\n\
+         \x20       }\n\
+         \x20   }\n\n",
+    );
+    for export in exports {
+        let name = camel(&export.yashy_name);
+        let handle = panama_handle(&export.symbol);
+        let params = export
+            .params
+            .iter()
+            .map(|(pname, ty)| format!("{} {}", java_type(*ty), pname))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut body = String::from("        try {\n");
+        let mut args: Vec<String> = Vec::new();
+        let mut releases = String::new();
+        for (index, (pname, ty)) in export.params.iter().enumerate() {
+            match ty {
+                CType::Str => {
+                    body.push_str(&format!(
+                        "            MemorySegment slot{index} = strFromString({pname});\n"
+                    ));
+                    releases.push_str(&format!(
+                        "            MH_YASHY_STR_RELEASE_VALUE.invokeExact(slot{index});\n"
+                    ));
+                    args.push(format!("slot{index}"));
+                }
+                CType::Bool => args.push(format!("({pname} ? (byte) 1 : (byte) 0)")),
+                CType::Ptr => args.push(format!("MemorySegment.ofAddress({pname})")),
+                _ => args.push(pname.to_string()),
+            }
+        }
+        let call_args = args.join(", ");
+        match export.ret {
+            CType::Void => {
+                body.push_str(&format!("            {handle}.invokeExact({call_args});\n"));
+                body.push_str(&releases);
+                out.push_str(&format!(
+                    "    public static void {name}({params}) {{\n{body}        }} catch (Throwable t) {{\n            throw new RuntimeException(t);\n        }}\n    }}\n\n"
+                ));
+            }
+            CType::Str => {
+                body.push_str(&format!(
+                    "            MemorySegment result = (MemorySegment) {handle}.invokeExact({call_args});\n"
+                ));
+                body.push_str(&releases);
+                body.push_str("            return strToString(result);\n");
+                out.push_str(&format!(
+                    "    public static String {name}({params}) {{\n{body}        }} catch (Throwable t) {{\n            throw new RuntimeException(t);\n        }}\n    }}\n\n"
+                ));
+            }
+            CType::Bool => {
+                body.push_str(&format!(
+                    "            byte result = (byte) {handle}.invokeExact({call_args});\n"
+                ));
+                body.push_str(&releases);
+                body.push_str("            return result != 0;\n");
+                out.push_str(&format!(
+                    "    public static boolean {name}({params}) {{\n{body}        }} catch (Throwable t) {{\n            throw new RuntimeException(t);\n        }}\n    }}\n\n"
+                ));
+            }
+            CType::Ptr => {
+                body.push_str(&format!(
+                    "            MemorySegment result = (MemorySegment) {handle}.invokeExact({call_args});\n"
+                ));
+                body.push_str(&releases);
+                body.push_str("            return result == null ? 0 : result.address();\n");
+                out.push_str(&format!(
+                    "    public static long {name}({params}) {{\n{body}        }} catch (Throwable t) {{\n            throw new RuntimeException(t);\n        }}\n    }}\n\n"
+                ));
+            }
+            ret => {
+                let cast = if ret == CType::Int { "long" } else { "double" };
+                body.push_str(&format!(
+                    "            {} result = ({}) {handle}.invokeExact({call_args});\n",
+                    java_type(ret),
+                    cast
+                ));
+                body.push_str(&releases);
+                body.push_str("            return result;\n");
+                out.push_str(&format!(
+                    "    public static {} {name}({params}) {{\n{body}        }} catch (Throwable t) {{\n            throw new RuntimeException(t);\n        }}\n    }}\n\n",
+                    java_type(ret)
+                ));
+            }
+        }
+    }
+    out.push_str("}\n");
+    if !unbridged.is_empty() {
+        out.push_str("\n// Not bridged:\n");
+        for name in unbridged {
+            out.push_str(&format!("//   {name}\n"));
+        }
     }
     out
 }
@@ -946,12 +1201,9 @@ fn lua_c(exports: &[Export], unbridged: &[String]) -> String {
             .map(|slot| format!("    yashy_str_release_value(&{slot});\n"))
             .collect::<String>();
         match export.ret {
-            CType::Void => {
-                out.push_str(&format!("    {call};\n{releases}    return 0;\n}}\n\n"))
-            }
-            CType::Str => {
-                out.push_str(&format!(
-                    "    yashy_str result = {call};\n{releases}    \
+            CType::Void => out.push_str(&format!("    {call};\n{releases}    return 0;\n}}\n\n")),
+            CType::Str => out.push_str(&format!(
+                "    yashy_str result = {call};\n{releases}    \
                      long long len = yashy_str_len(&result);\n    \
                      char *buf = (char *)malloc((size_t)len + 1);\n    \
                      for (long long i = 0; i < len; i++) {{\n        \
@@ -961,8 +1213,7 @@ fn lua_c(exports: &[Export], unbridged: &[String]) -> String {
                      free(buf);\n    \
                      yashy_str_release_value(&result);\n    \
                      return 1;\n}}\n\n"
-                ))
-            }
+            )),
             CType::Int => out.push_str(&format!(
                 "    int64_t result = {call};\n{releases}    \
                  lua_pushinteger(L, (lua_Integer)result);\n    return 1;\n}}\n\n"
@@ -1173,8 +1424,8 @@ fn php(exports: &[Export], unbridged: &[String]) -> String {
             .map(|(name, ty)| format!("{} ${}", php_type(*ty), name))
             .collect::<Vec<_>>()
             .join(", ");
-        let touches_strings = export.ret == CType::Str
-            || export.params.iter().any(|(_, ty)| *ty == CType::Str);
+        let touches_strings =
+            export.ret == CType::Str || export.params.iter().any(|(_, ty)| *ty == CType::Str);
         if touches_strings {
             let mut body = String::new();
             let mut args: Vec<String> = Vec::new();
@@ -1194,7 +1445,9 @@ fn php(exports: &[Export], unbridged: &[String]) -> String {
             let call = format!("$this->ffi->{}({})", export.symbol, args.join(", "));
             let releases = slots
                 .iter()
-                .map(|slot| format!("        $this->ffi->yashy_str_release_value(FFI::addr({slot}));\n"))
+                .map(|slot| {
+                    format!("        $this->ffi->yashy_str_release_value(FFI::addr({slot}));\n")
+                })
                 .collect::<String>();
             match export.ret {
                 CType::Void => {
@@ -1361,6 +1614,8 @@ mod tests {
         assert_eq!(Host::parse("go"), Ok(Host::Go));
         assert_eq!(Host::parse("csharp"), Ok(Host::DotNet));
         assert_eq!(Host::parse("java"), Ok(Host::Java));
+        assert_eq!(Host::parse("panama"), Ok(Host::Panama));
+        assert_eq!(Host::parse("ffm"), Ok(Host::Panama));
         assert_eq!(Host::parse("lua"), Ok(Host::Lua));
         assert_eq!(Host::parse("node"), Ok(Host::Node));
         assert_eq!(Host::parse("js"), Ok(Host::Node));

@@ -142,6 +142,7 @@ fn checked_in_examples_match_the_generator() {
         ("go", Some("mathx")),
         ("dotnet", Some("libmathx")),
         ("java", Some("yashybridgejni")),
+        ("panama", Some("mathx")),
         ("lua", None),
         ("node", None),
         ("php", None),
@@ -333,10 +334,7 @@ fn dotnet_pinvoke_calls_the_shared_library() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        stdout(&output),
-        "42\nTrue\nTrue\nhello, yashy\nhey!\n"
-    );
+    assert_eq!(stdout(&output), "42\nTrue\nTrue\nhello, yashy\nhey!\n");
 }
 
 /// The JDK home holding `jni.h`, from `JAVA_HOME` or beside `javac` on PATH.
@@ -483,9 +481,94 @@ fn java_jni_calls_the_shared_library() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    assert_eq!(stdout(&output), "42\ntrue\ntrue\nhello, yashy\nhey!\n");
+}
+
+/// The major version of the JDK on PATH (`21` for Temurin 21), when it
+/// answers `java -version` with something parseable.
+fn java_major() -> Option<u32> {
+    let output = Command::new("java").arg("-version").output().ok()?;
+    let text = String::from_utf8_lossy(&output.stderr);
+    let version = text.split_whitespace().nth(2)?;
+    let digits: String = version
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let first = digits.split('.').next()?;
+    let major: u32 = first.parse().ok()?;
+    Some(if major == 1 {
+        digits.split('.').nth(1)?.parse().ok()?
+    } else {
+        major
+    })
+}
+
+#[test]
+fn java_panama_ffm_calls_the_shared_library() {
+    if !available("javac") || !available("java") {
+        eprintln!("skipping: this host has no JDK");
+        return;
+    }
+    let Some(major) = java_major() else {
+        eprintln!("skipping: cannot read the JDK version");
+        return;
+    };
+    if major < 16 {
+        eprintln!("skipping: Panama FFM needs JDK 16 or newer");
+        return;
+    }
+    // FFM is final from JDK 22; on 21 it is a preview feature.
+    let preview = major < 22;
+    let dir = workspace("bridge-panama");
+    let library = build_shared(&dir);
+    let generated = generate(&dir, "panama", "gen", Some("mathx"), false);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let bridge = fs::read_to_string(dir.join("gen").join("YashyBridge.java"))
+        .expect("the Panama bridge is written");
+    assert!(bridge.contains("yashy_fn_twice"), "{bridge}");
+    assert!(bridge.contains("FunctionDescriptor"), "{bridge}");
+    common::write(
+        &dir,
+        "gen/Main.java",
+        "public class Main {\n    public static void main(String[] args) {\n        System.out.println(YashyBridge.twice(21));\n        System.out.println(YashyBridge.isEven(4));\n        System.out.println(YashyBridge.negate(false));\n        System.out.println(YashyBridge.greeting());\n        System.out.println(YashyBridge.shout(\"hey\"));\n        System.out.println(YashyBridge.shout(\"a long string beyond inline capacity\"));\n    }\n}\n",
+    );
+    let mut javac = Command::new("javac");
+    if preview {
+        javac.args(["--enable-preview", "--release", "21"]);
+    }
+    let compiled = javac
+        .args(["-d", "gen", "gen/YashyBridge.java", "gen/Main.java"])
+        .current_dir(&dir)
+        .output()
+        .expect("javac must run");
+    assert!(
+        compiled.status.success(),
+        "the Panama caller must compile:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let mut java = Command::new("java");
+    if preview {
+        java.arg("--enable-preview");
+    }
+    let output = java
+        .arg(format!("-Dyashy.library={}", library.display()))
+        .args(["-cp", "gen", "Main"])
+        .current_dir(&dir)
+        .output()
+        .expect("Java must run");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(
         stdout(&output),
-        "42\ntrue\ntrue\nhello, yashy\nhey!\n"
+        "42\ntrue\ntrue\nhello, yashy\nhey!\na long string beyond inline capacity!\n"
     );
 }
 
@@ -647,10 +730,7 @@ fn lua_module_calls_the_shared_library() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        stdout(&output),
-        "42\ntrue\ntrue\nhello, yashy\nhey!\n"
-    );
+    assert_eq!(stdout(&output), "42\ntrue\ntrue\nhello, yashy\nhey!\n");
 }
 
 #[test]
@@ -743,10 +823,7 @@ fn php_ffi_calls_the_shared_library() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        stdout(&output),
-        "42\ntrue\ntrue\nhello, yashy\nhey!\n"
-    );
+    assert_eq!(stdout(&output), "42\ntrue\ntrue\nhello, yashy\nhey!\n");
 }
 
 /// The C compiler cgo may use, preferring the one this repository builds with.

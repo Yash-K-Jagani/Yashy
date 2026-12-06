@@ -346,6 +346,16 @@ const INBOUND: &[Bridge] = &[
         proof: "java_jni_calls_the_shared_library",
     },
     Bridge {
+        host: "Java (`Panama FFM`)",
+        direction: "shared object, no C stub",
+        types: "`int`, `bool`, `double`, `string`, raw pointer",
+        ownership: "a pointer parameter or result is borrowed; ownership stays in Yashy",
+        threads: "the caller's thread enters the runtime directly",
+        asynchronous: "not exported",
+        status: "partial",
+        proof: "java_panama_ffm_calls_the_shared_library",
+    },
+    Bridge {
         host: "Lua (C module)",
         direction: "shared object, through a generated C module",
         types: "`int`, `bool`, `double`, `string`, raw pointer",
@@ -439,13 +449,14 @@ fn interop_matrix() -> String {
          ## Named exceptions\n\n\
          These are not claimed. Each is a bridge this checkout does not generate,\n\
          and the reason is the missing piece rather than a missing test.\n\n\
-         - **Swift**, **R** and Java's Panama FFM API: no\n\
+         - **Swift** and **R**: no\n\
            `yashyc bridge --host` generator and no host harness ship yet\n\
-           (Java ships JNI, Lua a C module, Node the built-in `node:ffi` and\n\
-           PHP ext-ffi, above; the `ffi-napi` package route is not generated).\n\
+           (Java ships JNI and Panama FFM, Lua a C module, Node the built-in\n\
+           `node:ffi` and PHP ext-ffi, above; the `ffi-napi` package route is\n\
+           not generated).\n\
          - **A `Result`, callback or struct signature in a generated\n\
            bridge**: the bridges cover the scalar ABI plus `string` where the\n\
-           host can pass it by value (Go, .NET, Java, Lua, PHP); Ruby and Node\n\
+           host can pass it by value (Go, .NET, Java JNI and Panama, Lua, PHP); Ruby and Node\n\
            name string signatures unbridged. The C header still exports\n\
            strings by value.\n\
          - **WASM and cross targets**: the host has no wasm runtime or target SDK,\n\
