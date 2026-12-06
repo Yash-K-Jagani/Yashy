@@ -21,6 +21,7 @@ callers](library.md).
 | Ruby (`Fiddle`) | shared object | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `ruby_fiddle_calls_the_shared_library` |
 | Go (`cgo`) | shared object; an import library is linked on Windows | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `go_cgo_calls_the_shared_library` |
 | .NET (`P/Invoke`) | shared object | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `dotnet_pinvoke_calls_the_shared_library` |
+| Java (`JNI`) | shared object, through a generated C stub | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `java_jni_calls_the_shared_library` |
 
 ## Yashy calling a C library
 
@@ -47,10 +48,11 @@ and the reason is the missing piece rather than a missing test.
 
 - **Node (`ffi-napi`)**: the shared object loads, but the binding package
 is not installed and no test exercises it.
-- **Java (JNI and Panama FFM)**, **Swift**, **PHP**, **Lua**, **R**: no
-`yashyc bridge --host` generator and no host harness ship yet.
+- **Swift**, **PHP**, **Lua**, **R** and Java's Panama FFM API: no
+`yashyc bridge --host` generator and no host harness ship yet
+(Java ships JNI, above).
 - **A string, `Result`, callback or struct signature in a generated
-bridge**: the Ruby, Go and .NET bridges cover the scalar ABI
+bridge**: the Ruby, Go, .NET and Java bridges cover the scalar ABI
 (`int`, `bool`, `double`, raw pointer, `void`) and name every other
 export unbridged. The C header still exports strings by value.
 - **WASM and cross targets**: the host has no wasm runtime or target SDK,

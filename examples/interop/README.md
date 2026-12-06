@@ -50,10 +50,27 @@ copy libmathx.dll examples/interop/dotnet/out/
 dotnet examples/interop/dotnet/out/app.dll
 ```
 
+## Java (JNI)
+
+The bridge is a Java class plus a generated C stub. Build the stub against
+the Yashy shared library, then run with the library directory on
+`java.library.path`:
+
+```text
+javac -d examples/interop/java examples/interop/java/YashyBridge.java examples/interop/java/Main.java
+cc -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/<platform>" \
+  examples/interop/java/yashy_bridge_jni.c -L. -lmathx -o libyashybridgejni.so
+java -Djava.library.path=. -cp examples/interop/java Main
+```
+
+On Windows the stub links an import library built with `dlltool` (as for
+Go), and the shim file is `yashybridgejni.dll`.
+
 Regenerate any bridge with:
 
 ```text
 yashyc bridge --host ruby   --out examples/interop/ruby   examples/interop/mathx.ya
 yashyc bridge --host go     --library mathx    --out examples/interop/go     examples/interop/mathx.ya
 yashyc bridge --host dotnet --library libmathx --out examples/interop/dotnet examples/interop/mathx.ya
+yashyc bridge --host java   --library yashybridgejni --out examples/interop/java examples/interop/mathx.ya
 ```

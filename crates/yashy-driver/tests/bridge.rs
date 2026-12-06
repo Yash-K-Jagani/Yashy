@@ -132,6 +132,7 @@ fn checked_in_examples_match_the_generator() {
         ("ruby", None),
         ("go", Some("mathx")),
         ("dotnet", Some("libmathx")),
+        ("java", Some("yashybridgejni")),
     ] {
         let mut command = Command::new(common::yashyc());
         command
@@ -318,6 +319,153 @@ fn dotnet_pinvoke_calls_the_shared_library() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(stdout(&output), "42\nTrue\nTrue\n");
+}
+
+/// The JDK home holding `jni.h`, from `JAVA_HOME` or beside `javac` on PATH.
+fn jni_home() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(home) = std::env::var_os("JAVA_HOME") {
+        candidates.push(PathBuf::from(home));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let javac = dir.join(if cfg!(windows) { "javac.exe" } else { "javac" });
+            if javac.is_file() {
+                if let Some(parent) = dir.parent() {
+                    candidates.push(parent.to_path_buf());
+                }
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|home| home.join("include").join("jni.h").is_file())
+}
+
+#[test]
+fn java_jni_calls_the_shared_library() {
+    if !available("javac") || !available("java") {
+        eprintln!("skipping: this host has no JDK");
+        return;
+    }
+    let Some(jdk) = jni_home() else {
+        eprintln!("skipping: no JDK include directory (jni.h) was found");
+        return;
+    };
+    let dir = workspace("bridge-java");
+    let library = build_shared(&dir);
+    let generated = generate(&dir, "java", "gen", Some("yashybridgejni"), false);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let Some(cc) = go_c_compiler() else {
+        eprintln!("skipping: a JDK is present but no C compiler is");
+        return;
+    };
+    common::write(
+        &dir,
+        "gen/Main.java",
+        "public class Main {\n    public static void main(String[] args) {\n        System.out.println(YashyBridge.twice(21));\n        System.out.println(YashyBridge.isEven(4));\n        System.out.println(YashyBridge.negate(false));\n    }\n}\n",
+    );
+    let gen = dir.join("gen");
+    let compiled = Command::new("javac")
+        .args(["-d", "gen", "gen/YashyBridge.java", "gen/Main.java"])
+        .current_dir(&dir)
+        .output()
+        .expect("javac must run");
+    assert!(
+        compiled.status.success(),
+        "the Java caller must compile:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    fs::copy(&library, gen.join(library_name())).expect("the library copies");
+    if cfg!(windows) {
+        // The shim links the import library, never the DLL (as for cgo).
+        let tool = if available("llvm-dlltool") {
+            Some(("llvm-dlltool", true))
+        } else if available("dlltool") {
+            Some(("dlltool", false))
+        } else {
+            None
+        };
+        let Some((tool, wants_machine)) = tool else {
+            eprintln!("skipping: Windows needs dlltool for the import library");
+            return;
+        };
+        common::write(
+            &dir,
+            "gen/mathx.def",
+            "LIBRARY libmathx\nEXPORTS\n    yashy_fn_is_even\n    yashy_fn_negate\n    yashy_fn_twice\n",
+        );
+        let mut command = Command::new(tool);
+        if wants_machine {
+            command.args(["-m", "i386:x86-64"]);
+        }
+        let made = command
+            .args(["-d", "gen/mathx.def", "-l", "gen/libmathx.dll.a"])
+            .current_dir(&dir)
+            .output()
+            .expect("dlltool must run");
+        assert!(
+            made.status.success(),
+            "the import library must build:\n{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        // An MSVC-targeting linker looks for `mathx.lib`; same file, other name.
+        fs::copy(gen.join("libmathx.dll.a"), gen.join("mathx.lib"))
+            .expect("the import library copies under its MSVC name");
+    }
+    let shim = match std::env::consts::OS {
+        "windows" => "yashybridgejni.dll".to_string(),
+        "macos" => "libyashybridgejni.dylib".to_string(),
+        _ => "libyashybridgejni.so".to_string(),
+    };
+    let platform = match std::env::consts::OS {
+        "windows" => "win32",
+        "macos" => "darwin",
+        _ => "linux",
+    };
+    let mut cc_cmd = Command::new(cc);
+    cc_cmd.arg("-shared");
+    if std::env::consts::OS != "windows" {
+        cc_cmd.arg("-fPIC");
+    }
+    cc_cmd
+        .arg(format!("-I{}", jdk.join("include").display()))
+        .arg(format!(
+            "-I{}",
+            jdk.join("include").join(platform).display()
+        ))
+        .arg("gen/yashy_bridge_jni.c")
+        .arg("-Lgen")
+        .arg("-lmathx")
+        .arg("-o")
+        .arg(format!("gen/{shim}"))
+        .current_dir(&dir);
+    if std::env::consts::OS != "windows" {
+        cc_cmd.arg("-Wl,-rpath,$ORIGIN");
+    }
+    let built = cc_cmd.output().expect("the C compiler must run");
+    assert!(
+        built.status.success(),
+        "the JNI shim must compile:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let output = Command::new("java")
+        .arg(format!("-Djava.library.path={}", gen.display()))
+        .args(["-cp", "gen", "Main"])
+        .current_dir(&dir)
+        .output()
+        .expect("Java must run");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(stdout(&output), "42\ntrue\ntrue\n");
 }
 
 /// The C compiler cgo may use, preferring the one this repository builds with.
