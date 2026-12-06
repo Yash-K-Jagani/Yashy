@@ -728,16 +728,16 @@ claimed green here.
   `authData || SHA-256(clientDataJSON)`). The browser fixture payloads were
   generated with an independent signer (Go stdlib Ed25519) and are pinned in
   `packages/auth/tests/browser.ya` (`--test phase8_stack`), zero leaks.
-  The OTLP half of the original combined row remains below.
+  The OTLP half of the original combined row closed the same day, below.
 
-- **Full WebAuthn attestation and OTLP transport** — owner: compiler/core.
-  `oidc.ya` (PKCE S256, issuer/nonce), `webauthn.ya` (RP id, origin and Ed25519
-  assertion), `security.ya`, `ratelimit.ya`, `trace.ya`, `redact.ya` and the
-  bounded `export.ya` are covered by `packages/auth/tests/browser.ya` and
-  `docs/security.md`. What remains: CBOR/COSE attestation parsing and an OTLP
-  transport. Closes when a local fixture exercises registration and assertion
-  with a real authenticator payload and an exporter emits the shared trace id
-  over OTLP.
+- **Full WebAuthn attestation and OTLP transport** — **closed 2026-12-06.**
+  Both halves landed (attestation above): `packages/otel/src/otlp.ya` encodes
+  a span as an OTLP `ExportTraceServiceRequest` (hand-rolled protobuf,
+  traces.proto field numbers) and `export_http` posts it as
+  `application/x-protobuf`. The loopback fixture in `--test otlp_export`
+  captures the request and decodes it field by field — trace id, span id,
+  name and both timestamps — so the exporter emits the shared trace id over
+  OTLP against a real HTTP peer, zero leaks.
 
 
 ## Phase 9 — carried forward (2026-11-26)

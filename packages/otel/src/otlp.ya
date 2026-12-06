@@ -1,0 +1,217 @@
+// OTLP/HTTP trace export (opentelemetry-proto traces service).
+//
+// A hand-rolled protobuf writer for the one message this package
+// exports: `ExportTraceServiceRequest` carrying a single span. Field
+// numbers follow traces.proto — Span.trace_id = 2, span_id = 3,
+// parent_span_id = 5 (unused here), name = 6, kind = 7,
+// start_time_unix_nano = 8, end_time_unix_nano = 9 — with
+// ResourceSpans.scope_spans = 2, ScopeSpans.scope = 1 and .spans = 2,
+// and the request's resource_spans = 1. Resource is omitted (an empty
+// resource is valid) and the scope is the single name "yashy".
+//
+// `export_http` posts the encoded request with
+// `Content-Type: application/x-protobuf` and answers the HTTP status.
+// Timestamps are non-negative unix-nanosecond `int`s.
+
+import client;
+
+import string;
+
+import text;
+
+/// Why an encode or export failed.
+pub enum OtlpError {
+    /// The trace id is not 32 hex characters (16 bytes).
+    BadTraceId,
+    /// The span id is not 16 hex characters (8 bytes).
+    BadSpanId,
+    /// The HTTP export itself failed (transport or client error).
+    ExportFailed,
+}
+
+fn append_varint([]char out, int value) -> []char {
+    let remaining = value;
+    while remaining > 127 {
+        out.push(((remaining & 127) + 128).to_char());
+        remaining = remaining >> 7;
+    }
+    out.push(remaining.to_char());
+    return out;
+}
+
+fn append_tag([]char out, int field, int wire) -> []char {
+    return append_varint(out, field * 8 + wire);
+}
+
+/// Append `payload` as a length-delimited field. The payload is
+/// consumed (released after the append).
+fn append_bytes_field([]char out, int field, []char payload) -> []char {
+    let out = append_tag(out, field, 2);
+    out = append_varint(out, payload.len());
+    let index = 0;
+    while index < payload.len() {
+        const found = payload[index];
+        const ch = switch found {
+            case Some(c) {
+                c
+            }
+            case None {
+                (0).to_char()
+            }
+        };
+        out.push(ch);
+        index = index + 1;
+    }
+    payload.free();
+    return out;
+}
+
+fn append_string_field([]char out, int field, string value) -> []char {
+    const bytes = string.to_bytes(value);
+    return append_bytes_field(out, field, bytes);
+}
+
+fn append_fixed64_field([]char out, int field, int value) -> []char {
+    let out = append_tag(out, field, 1);
+    let remaining = value;
+    let index = 0;
+    while index < 8 {
+        out.push((remaining & 255).to_char());
+        remaining = remaining >> 8;
+        index = index + 1;
+    }
+    return out;
+}
+
+/// A byte string a caller keeps while helpers read it through copies.
+struct ByteBox {
+    pub data: []char,
+}
+
+fn append_box_field([]char out, int field, ByteBox payload) -> []char {
+    let out = append_tag(out, field, 2);
+    out = append_varint(out, payload.data.len());
+    let index = 0;
+    while index < payload.data.len() {
+        const found = payload.data[index];
+        const ch = switch found {
+            case Some(c) {
+                c
+            }
+            case None {
+                (0).to_char()
+            }
+        };
+        out.push(ch);
+        index = index + 1;
+    }
+    return out;
+}
+
+/// Encode one span (internal kind, no parent, no attributes).
+pub fn encode_span(
+string trace_id_hex, string span_id_hex, string name, int start_ns, int end_ns) -> Result[[]char, OtlpError] {
+    // 0 ok, 1 bad trace id, 2 bad span id. The decoded ids are freed at
+    // the single exit below, whatever stage failed.
+    let failure = 0;
+    let trace_box = ByteBox {
+        data: []char {}
+    };
+    let span_box = ByteBox {
+        data: []char {}
+    };
+    const trace_decoded = text.hex_decode(trace_id_hex);
+    if let Err(_) = trace_decoded {
+        failure = 1;
+    }
+    if let Ok(bytes) = trace_decoded {
+        trace_box = ByteBox {
+            data: move bytes
+        };
+        if trace_box.data.len() != 16 {
+            failure = 1;
+        }
+    }
+    if failure == 0 {
+        const span_decoded = text.hex_decode(span_id_hex);
+        if let Err(_) = span_decoded {
+            failure = 2;
+        }
+        if let Ok(bytes) = span_decoded {
+            span_box = ByteBox {
+                data: move bytes
+            };
+            if span_box.data.len() != 8 {
+                failure = 2;
+            }
+        }
+    }
+    if failure != 0 {
+        const owned_trace = trace_box.data;
+        owned_trace.free();
+        const owned_span = span_box.data;
+        owned_span.free();
+        if failure == 1 {
+            return Err(OtlpError.BadTraceId);
+        }
+        return Err(OtlpError.BadSpanId);
+    }
+    let span = []char {};
+    span = append_box_field(span, 2, trace_box);
+    span = append_box_field(span, 3, span_box);
+    span = append_string_field(span, 6, name);
+    span = append_varint(append_tag(span, 7, 0), 1);
+    span = append_fixed64_field(span, 8, start_ns);
+    span = append_fixed64_field(span, 9, end_ns);
+    const owned_trace = trace_box.data;
+    owned_trace.free();
+    const owned_span = span_box.data;
+    owned_span.free();
+    return Ok(span);
+}
+
+/// Encode a full `ExportTraceServiceRequest` carrying one span.
+pub fn encode_request(
+string trace_id_hex, string span_id_hex, string name, int start_ns, int end_ns) -> Result[[]char, OtlpError] {
+    const span_result = encode_span(trace_id_hex, span_id_hex, name, start_ns, end_ns);
+    if let Err(error) = span_result {
+        return Err(error);
+    }
+    let span_bytes = []char {};
+    if let Ok(bytes) = span_result {
+        span_bytes = move bytes;
+    }
+    let scope = []char {};
+    scope = append_string_field(scope, 1, "yashy");
+    let scope_spans = []char {};
+    scope_spans = append_bytes_field(scope_spans, 1, scope);
+    scope_spans = append_bytes_field(scope_spans, 2, span_bytes);
+    let resource_spans = []char {};
+    resource_spans = append_bytes_field(resource_spans, 2, scope_spans);
+    let request = []char {};
+    request = append_bytes_field(request, 1, resource_spans);
+    return Ok(request);
+}
+
+/// Encode and POST one span to `url` (the full OTLP traces endpoint,
+/// conventionally ending `/v1/traces`). Answers the HTTP status.
+pub fn export_http(
+string url, string trace_id_hex, string span_id_hex, string name, int start_ns, int end_ns) -> Result[int, OtlpError] {
+    const encoded = encode_request(trace_id_hex, span_id_hex, name, start_ns, end_ns);
+    if let Err(error) = encoded {
+        return Err(error);
+    }
+    let body_bytes = []char {};
+    if let Ok(bytes) = encoded {
+        body_bytes = move bytes;
+    }
+    const body = string.from_raw_bytes(body_bytes);
+    const headers = []string {
+        "Content-Type: application/x-protobuf"
+    };
+    const answer = client.post(url, body, headers);
+    if let Ok(response) = answer {
+        return Ok(response.status);
+    }
+    return Err(OtlpError.ExportFailed);
+}

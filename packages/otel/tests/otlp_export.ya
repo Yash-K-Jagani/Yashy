@@ -1,0 +1,43 @@
+// OTLP export: encode one span and POST it to the fixture server, which
+// captures the request. The driver test decodes the protobuf body and
+// checks the trace id, span id, name and timestamps byte for byte.
+// Usage: otlp_export <port>
+
+import otlp;
+
+fn main() {
+    const arguments = args();
+    const port_text = switch arguments[0] {
+        case Some(value) {
+            value
+        }
+        case None {
+            "0"
+        }
+    };
+    defer {
+        arguments.free();
+    }
+    const port = switch port_text.parse_i64() {
+        case Some(number) {
+            number
+        }
+        case None {
+            0
+        }
+    };
+    const url = "http://127.0.0.1:" + str_from_i64(port) + "/v1/traces";
+    const answer = otlp.export_http(
+    url,
+    "a379a6f6eeafb9a55e378c118034e275",
+    "d30ab13d2125586c",
+    "request",
+    1700000000000000000,
+    1700000000001000000,
+    );
+    if let Ok(status) = answer {
+        print(status);
+    } else {
+        print("export-failed");
+    }
+}

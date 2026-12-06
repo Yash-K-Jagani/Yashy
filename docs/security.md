@@ -48,6 +48,9 @@ package's own tests.
   request, its jobs and its queries.
 - `packages/otel/src/export.ya` drops the oldest event when its bounded buffer
   fills, so an exporter failure cannot block a request.
+  `packages/otel/src/otlp.ya` encodes a span as an OTLP traces request
+  (protobuf) and posts it with `application/x-protobuf`; attributes are
+  redacted by the caller before encoding, as with the JSON event.
 
 ## Passwords
 
