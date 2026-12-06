@@ -129,8 +129,27 @@ pub fn generate(
     let mut bridged = Vec::new();
     let mut unbridged = excluded.clone();
     for export in all {
-        if scalar(&export) {
+        if bridged_for(host, &export) {
             bridged.push(export);
+        } else if export.ret == CType::Str
+            || export
+                .params
+                .iter()
+                .any(|(_, ty)| *ty == CType::Str)
+        {
+            let why = match host {
+                // Fiddle has no struct-by-value on the SysV ABI, and
+                // node:ffi has no struct type: a by-value `yashy_str`
+                // cannot cross there yet, so the export is named rather
+                // than guessed at.
+                Host::Ruby => "Fiddle cannot pass a struct by value on every ABI",
+                Host::Node => "node:ffi has no struct type",
+                _ => "a string crosses as a by-value `yashy_str`",
+            };
+            unbridged.push(format!(
+                "{} (a string crosses as a by-value `yashy_str`, which {})",
+                export.yashy_name, why
+            ));
         } else {
             unbridged.push(format!(
                 "{} (a string crosses as a by-value `yashy_str`)",
@@ -183,21 +202,35 @@ pub fn generate(
     }
 }
 
-/// Whether every parameter and the result fit the scalar ABI.
+/// Whether an export fits this host's slice of the ABI.
 ///
-/// A `void` parameter has no host spelling (the C header writes `void name`,
-/// which is not a value), so only the result may be void.
-fn scalar(export: &Export) -> bool {
-    export.ret != CType::Str
-        && export
-            .params
-            .iter()
-            .all(|(_, ty)| matches!(ty, CType::Int | CType::Bool | CType::Double | CType::Ptr))
+/// Every host takes the scalar types. A `string` crosses as a by-value
+/// `yashy_str` record, which Go, .NET, Java, Lua and PHP can pass; Ruby's
+/// Fiddle and Node's `node:ffi` have no struct-by-value on every ABI, so
+/// they keep naming string signatures unbridged. A `void` parameter has
+/// no host spelling, so only the result may be void.
+fn bridged_for(host: Host, export: &Export) -> bool {
+    let strings = matches!(
+        host,
+        Host::Go | Host::DotNet | Host::Java | Host::Lua | Host::Php
+    );
+    export
+        .params
+        .iter()
+        .all(|(_, ty)| match ty {
+            CType::Str => strings,
+            CType::Int | CType::Bool | CType::Double | CType::Ptr => true,
+            CType::Void => false,
+        })
+        && match export.ret {
+            CType::Str => strings,
+            CType::Int | CType::Bool | CType::Double | CType::Ptr | CType::Void => true,
+        }
 }
 
 /// The ownership sentence every generated file carries.
 fn ownership_lines() -> &'static str {
-    "A pointer parameter is borrowed for the call; a pointer result is borrowed and ownership stays in Yashy. A function that takes or returns a string is listed as unbridged below, because a string crosses as a by-value `yashy_str` record and this bridge does not copy that layout."
+    "A pointer parameter is borrowed for the call; a pointer result is borrowed and ownership stays in Yashy. A string crosses through the runtime's yashy_str_from_bytes/yashy_str_take staging and is released with yashy_str_release_value after the call; a string result is copied out and released the same way. A signature this bridge cannot spell is listed as unbridged below."
 }
 
 fn ruby(exports: &[Export], unbridged: &[String]) -> String {
@@ -297,6 +330,19 @@ fn go(exports: &[Export], unbridged: &[String], library: &str) -> String {
     out.push_str("package main\n\n/*\n");
     out.push_str(&format!("#cgo LDFLAGS: -L${{SRCDIR}} -l{library}\n"));
     out.push_str("#include <stdint.h>\n#include <stdbool.h>\n\n");
+    // The by-value string record every string signature crosses in, and
+    // the runtime staging helpers the wrappers stage through.
+    out.push_str(
+        "typedef struct {\n    long long refcount;\n    long long len;\n    long long cap;\n    char *data;\n    char inline_bytes[24];\n} yashy_str;\n\
+         yashy_str *yashy_str_from_bytes(const unsigned char *bytes, long long len);\n\
+         void yashy_str_take(yashy_str *s, yashy_str *out);\n\
+         long long yashy_str_len(const yashy_str *s);\n\
+         long long yashy_str_byte_at(const yashy_str *s, long long index);\n\
+         void yashy_str_release_value(yashy_str *s);\n\
+         static yashy_str yashy_str_from_go(const char *bytes, long long len) {\n    \
+         yashy_str *heap = yashy_str_from_bytes((const unsigned char *)bytes, len);\n    \
+         yashy_str out;\n    yashy_str_take(heap, &out);\n    return out;\n}\n\n",
+    );
     for export in exports {
         out.push_str(&format!(
             "{} {}({});\n",
@@ -311,13 +357,39 @@ fn go(exports: &[Export], unbridged: &[String], library: &str) -> String {
         ));
     }
     out.push_str("*/\nimport \"C\"\n");
-    if exports
-        .iter()
-        .any(|export| export.params.iter().any(|(_, ty)| *ty == CType::Ptr))
-    {
+    let needs_unsafe = exports.iter().any(|export| {
+        export.ret == CType::Str
+            || export
+                .params
+                .iter()
+                .any(|(_, ty)| matches!(ty, CType::Ptr | CType::Str))
+    });
+    if needs_unsafe {
         out.push_str("import \"unsafe\"\n");
     }
     out.push('\n');
+    let has_strings = exports
+        .iter()
+        .any(|export| export.ret == CType::Str || export.params.iter().any(|(_, ty)| *ty == CType::Str));
+    if has_strings {
+        out.push_str(
+            "func yashyString(s C.yashy_str) string {\n\t\
+             n := C.yashy_str_len(&s)\n\t\
+             b := make([]byte, n)\n\t\
+             for i := C.longlong(0); i < n; i++ {\n\t\t\
+             b[i] = byte(C.yashy_str_byte_at(&s, i))\n\t\
+             }\n\t\
+             C.yashy_str_release_value(&s)\n\t\
+             return string(b)\n\
+             }\n\n\
+             func yashyStrArg(value string) C.yashy_str {\n\t\
+             b := []byte(value)\n\t\
+             if len(b) == 0 {\n\t\treturn C.yashy_str_from_go(nil, 0)\n\t\
+             }\n\t\
+             return C.yashy_str_from_go((*C.char)(unsafe.Pointer(&b[0])), C.longlong(len(b)))\n\
+             }\n\n",
+        );
+    }
     for export in exports {
         let params = export
             .params
@@ -325,24 +397,39 @@ fn go(exports: &[Export], unbridged: &[String], library: &str) -> String {
             .map(|(name, ty)| format!("{} {}", go_name(name), go_type(*ty)))
             .collect::<Vec<_>>()
             .join(", ");
-        let args = export
-            .params
+        let mut body = String::new();
+        let mut args: Vec<String> = Vec::new();
+        let mut slots: Vec<String> = Vec::new();
+        for (index, (name, ty)) in export.params.iter().enumerate() {
+            match ty {
+                CType::Str => {
+                    let slot = format!("slot{index}");
+                    body.push_str(&format!("\t{slot} := yashyStrArg({})\n", go_name(name)));
+                    slots.push(slot.clone());
+                    args.push(slot);
+                }
+                _ => args.push(go_cast(name, *ty)),
+            }
+        }
+        let call = format!("C.{}({})", export.symbol, args.join(", "));
+        let releases = slots
             .iter()
-            .map(|(name, ty)| go_cast(name, *ty))
-            .collect::<Vec<_>>()
-            .join(", ");
+            .map(|slot| format!("\tC.yashy_str_release_value(&{slot})\n"))
+            .collect::<String>();
         match export.ret {
             CType::Void => out.push_str(&format!(
-                "func {}({params}) {{\n\tC.{}({args})\n}}\n\n",
+                "func {}({params}) {{\n\t{call}\n{releases}}}\n\n",
                 pascal(&export.yashy_name),
-                export.symbol,
+            )),
+            CType::Str => out.push_str(&format!(
+                "func {}({params}) string {{\n{body}\tresult := {call}\n{releases}\treturn yashyString(result)\n}}\n\n",
+                pascal(&export.yashy_name),
             )),
             ret => out.push_str(&format!(
-                "func {}({params}) {} {{\n\treturn {}(C.{}({args}))\n}}\n\n",
+                "func {}({params}) {} {{\n{body}\tresult := {call}\n{releases}\treturn {}(result)\n}}\n\n",
                 pascal(&export.yashy_name),
                 go_type(ret),
                 go_type(ret),
-                export.symbol,
             )),
         }
     }
@@ -362,7 +449,7 @@ fn go_c_type(ty: CType) -> &'static str {
         CType::Double => "double",
         CType::Ptr => "void *",
         CType::Void => "void",
-        CType::Str => "void *",
+        CType::Str => "yashy_str",
     }
 }
 
@@ -373,7 +460,7 @@ fn go_type(ty: CType) -> &'static str {
         CType::Double => "float64",
         CType::Ptr => "unsafe.Pointer",
         CType::Void => "",
-        CType::Str => "unsafe.Pointer",
+        CType::Str => "string",
     }
 }
 
@@ -409,19 +496,65 @@ fn pascal(name: &str) -> String {
 }
 
 fn dotnet(exports: &[Export], unbridged: &[String], library: &str) -> String {
+    let has_strings = exports.iter().any(|export| {
+        export.ret == CType::Str || export.params.iter().any(|(_, ty)| *ty == CType::Str)
+    });
     let mut out = String::from(
         "// Generated by `yashyc bridge --host dotnet`. Do not edit.\n\
          //\n\
          // Ownership: ",
     );
     out.push_str(ownership_lines());
-    out.push_str(
-        "\nusing System;\nusing System.Runtime.InteropServices;\n\n\
-         public static class YashyBridge\n{\n",
-    );
+    out.push_str("\nusing System;\nusing System.Runtime.InteropServices;\n");
+    if has_strings {
+        out.push_str("using System.Text;\n");
+    }
+    out.push('\n');
+    if has_strings {
+        out.push_str(
+            "[StructLayout(LayoutKind.Sequential)]\n\
+             public struct YashyStr\n\
+             {\n    \
+             public long RefCount;\n    \
+             public long Len;\n    \
+             public long Cap;\n    \
+             public IntPtr Data;\n    \
+             [MarshalAs(UnmanagedType.ByValArray, SizeConst = 24)]\n    \
+             public byte[] InlineBytes;\n\
+             }\n\n",
+        );
+    }
+    out.push_str("public static class YashyBridge\n{\n");
     out.push_str(&format!(
         "    private const string Library = \"{library}\";\n\n"
     ));
+    if has_strings {
+        out.push_str(
+            "    [DllImport(Library, EntryPoint = \"yashy_str_from_bytes\")]\n    \
+             private static extern IntPtr YashyStrFromBytes(byte[] bytes, long len);\n\n    \
+             [DllImport(Library, EntryPoint = \"yashy_str_take\")]\n    \
+             private static extern void YashyStrTake(IntPtr heap, ref YashyStr slot);\n\n    \
+             [DllImport(Library, EntryPoint = \"yashy_str_len\")]\n    \
+             private static extern long YashyStrNativeLen(ref YashyStr value);\n\n    \
+             [DllImport(Library, EntryPoint = \"yashy_str_byte_at\")]\n    \
+             private static extern long YashyStrNativeByteAt(ref YashyStr value, long index);\n\n    \
+             [DllImport(Library, EntryPoint = \"yashy_str_release_value\")]\n    \
+             private static extern void YashyStrReleaseValue(ref YashyStr slot);\n\n    \
+             private static YashyStr YashyStrFromString(string value)\n    {\n        \
+             byte[] bytes = Encoding.UTF8.GetBytes(value);\n        \
+             IntPtr heap = YashyStrFromBytes(bytes, bytes.Length);\n        \
+             var slot = new YashyStr { InlineBytes = new byte[24] };\n        \
+             YashyStrTake(heap, ref slot);\n        \
+             return slot;\n    }\n\n    \
+             private static string YashyStrToString(YashyStr value)\n    {\n        \
+             long len = YashyStrNativeLen(ref value);\n        \
+             var bytes = new byte[len];\n        \
+             for (long i = 0; i < len; i++)\n        {\n            \
+             bytes[i] = (byte)YashyStrNativeByteAt(ref value, i);\n        }\n        \
+             YashyStrReleaseValue(ref value);\n        \
+             return Encoding.UTF8.GetString(bytes);\n    }\n\n",
+        );
+    }
     for export in exports {
         // C's `bool` is one byte; P/Invoke's default `bool` marshalling is a
         // four-byte Win32 `BOOL`, so every bool must say `UnmanagedType.I1`.
@@ -430,19 +563,104 @@ fn dotnet(exports: &[Export], unbridged: &[String], library: &str) -> String {
         } else {
             ""
         };
+        let name = pascal(&export.yashy_name);
+        let native_params = export
+            .params
+            .iter()
+            .map(|(pname, ty)| dotnet_param(pname, *ty))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let touches_strings = export.ret == CType::Str
+            || export.params.iter().any(|(_, ty)| *ty == CType::Str);
+        if !touches_strings {
+            out.push_str(&format!(
+                "    [DllImport(Library, EntryPoint = \"{}\")]\n    {}public static extern {} {}({});\n\n",
+                export.symbol,
+                ret_attribute,
+                dotnet_type(export.ret),
+                name,
+                native_params,
+            ));
+            continue;
+        }
+        // String signatures cross through the staging helpers: the native
+        // declaration takes the by-value record, the public wrapper takes
+        // and answers host strings.
         out.push_str(&format!(
-            "    [DllImport(Library, EntryPoint = \"{}\")]\n    {}public static extern {} {}({});\n\n",
+            "    [DllImport(Library, EntryPoint = \"{}\")]\n    {}private static extern {} {}Native({});\n\n",
             export.symbol,
             ret_attribute,
             dotnet_type(export.ret),
-            pascal(&export.yashy_name),
-            export
-                .params
-                .iter()
-                .map(|(name, ty)| dotnet_param(name, *ty))
-                .collect::<Vec<_>>()
-                .join(", "),
+            name,
+            native_params,
         ));
+        let managed_params = export
+            .params
+            .iter()
+            .map(|(pname, ty)| {
+                let managed = if *ty == CType::Str {
+                    "string"
+                } else {
+                    dotnet_type(*ty)
+                };
+                format!("{} {}", managed, pascal(pname))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let managed_ret = if export.ret == CType::Str {
+            "string"
+        } else {
+            dotnet_type(export.ret)
+        };
+        let mut body = String::new();
+        let mut args: Vec<String> = Vec::new();
+        let mut slots: Vec<String> = Vec::new();
+        for (index, (pname, ty)) in export.params.iter().enumerate() {
+            match ty {
+                CType::Str => {
+                    let slot = format!("slot{index}");
+                    body.push_str(&format!(
+                        "        var {slot} = YashyStrFromString({});\n",
+                        pascal(pname)
+                    ));
+                    slots.push(slot.clone());
+                    args.push(slot);
+                }
+                _ => args.push(pascal(pname)),
+            }
+        }
+        let call = format!("{}Native({})", name, args.join(", "));
+        let releases = slots
+            .iter()
+            .map(|slot| format!("        YashyStrReleaseValue(ref {slot});\n"))
+            .collect::<String>();
+        match export.ret {
+            CType::Void => {
+                body.push_str(&format!("        {call};\n{releases}"));
+                out.push_str(&format!(
+                    "    public static void {}({managed_params})\n    {{\n{body}    }}\n\n",
+                    name
+                ));
+            }
+            CType::Str => {
+                body.push_str(&format!(
+                    "        var result = {call};\n{releases}        return YashyStrToString(result);\n"
+                ));
+                out.push_str(&format!(
+                    "    public static string {}({managed_params})\n    {{\n{body}    }}\n\n",
+                    name
+                ));
+            }
+            _ => {
+                body.push_str(&format!(
+                    "        var result = {call};\n{releases}        return result;\n"
+                ));
+                out.push_str(&format!(
+                    "    public static {} {}({managed_params})\n    {{\n{body}    }}\n\n",
+                    managed_ret, name
+                ));
+            }
+        }
     }
     out.push_str("}\n");
     if !unbridged.is_empty() {
@@ -461,7 +679,7 @@ fn dotnet_type(ty: CType) -> &'static str {
         CType::Double => "double",
         CType::Ptr => "IntPtr",
         CType::Void => "void",
-        CType::Str => "IntPtr",
+        CType::Str => "YashyStr",
     }
 }
 
@@ -523,7 +741,15 @@ fn java_c(exports: &[Export], unbridged: &[String]) -> String {
          dlltool; the Java side then loads this shim with\n\
          System.loadLibrary and -Djava.library.path pointing here.\n\
          */\n\
-         #include <jni.h>\n#include <stdint.h>\n#include <stdbool.h>\n\n",
+         #include <jni.h>\n#include <stdint.h>\n#include <stdbool.h>\n#include <stdlib.h>\n\n",
+    );
+    out.push_str(
+        "typedef struct {\n    long long refcount;\n    long long len;\n    long long cap;\n    char *data;\n    char inline_bytes[24];\n} yashy_str;\n\
+         yashy_str *yashy_str_from_bytes(const unsigned char *bytes, long long len);\n\
+         void yashy_str_take(yashy_str *s, yashy_str *out);\n\
+         long long yashy_str_len(const yashy_str *s);\n\
+         long long yashy_str_byte_at(const yashy_str *s, long long index);\n\
+         void yashy_str_release_value(yashy_str *s);\n\n",
     );
     for export in exports {
         out.push_str(&format!(
@@ -546,34 +772,69 @@ fn java_c(exports: &[Export], unbridged: &[String]) -> String {
             .map(|(name, ty)| format!("{} {}", jni_type(*ty), name))
             .collect::<Vec<_>>()
             .join(", ");
-        let args = export
-            .params
-            .iter()
-            .map(|(name, ty)| jni_to_c(name, *ty))
-            .collect::<Vec<_>>()
-            .join(", ");
         let signature = if params.is_empty() {
             "JNIEnv *env, jclass cls".to_string()
         } else {
             format!("JNIEnv *env, jclass cls, {params}")
         };
+        let mut prologue = String::new();
+        let mut epilogue = String::new();
+        let mut args: Vec<String> = Vec::new();
+        for (index, (name, ty)) in export.params.iter().enumerate() {
+            match ty {
+                CType::Str => {
+                    prologue.push_str(&format!(
+                        "    const char *a{index}_chars = (*env)->GetStringUTFChars(env, {name}, NULL);\n    \
+                         jsize a{index}_len = (*env)->GetStringUTFLength(env, {name});\n    \
+                         yashy_str *a{index}_heap = yashy_str_from_bytes(\n        \
+                         (const unsigned char *)a{index}_chars, (long long)a{index}_len);\n    \
+                         yashy_str a{index}_slot;\n    \
+                         yashy_str_take(a{index}_heap, &a{index}_slot);\n    \
+                         (*env)->ReleaseStringUTFChars(env, {name}, a{index}_chars);\n"
+                    ));
+                    epilogue.push_str(&format!(
+                        "    yashy_str_release_value(&a{index}_slot);\n"
+                    ));
+                    args.push(format!("a{index}_slot"));
+                }
+                _ => args.push(jni_to_c(name, *ty)),
+            }
+        }
+        let call = format!("{}({})", export.symbol, args.join(", "));
+        let head = format!(
+            "JNIEXPORT {} JNICALL Java_YashyBridge_{}({}) {{\n    (void)env;\n    (void)cls;\n{prologue}",
+            jni_type(export.ret),
+            camel(&export.yashy_name),
+            signature,
+        );
         match export.ret {
-            CType::Void => out.push_str(&format!(
-                "JNIEXPORT void JNICALL Java_YashyBridge_{}({}) {{\n    (void)env;\n    (void)cls;\n    {}({});\n}}\n\n",
-                camel(&export.yashy_name),
-                signature,
-                export.symbol,
-                args,
-            )),
-            ret => out.push_str(&format!(
-                "JNIEXPORT {} JNICALL Java_YashyBridge_{}({}) {{\n    (void)env;\n    (void)cls;\n    return {}{}({});\n}}\n\n",
-                jni_type(ret),
-                camel(&export.yashy_name),
-                signature,
-                jni_from_c(ret),
-                export.symbol,
-                args,
-            )),
+            CType::Void => {
+                out.push_str(&format!("{head}    {call};\n{epilogue}}}\n\n"));
+            }
+            CType::Str => {
+                out.push_str(&format!(
+                    "{head}\
+                     yashy_str result = {call};\n\
+                     long long len = yashy_str_len(&result);\n\
+                     char *buf = (char *)malloc((size_t)len + 1);\n\
+                     for (long long i = 0; i < len; i++) {{\n        \
+                     buf[i] = (char)yashy_str_byte_at(&result, i);\n    \
+                     }}\n    \
+                     buf[len] = '\\0';\n    \
+                     jstring out = (*env)->NewStringUTF(env, buf);\n    \
+                     free(buf);\n\
+                     {epilogue}\
+                     yashy_str_release_value(&result);\n    \
+                     return out;\n}}\n\n"
+                ));
+            }
+            ret => {
+                out.push_str(&format!(
+                    "{head}    {} result = {call};\n{epilogue}    return {}result;\n}}\n\n",
+                    go_c_type(ret),
+                    jni_from_c(ret),
+                ));
+            }
         }
     }
     if !unbridged.is_empty() {
@@ -600,7 +861,15 @@ fn lua_c(exports: &[Export], unbridged: &[String]) -> String {
          output yashy_bridge.dll. Lua then loads it with\n\
          require \"yashy_bridge\".\n\
          */\n\
-         #include <lua.h>\n#include <lauxlib.h>\n#include <stdint.h>\n#include <stdbool.h>\n\n",
+         #include <lua.h>\n#include <lauxlib.h>\n#include <stdint.h>\n#include <stdbool.h>\n#include <stdlib.h>\n\n",
+    );
+    out.push_str(
+        "typedef struct {\n    long long refcount;\n    long long len;\n    long long cap;\n    char *data;\n    char inline_bytes[24];\n} yashy_str;\n\
+         yashy_str *yashy_str_from_bytes(const unsigned char *bytes, long long len);\n\
+         void yashy_str_take(yashy_str *s, yashy_str *out);\n\
+         long long yashy_str_len(const yashy_str *s);\n\
+         long long yashy_str_byte_at(const yashy_str *s, long long index);\n\
+         void yashy_str_release_value(yashy_str *s);\n\n",
     );
     for export in exports {
         out.push_str(&format!(
@@ -622,6 +891,7 @@ fn lua_c(exports: &[Export], unbridged: &[String]) -> String {
             export.yashy_name
         ));
         let mut args = Vec::new();
+        let mut slots: Vec<String> = Vec::new();
         for (index, (_, ty)) in export.params.iter().enumerate() {
             let place = index + 1;
             let var = format!("a{index}");
@@ -655,26 +925,59 @@ fn lua_c(exports: &[Export], unbridged: &[String]) -> String {
                     out.push_str(&format!("    void *{var} = lua_touserdata(L, {place});\n"));
                     args.push(var);
                 }
-                CType::Void | CType::Str => args.push(String::new()),
+                CType::Str => {
+                    out.push_str(&format!(
+                        "    size_t {var}_len;\n    \
+                         const char *{var}_chars = luaL_checklstring(L, {place}, &{var}_len);\n    \
+                         yashy_str *{var}_heap = yashy_str_from_bytes(\n        \
+                         (const unsigned char *){var}_chars, (long long){var}_len);\n    \
+                         yashy_str {var}_slot;\n    \
+                         yashy_str_take({var}_heap, &{var}_slot);\n"
+                    ));
+                    slots.push(format!("{var}_slot"));
+                    args.push(format!("{var}_slot"));
+                }
+                CType::Void => args.push(String::new()),
             }
         }
         let call = format!("{}({})", export.symbol, args.join(", "));
+        let releases = slots
+            .iter()
+            .map(|slot| format!("    yashy_str_release_value(&{slot});\n"))
+            .collect::<String>();
         match export.ret {
-            CType::Void => out.push_str(&format!("    {call};\n    return 0;\n}}\n\n")),
+            CType::Void => {
+                out.push_str(&format!("    {call};\n{releases}    return 0;\n}}\n\n"))
+            }
+            CType::Str => {
+                out.push_str(&format!(
+                    "    yashy_str result = {call};\n{releases}    \
+                     long long len = yashy_str_len(&result);\n    \
+                     char *buf = (char *)malloc((size_t)len + 1);\n    \
+                     for (long long i = 0; i < len; i++) {{\n        \
+                     buf[i] = (char)yashy_str_byte_at(&result, i);\n    \
+                     }}\n    \
+                     lua_pushlstring(L, buf, (size_t)len);\n    \
+                     free(buf);\n    \
+                     yashy_str_release_value(&result);\n    \
+                     return 1;\n}}\n\n"
+                ))
+            }
             CType::Int => out.push_str(&format!(
-                "    lua_pushinteger(L, (lua_Integer){call});\n    return 1;\n}}\n\n"
+                "    int64_t result = {call};\n{releases}    \
+                 lua_pushinteger(L, (lua_Integer)result);\n    return 1;\n}}\n\n"
             )),
             CType::Bool => out.push_str(&format!(
-                "    lua_pushboolean(L, {call});\n    return 1;\n}}\n\n"
+                "    bool result = {call};\n{releases}    \
+                 lua_pushboolean(L, result);\n    return 1;\n}}\n\n"
             )),
             CType::Double => out.push_str(&format!(
-                "    lua_pushnumber(L, (lua_Number){call});\n    return 1;\n}}\n\n"
+                "    double result = {call};\n{releases}    \
+                 lua_pushnumber(L, (lua_Number)result);\n    return 1;\n}}\n\n"
             )),
             CType::Ptr => out.push_str(&format!(
-                "    lua_pushlightuserdata(L, {call});\n    return 1;\n}}\n\n"
-            )),
-            CType::Str => out.push_str(&format!(
-                "    lua_pushlightuserdata(L, {call});\n    return 1;\n}}\n\n"
+                "    void *result = {call};\n{releases}    \
+                 lua_pushlightuserdata(L, result);\n    return 1;\n}}\n\n"
             )),
         }
     }
@@ -811,25 +1114,58 @@ fn php(exports: &[Export], unbridged: &[String]) -> String {
          private function __construct(FFI $ffi)\n    {\n        $this->ffi = $ffi;\n    }\n\n    \
          public static function load(string $path): self\n    {\n        $ffi = FFI::cdef(\n            \"",
     );
-    let decls = exports
-        .iter()
-        .map(|export| {
-            format!(
-                "{} {}({});",
-                php_c_type(export.ret),
-                export.symbol,
-                export
-                    .params
-                    .iter()
-                    .map(|(name, ty)| format!("{} ${}", php_c_type(*ty), name))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+    let has_strings = exports.iter().any(|export| {
+        export.ret == CType::Str || export.params.iter().any(|(_, ty)| *ty == CType::Str)
+    });
+    let mut decls = String::new();
+    if has_strings {
+        decls.push_str(
+            "typedef struct { long long refcount; long long len; long long cap; char *data; char inline_bytes[24]; } yashy_str; \
+             yashy_str *yashy_str_from_bytes(const char *bytes, long long len); \
+             void yashy_str_take(yashy_str *s, yashy_str *out); \
+             long long yashy_str_len(const yashy_str *s); \
+             long long yashy_str_byte_at(const yashy_str *s, long long index); \
+             void yashy_str_release_value(yashy_str *s); ",
+        );
+    }
+    decls.push_str(
+        &exports
+            .iter()
+            .map(|export| {
+                format!(
+                    "{} {}({});",
+                    php_c_type(export.ret),
+                    export.symbol,
+                    export
+                        .params
+                        .iter()
+                        .map(|(_, ty)| php_c_type(*ty).to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
     out.push_str(&decls);
     out.push_str("\",\n            $path\n        );\n        return new self($ffi);\n    }\n");
+    if has_strings {
+        out.push_str(
+            "\n    private function fromRuntimeString(string $value): FFI\\CData\n    {\n        \
+             $heap = $this->ffi->yashy_str_from_bytes($value, strlen($value));\n        \
+             $slot = $this->ffi->new('yashy_str');\n        \
+             $this->ffi->yashy_str_take($heap, FFI::addr($slot));\n        \
+             return $slot;\n    }\n\n    \
+             private function toRuntimeString(FFI\\CData $slot): string\n    {\n        \
+             $len = $this->ffi->yashy_str_len(FFI::addr($slot));\n        \
+             $out = '';\n        \
+             for ($i = 0; $i < $len; $i++) {\n            \
+             $out .= chr($this->ffi->yashy_str_byte_at(FFI::addr($slot), $i));\n        \
+             }\n        \
+             $this->ffi->yashy_str_release_value(FFI::addr($slot));\n        \
+             return $out;\n    }\n",
+        );
+    }
     for export in exports {
         let params = export
             .params
@@ -837,6 +1173,72 @@ fn php(exports: &[Export], unbridged: &[String]) -> String {
             .map(|(name, ty)| format!("{} ${}", php_type(*ty), name))
             .collect::<Vec<_>>()
             .join(", ");
+        let touches_strings = export.ret == CType::Str
+            || export.params.iter().any(|(_, ty)| *ty == CType::Str);
+        if touches_strings {
+            let mut body = String::new();
+            let mut args: Vec<String> = Vec::new();
+            let mut slots: Vec<String> = Vec::new();
+            for (index, (name, ty)) in export.params.iter().enumerate() {
+                match ty {
+                    CType::Str => {
+                        body.push_str(&format!(
+                            "        $slot{index} = $this->fromRuntimeString(${name});\n"
+                        ));
+                        slots.push(format!("$slot{index}"));
+                        args.push(format!("$slot{index}"));
+                    }
+                    _ => args.push(format!("${name}")),
+                }
+            }
+            let call = format!("$this->ffi->{}({})", export.symbol, args.join(", "));
+            let releases = slots
+                .iter()
+                .map(|slot| format!("        $this->ffi->yashy_str_release_value(FFI::addr({slot}));\n"))
+                .collect::<String>();
+            match export.ret {
+                CType::Void => {
+                    body.push_str(&format!("        {call};\n{releases}"));
+                    out.push_str(&format!(
+                        "\n    public function {}({}): void\n    {{\n{body}    }}\n",
+                        camel(&export.yashy_name),
+                        params,
+                    ));
+                }
+                CType::Str => {
+                    body.push_str(&format!(
+                        "        $result = {call};\n{releases}        return $this->toRuntimeString($result);\n"
+                    ));
+                    out.push_str(&format!(
+                        "\n    public function {}({}): string\n    {{\n{body}    }}\n",
+                        camel(&export.yashy_name),
+                        params,
+                    ));
+                }
+                CType::Bool => {
+                    body.push_str(&format!(
+                        "        $result = {call};\n{releases}        return $result !== 0;\n"
+                    ));
+                    out.push_str(&format!(
+                        "\n    public function {}({}): bool\n    {{\n{body}    }}\n",
+                        camel(&export.yashy_name),
+                        params,
+                    ));
+                }
+                ret => {
+                    body.push_str(&format!(
+                        "        $result = {call};\n{releases}        return $result;\n"
+                    ));
+                    out.push_str(&format!(
+                        "\n    public function {}({}): {}\n    {{\n{body}    }}\n",
+                        camel(&export.yashy_name),
+                        params,
+                        php_type(ret),
+                    ));
+                }
+            }
+            continue;
+        }
         let args = export
             .params
             .iter()
@@ -883,7 +1285,7 @@ fn php_c_type(ty: CType) -> &'static str {
         CType::Double => "double",
         CType::Ptr => "void *",
         CType::Void => "void",
-        CType::Str => "void *",
+        CType::Str => "yashy_str",
     }
 }
 
@@ -894,7 +1296,7 @@ fn php_type(ty: CType) -> &'static str {
         CType::Double => "float",
         CType::Ptr => "\\FFI\\CData",
         CType::Void => "void",
-        CType::Str => "\\FFI\\CData",
+        CType::Str => "string",
     }
 }
 
@@ -905,7 +1307,7 @@ fn java_type(ty: CType) -> &'static str {
         CType::Double => "double",
         CType::Ptr => "long",
         CType::Void => "void",
-        CType::Str => "long",
+        CType::Str => "String",
     }
 }
 
@@ -916,7 +1318,7 @@ fn jni_type(ty: CType) -> &'static str {
         CType::Double => "jdouble",
         CType::Ptr => "jlong",
         CType::Void => "void",
-        CType::Str => "jlong",
+        CType::Str => "jstring",
     }
 }
 

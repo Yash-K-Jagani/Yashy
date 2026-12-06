@@ -104,7 +104,7 @@ fn c_return(ty: &TypeKind) -> Option<(&'static str, &'static str, &'static str)>
         TypeKind::Str => Some((
             "yashy_str",
             "YASHY_OWNED",
-            "owned by value; release with yashy_str_release(&result)",
+            "owned by value; release with yashy_str_release_value(&result)",
         )),
         TypeKind::Ptr(_) | TypeKind::CPtr(_) => Some((
             "void *",
@@ -205,7 +205,7 @@ pub fn header(hir: &HirProgram, public: &BTreeSet<String>) -> String {
         "   `bool` as C `bool`; version 2 spelled it `int`, whose upper bits the\n",
         "   emitted `i1` does not define. */\n",
         "#define YASHY_ABI_VERSION 3\n\n",
-        "/* A result the caller releases with `yashy_str_release`. */\n",
+        "/* A result the caller releases with `yashy_str_release_value`. */\n",
         "#define YASHY_OWNED\n",
         "/* A result the caller must not free. */\n",
         "#define YASHY_BORROWED\n\n",
@@ -226,7 +226,11 @@ pub fn header(hir: &HirProgram, public: &BTreeSet<String>) -> String {
         "/* One byte, for a short string whose bytes live in the header. */\n",
         "long long yashy_str_byte_at(const yashy_str *s, long long index);\n",
         "/* Releases one owned string returned by an exported function. */\n",
-        "void yashy_str_release(yashy_str *s);\n\n",
+        "void yashy_str_release(yashy_str *s);\n",
+        "/* Releases a by-value string in a caller-owned slot: frees the byte\n",
+        "   buffer of a long result, never the slot itself. This is the release\n",
+        "   for every `YASHY_OWNED` result above. */\n",
+        "void yashy_str_release_value(yashy_str *s);\n\n",
     ));
     for export in &exports {
         out.push_str(&format!(

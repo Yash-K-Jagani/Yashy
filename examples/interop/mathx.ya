@@ -9,3 +9,11 @@ pub fn is_even(int n) -> bool {
 pub fn negate(bool b) -> bool {
     return !b;
 }
+
+pub fn greeting() -> string {
+    return "hello, yashy";
+}
+
+pub fn shout(string value) -> string {
+    return value + "!";
+}

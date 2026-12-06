@@ -57,7 +57,9 @@ header. The hosts that ship are `ruby` (Fiddle), `go` (cgo), `dotnet`
 C module), `node` (the built-in `node:ffi`) and `php` (FFI); each covers the
 scalar ABI (`int`, `bool`, `double`, raw pointer,
 `void`) and names every other export unbridged in a comment and on stderr. A
-`string` still crosses only through the C header, as a by-value `yashy_str`.
+`string` crosses by value through the runtime's `yashy_str` staging on Go,
+.NET, Java, Lua and PHP; Ruby and Node name string signatures unbridged
+(their FFI layers cannot pass the record by value on every ABI).
 See [the interop matrix](interop-matrix.md) and `examples/interop/`.
 
 ```text

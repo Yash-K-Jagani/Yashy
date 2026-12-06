@@ -39,7 +39,7 @@ int main(void) {
     yashy_str s = yashy_fn_greeting();
     print_string(&s);
     printf("\n");
-    yashy_str_release(&s);
+    yashy_str_release_value(&s);
     return 0;
 }
 "#;
@@ -61,7 +61,7 @@ int main() {
     yashy_str s = yashy_fn_greeting();
     print_string(&s);
     printf("\n");
-    yashy_str_release(&s);
+    yashy_str_release_value(&s);
     return 0;
 }
 "#;

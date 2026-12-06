@@ -32,7 +32,6 @@ pub fn fn_return_repr(kind: &TypeKind) -> String {
     }
 }
 
-/// Emit `f` — its signature, its parameter spills, its body — into `module`.
 pub fn gen_fn(module: &mut Module, f: &HirFn) {
     if f.is_async {
         // The frame and poll contract is mandatory lowering: a call must
@@ -110,11 +109,24 @@ fn parameters(module: &Module, f: &HirFn) -> Vec<String> {
         .iter()
         .enumerate()
         .map(|(index, param)| {
-            format!(
-                "{}{} %arg{index}",
-                repr_type(&param.ty.kind),
-                attribute_text(facts.and_then(|facts| facts.get(index)))
-            )
+            // A string parameter crosses by pointer to a caller-owned copy:
+            // the opaque-pointer form C front ends emit for a by-value
+            // aggregate. The spill below loads it back to a value, so the
+            // body still sees the header by value. Passing the aggregate
+            // itself would lower per the backend's own classification,
+            // which a C caller does not share.
+            if matches!(param.ty.kind, TypeKind::Str) {
+                format!(
+                    "ptr{} %arg{index}",
+                    attribute_text(facts.and_then(|facts| facts.get(index)))
+                )
+            } else {
+                format!(
+                    "{}{} %arg{index}",
+                    repr_type(&param.ty.kind),
+                    attribute_text(facts.and_then(|facts| facts.get(index)))
+                )
+            }
         })
         .collect()
 }
@@ -219,7 +231,13 @@ pub fn gen_fn_decl(module: &mut Module, f: &HirFn) {
     let params: Vec<String> = f
         .params
         .iter()
-        .map(|param| repr_type(&param.ty.kind).to_string())
+        .map(|param| {
+            if matches!(param.ty.kind, TypeKind::Str) {
+                "ptr".to_string()
+            } else {
+                repr_type(&param.ty.kind)
+            }
+        })
         .collect();
     module.push(format!(
         "declare {ret} @{}({})",
@@ -372,7 +390,15 @@ fn gen_body(module: &mut Module, f: &HirFn, entry_point: bool, env: Option<&str>
         let slots = ctx.alloc_params(f);
         for (index, (slot, param)) in slots.iter().zip(f.params.iter()).enumerate() {
             let repr = repr_type(&param.ty.kind);
-            ctx.push(format!("store {repr} %arg{index}, ptr {slot}"));
+            if matches!(param.ty.kind, TypeKind::Str) && !entry_point {
+                // The parameter arrives as a pointer to the caller's copy
+                // (see `parameters`); load the value the body works on.
+                let loaded = ctx.tmp();
+                ctx.push(format!("{loaded} = load {repr}, ptr %arg{index}"));
+                ctx.push(format!("store {repr} {loaded}, ptr {slot}"));
+            } else {
+                ctx.push(format!("store {repr} %arg{index}, ptr {slot}"));
+            }
         }
 
         let flow = gen_block(&mut ctx, &f.body);

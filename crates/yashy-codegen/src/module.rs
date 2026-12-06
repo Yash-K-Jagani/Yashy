@@ -897,7 +897,14 @@ impl Module {
 
         let mut params_ir = Vec::with_capacity(params.len());
         for (index, param) in params.iter().enumerate() {
-            params_ir.push(format!("{} %arg{index}", repr_type(param)));
+            // String parameters arrive by pointer to a caller-owned copy,
+            // exactly as at the definition (see `parameters` in fn_gen);
+            // the thunk forwards that pointer unchanged.
+            if matches!(param, TypeKind::Str) {
+                params_ir.push(format!("ptr %arg{index}"));
+            } else {
+                params_ir.push(format!("{} %arg{index}", repr_type(param)));
+            }
         }
         let signature = if params_ir.is_empty() {
             "i8* %env".to_string()

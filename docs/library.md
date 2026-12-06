@@ -57,7 +57,7 @@ for (long long i = 0; i < yashy_str_len(&s); i++) {
 }
 ```
 
-A returned string is owned; release it with `yashy_str_release(&s)`. A string
+A returned string is owned; release it with `yashy_str_release_value(&s)`. A string
 parameter is a borrowed header: the callee must not release the caller's
 reference. A literal has `refcount == -1` and is never freed, so releasing a
 returned literal is a no-op.
@@ -75,7 +75,7 @@ int main(void) {
         putchar((int)yashy_str_byte_at(&s, i));
     }
     putchar('\n');
-    yashy_str_release(&s);
+    yashy_str_release_value(&s);
     return 0;
 }
 ```
@@ -105,7 +105,7 @@ int main() {
         std::cout << static_cast<char>(yashy_str_byte_at(&s, i));
     }
     std::cout << "\n";
-    yashy_str_release(&s);
+    yashy_str_release_value(&s);
 }
 ```
 

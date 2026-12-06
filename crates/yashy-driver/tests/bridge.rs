@@ -12,9 +12,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// Three scalar exports exercising both directions of `bool`. A string stays in
-/// the C header until a host generator is taught the by-value `yashy_str`
-/// layout.
+/// Scalar exports exercising both directions of `bool`, plus two string
+/// exports: `greeting` (a short literal result) and `shout` (a string
+/// parameter built by concatenation). Hosts that cannot pass a by-value
+/// `yashy_str` (Ruby, Node) name the string pair unbridged instead.
 const LIBRARY: &str = "\
 pub fn twice(int n) -> int {
     return n + n;
@@ -26,6 +27,14 @@ pub fn is_even(int n) -> bool {
 
 pub fn negate(bool b) -> bool {
     return !b;
+}
+
+pub fn greeting() -> string {
+    return \"hello, yashy\";
+}
+
+pub fn shout(string value) -> string {
+    return value + \"!\";
 }
 ";
 
@@ -227,7 +236,7 @@ fn go_cgo_calls_the_shared_library() {
     common::write(
         &dir,
         "gen/main.go",
-        "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(Twice(21))\n\tfmt.Println(IsEven(4))\n\tfmt.Println(Negate(false))\n}\n",
+        "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(Twice(21))\n\tfmt.Println(IsEven(4))\n\tfmt.Println(Negate(false))\n\tfmt.Println(Greeting())\n\tfmt.Println(Shout(\"hey\"))\n\tfmt.Println(Shout(\"a long string beyond inline capacity\"))\n}\n",
     );
     let mut go = Command::new("go");
     go.arg("run")
@@ -254,7 +263,10 @@ fn go_cgo_calls_the_shared_library() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(stdout(&output), "42\ntrue\ntrue\n");
+    assert_eq!(
+        stdout(&output),
+        "42\ntrue\ntrue\nhello, yashy\nhey!\na long string beyond inline capacity!\n"
+    );
 }
 
 #[test]
@@ -290,7 +302,7 @@ fn dotnet_pinvoke_calls_the_shared_library() {
     common::write(
         &dir,
         "gen/Program.cs",
-        "Console.WriteLine(YashyBridge.Twice(21));\nConsole.WriteLine(YashyBridge.IsEven(4));\nConsole.WriteLine(YashyBridge.Negate(false));\n",
+        "Console.WriteLine(YashyBridge.Twice(21));\nConsole.WriteLine(YashyBridge.IsEven(4));\nConsole.WriteLine(YashyBridge.Negate(false));\nConsole.WriteLine(YashyBridge.Greeting());\nConsole.WriteLine(YashyBridge.Shout(\"hey\"));\n",
     );
     let built = Command::new("dotnet")
         .args(["build", "-c", "Release", "-o", "out", "--nologo"])
@@ -321,7 +333,10 @@ fn dotnet_pinvoke_calls_the_shared_library() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(stdout(&output), "42\nTrue\nTrue\n");
+    assert_eq!(
+        stdout(&output),
+        "42\nTrue\nTrue\nhello, yashy\nhey!\n"
+    );
 }
 
 /// The JDK home holding `jni.h`, from `JAVA_HOME` or beside `javac` on PATH.
@@ -370,7 +385,7 @@ fn java_jni_calls_the_shared_library() {
     common::write(
         &dir,
         "gen/Main.java",
-        "public class Main {\n    public static void main(String[] args) {\n        System.out.println(YashyBridge.twice(21));\n        System.out.println(YashyBridge.isEven(4));\n        System.out.println(YashyBridge.negate(false));\n    }\n}\n",
+        "public class Main {\n    public static void main(String[] args) {\n        System.out.println(YashyBridge.twice(21));\n        System.out.println(YashyBridge.isEven(4));\n        System.out.println(YashyBridge.negate(false));\n        System.out.println(YashyBridge.greeting());\n        System.out.println(YashyBridge.shout(\"hey\"));\n    }\n}\n",
     );
     let gen = dir.join("gen");
     let compiled = Command::new("javac")
@@ -400,7 +415,7 @@ fn java_jni_calls_the_shared_library() {
         common::write(
             &dir,
             "gen/mathx.def",
-            "LIBRARY libmathx\nEXPORTS\n    yashy_fn_is_even\n    yashy_fn_negate\n    yashy_fn_twice\n",
+            "LIBRARY libmathx\nEXPORTS\n    yashy_fn_greeting\n    yashy_fn_is_even\n    yashy_fn_negate\n    yashy_fn_shout\n    yashy_fn_twice\n    yashy_str_byte_at\n    yashy_str_from_bytes\n    yashy_str_len\n    yashy_str_release_value\n    yashy_str_take\n",
         );
         let mut command = Command::new(tool);
         if wants_machine {
@@ -468,7 +483,10 @@ fn java_jni_calls_the_shared_library() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(stdout(&output), "42\ntrue\ntrue\n");
+    assert_eq!(
+        stdout(&output),
+        "42\ntrue\ntrue\nhello, yashy\nhey!\n"
+    );
 }
 
 /// The directory holding Lua's headers (`lua.h`), from `LUA_INCLUDE_DIR`,
@@ -551,7 +569,7 @@ fn lua_module_calls_the_shared_library() {
         common::write(
             &dir,
             "gen/mathx.def",
-            "LIBRARY libmathx\nEXPORTS\n    yashy_fn_is_even\n    yashy_fn_negate\n    yashy_fn_twice\n",
+            "LIBRARY libmathx\nEXPORTS\n    yashy_fn_greeting\n    yashy_fn_is_even\n    yashy_fn_negate\n    yashy_fn_shout\n    yashy_fn_twice\n    yashy_str_byte_at\n    yashy_str_from_bytes\n    yashy_str_len\n    yashy_str_release_value\n    yashy_str_take\n",
         );
         let mut command = Command::new(tool);
         if wants_machine {
@@ -616,7 +634,7 @@ fn lua_module_calls_the_shared_library() {
     common::write(
         &dir,
         "gen/call.lua",
-        "local b = require(\"yashy_bridge\")\nprint(b.twice(21))\nprint(b.is_even(4))\nprint(b.negate(false))\n",
+        "local b = require(\"yashy_bridge\")\nprint(b.twice(21))\nprint(b.is_even(4))\nprint(b.negate(false))\nprint(b.greeting())\nprint(b.shout(\"hey\"))\n",
     );
     let output = Command::new("lua")
         .arg("call.lua")
@@ -629,7 +647,10 @@ fn lua_module_calls_the_shared_library() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(stdout(&output), "42\ntrue\ntrue\n");
+    assert_eq!(
+        stdout(&output),
+        "42\ntrue\ntrue\nhello, yashy\nhey!\n"
+    );
 }
 
 #[test]
@@ -706,7 +727,9 @@ fn php_ffi_calls_the_shared_library() {
          $functions = YashyBridge::load($argv[1]);\n\
          echo $functions->twice(21), \"\\n\";\n\
          echo $functions->isEven(4) ? \"true\\n\" : \"false\\n\";\n\
-         echo $functions->negate(false) ? \"true\\n\" : \"false\\n\";\n",
+         echo $functions->negate(false) ? \"true\\n\" : \"false\\n\";\n\
+         echo $functions->greeting(), \"\\n\";\n\
+         echo $functions->shout(\"hey\"), \"\\n\";\n",
     );
     let output = Command::new("php")
         .args(["-dextension=ffi", "gen/call.php"])
@@ -720,7 +743,10 @@ fn php_ffi_calls_the_shared_library() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(stdout(&output), "42\ntrue\ntrue\n");
+    assert_eq!(
+        stdout(&output),
+        "42\ntrue\ntrue\nhello, yashy\nhey!\n"
+    );
 }
 
 /// The C compiler cgo may use, preferring the one this repository builds with.
@@ -763,7 +789,7 @@ fn prepare_go_library(dir: &Path, library: &Path, _cc: &str) -> bool {
     let def = gen.join("mathx.def");
     fs::write(
         &def,
-        "LIBRARY libmathx\nEXPORTS\n    yashy_fn_is_even\n    yashy_fn_negate\n    yashy_fn_twice\n",
+        "LIBRARY libmathx\nEXPORTS\n    yashy_fn_greeting\n    yashy_fn_is_even\n    yashy_fn_negate\n    yashy_fn_shout\n    yashy_fn_twice\n    yashy_str_byte_at\n    yashy_str_from_bytes\n    yashy_str_len\n    yashy_str_release_value\n    yashy_str_take\n",
     )
     .expect("the .def is writable");
     let import = gen.join("libmathx.dll.a");

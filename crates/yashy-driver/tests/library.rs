@@ -85,8 +85,12 @@ fn a_header_is_generated_from_public_c_compatible_functions() {
         "a returned string is owned by the caller: {header}"
     );
     assert!(
-        header.contains("owned by value; release with yashy_str_release(&result)"),
+        header.contains("owned by value; release with yashy_str_release_value(&result)"),
         "{header}"
+    );
+    assert!(
+        header.contains("void yashy_str_release_value(yashy_str *s);"),
+        "a by-value result is released without freeing the caller's slot: {header}"
     );
     assert!(
         !header.contains("yashy_fn_hidden"),

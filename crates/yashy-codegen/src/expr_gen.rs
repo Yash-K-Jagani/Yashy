@@ -1875,7 +1875,16 @@ fn gen_indirect_call(
     let mut lowered = Vec::with_capacity(args.len());
     for argument in args {
         let value = gen_expr(ctx, argument);
-        call_args.push(format!("{} {}", repr_type(&value.ty), value.value));
+        if matches!(value.ty, TypeKind::Str) {
+            // String parameters arrive by pointer to a caller-owned copy,
+            // as at a direct call (see `gen_lowered_call`).
+            call_args.push(format!(
+                "ptr {}",
+                crate::strings::stage_str(ctx, &value.value)
+            ));
+        } else {
+            call_args.push(format!("{} {}", repr_type(&value.ty), value.value));
+        }
         lowered.push(value);
     }
 
@@ -2720,7 +2729,11 @@ fn gen_lowered_call(
     let arg_list: Vec<String> = lowered
         .iter()
         .map(|v| {
-            if runtime_str && matches!(v.ty, TypeKind::Str) {
+            if matches!(v.ty, TypeKind::Str) {
+                // Runtime entry points keep their C pointer ABI, and program
+                // functions now take string parameters by pointer to a
+                // caller-owned copy (see `parameters` in fn_gen), so both
+                // stage the value into a slot and pass its address.
                 format!("ptr {}", crate::strings::stage_str(ctx, &v.value))
             } else {
                 format!("{} {}", repr_type(&v.ty), v.value)

@@ -19,12 +19,12 @@ callers](library.md).
 | C++ (`clang++`) | static archive | the C row, through the header's `extern "C"` block | the C row | no thread-local is assumed | not exported | verified | `a_cpp_caller_gets_c_linkage_from_the_header_guard` |
 | Python 3 (`ctypes`) | shared object | `int`; a string needs the `yashy_str` structure and is not exercised | not exercised for a string | the caller's thread enters the runtime directly | not exported | partial | `python_ctypes_loads_the_shared_library_and_calls_an_export` |
 | Ruby (`Fiddle`) | shared object | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `ruby_fiddle_calls_the_shared_library` |
-| Go (`cgo`) | shared object; an import library is linked on Windows | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `go_cgo_calls_the_shared_library` |
-| .NET (`P/Invoke`) | shared object | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `dotnet_pinvoke_calls_the_shared_library` |
-| Java (`JNI`) | shared object, through a generated C stub | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `java_jni_calls_the_shared_library` |
-| Lua (C module) | shared object, through a generated C module | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `lua_module_calls_the_shared_library` |
+| Go (`cgo`) | shared object; an import library is linked on Windows | `int`, `bool`, `double`, `string`, raw pointer | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `go_cgo_calls_the_shared_library` |
+| .NET (`P/Invoke`) | shared object | `int`, `bool`, `double`, `string`, raw pointer | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `dotnet_pinvoke_calls_the_shared_library` |
+| Java (`JNI`) | shared object, through a generated C stub | `int`, `bool`, `double`, `string`, raw pointer | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `java_jni_calls_the_shared_library` |
+| Lua (C module) | shared object, through a generated C module | `int`, `bool`, `double`, `string`, raw pointer | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `lua_module_calls_the_shared_library` |
 | Node (`node:ffi`) | shared object, through the built-in FFI | `int` as BigInt, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `node_ffi_calls_the_shared_library` |
-| PHP (`FFI`) | shared object, through ext-ffi | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `php_ffi_calls_the_shared_library` |
+| PHP (`FFI`) | shared object, through ext-ffi | `int`, `bool`, `double`, `string`, raw pointer | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `php_ffi_calls_the_shared_library` |
 
 ## Yashy calling a C library
 
@@ -53,10 +53,11 @@ and the reason is the missing piece rather than a missing test.
 `yashyc bridge --host` generator and no host harness ship yet
 (Java ships JNI, Lua a C module, Node the built-in `node:ffi` and
 PHP ext-ffi, above; the `ffi-napi` package route is not generated).
-- **A string, `Result`, callback or struct signature in a generated
-bridge**: the Ruby, Go, .NET, Java, Lua, Node and PHP bridges cover the scalar ABI
-(`int`, `bool`, `double`, raw pointer, `void`) and name every other
-export unbridged. The C header still exports strings by value.
+- **A `Result`, callback or struct signature in a generated
+bridge**: the bridges cover the scalar ABI plus `string` where the
+host can pass it by value (Go, .NET, Java, Lua, PHP); Ruby and Node
+name string signatures unbridged. The C header still exports
+strings by value.
 - **WASM and cross targets**: the host has no wasm runtime or target SDK,
 so `wasm32-unknown-unknown` and the cross matrix are not measured.
 - **Bindgen**: a C header is read by hand; there is no generator, no

@@ -560,7 +560,16 @@ fn gen_factory(ctx: &mut FnCtx<'_>, f: &HirFn, layout: &FrameLayout) {
         if index < f.params.len() {
             let repr = crate::ir::repr_type(&field.ty);
             let slot = field_at(ctx, (5 + index) as i32);
-            ctx.push(format!("store {repr} %arg{index}, ptr {slot}"));
+            if matches!(field.ty, TypeKind::Str) {
+                // String parameters arrive by pointer to a caller-owned
+                // copy (see `parameters` in fn_gen); load the value the
+                // frame holds.
+                let loaded = ctx.tmp();
+                ctx.push(format!("{loaded} = load {repr}, ptr %arg{index}"));
+                ctx.push(format!("store {repr} {loaded}, ptr {slot}"));
+            } else {
+                ctx.push(format!("store {repr} %arg{index}, ptr {slot}"));
+            }
         }
     }
     ctx.push(format!("ret i8* {frame}"));
@@ -814,10 +823,14 @@ pub fn gen_async_fn(module: &mut crate::module::Module, f: &HirFn) {
     let ret_repr = crate::fn_gen::fn_return_repr(&f.ret.kind);
     let mut params = Vec::new();
     for (index, param) in f.params.iter().enumerate() {
-        params.push(format!(
-            "{} %arg{index}",
-            crate::ir::repr_type(&param.ty.kind)
-        ));
+        if matches!(param.ty.kind, TypeKind::Str) {
+            params.push(format!("ptr %arg{index}"));
+        } else {
+            params.push(format!(
+                "{} %arg{index}",
+                crate::ir::repr_type(&param.ty.kind)
+            ));
+        }
     }
     module.push(format!(
         "define {ret_repr} @{}({}) {{",

@@ -192,18 +192,28 @@ pub fn gen(
         "{element_value} = load {element_repr}, ptr {element_ptr}"
     ));
 
+    // String elements and accumulators cross to the callback by pointer
+    // to the caller's copy, as at any other call (see `gen_lowered_call`):
+    // for an element that is the address already computed above, and for
+    // the accumulator the slot it lives in.
+    let element_arg = if matches!(element_kind, TypeKind::Str) {
+        format!("ptr {element_ptr}")
+    } else {
+        format!("{element_repr} {element_value}")
+    };
+
     match op {
         HigherOrderOp::Map => {
             // The callback's result is the element the new array holds.
             let mapped = if ret_repr == "void" {
                 ctx.push(format!(
-                    "call void {code}(i8* {env}, {element_repr} {element_value})"
+                    "call void {code}(i8* {env}, {element_arg})"
                 ));
                 String::new()
             } else {
                 let mapped = ctx.tmp();
                 ctx.push(format!(
-                    "{mapped} = call {ret_repr} {code}(i8* {env}, {element_repr} {element_value})"
+                    "{mapped} = call {ret_repr} {code}(i8* {env}, {element_arg})"
                 ));
                 mark_result_owned(ctx, &mapped, &ret.kind);
                 mapped
@@ -228,7 +238,7 @@ pub fn gen(
             let keep_label = ctx.alloc_label_base() + "_keep";
             let keep = ctx.tmp();
             ctx.push(format!(
-                "{keep} = call i1 {code}(i8* {env}, {element_repr} {element_value})"
+                "{keep} = call i1 {code}(i8* {env}, {element_arg})"
             ));
             ctx.push(format!(
                 "br i1 {keep}, label %{keep_label}, label %{inc_label}"
@@ -253,15 +263,20 @@ pub fn gen(
             let acc_repr = repr_type(ty);
             let carried = ctx.tmp();
             ctx.push(format!("{carried} = load {acc_repr}, ptr {acc_slot}"));
+            let acc_arg = if matches!(ty, TypeKind::Str) {
+                format!("ptr {acc_slot}")
+            } else {
+                format!("{acc_repr} {carried}")
+            };
             let next = if ret_repr == "void" {
                 ctx.push(format!(
-                    "call void {code}(i8* {env}, {acc_repr} {carried}, {element_repr} {element_value})"
+                    "call void {code}(i8* {env}, {acc_arg}, {element_arg})"
                 ));
                 String::new()
             } else {
                 let next = ctx.tmp();
                 ctx.push(format!(
-                    "{next} = call {ret_repr} {code}(i8* {env}, {acc_repr} {carried}, {element_repr} {element_value})"
+                    "{next} = call {ret_repr} {code}(i8* {env}, {acc_arg}, {element_arg})"
                 ));
                 mark_result_owned(ctx, &next, &ret.kind);
                 next

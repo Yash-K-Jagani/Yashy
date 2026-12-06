@@ -318,7 +318,7 @@ const INBOUND: &[Bridge] = &[
     Bridge {
         host: "Go (`cgo`)",
         direction: "shared object; an import library is linked on Windows",
-        types: "`int`, `bool`, `double`, raw pointer; a string is named unbridged",
+        types: "`int`, `bool`, `double`, `string`, raw pointer",
         ownership: "a pointer parameter or result is borrowed; ownership stays in Yashy",
         threads: "the caller's thread enters the runtime directly",
         asynchronous: "not exported",
@@ -328,7 +328,7 @@ const INBOUND: &[Bridge] = &[
     Bridge {
         host: ".NET (`P/Invoke`)",
         direction: "shared object",
-        types: "`int`, `bool`, `double`, raw pointer; a string is named unbridged",
+        types: "`int`, `bool`, `double`, `string`, raw pointer",
         ownership: "a pointer parameter or result is borrowed; ownership stays in Yashy",
         threads: "the caller's thread enters the runtime directly",
         asynchronous: "not exported",
@@ -338,7 +338,7 @@ const INBOUND: &[Bridge] = &[
     Bridge {
         host: "Java (`JNI`)",
         direction: "shared object, through a generated C stub",
-        types: "`int`, `bool`, `double`, raw pointer; a string is named unbridged",
+        types: "`int`, `bool`, `double`, `string`, raw pointer",
         ownership: "a pointer parameter or result is borrowed; ownership stays in Yashy",
         threads: "the caller's thread enters the runtime directly",
         asynchronous: "not exported",
@@ -348,7 +348,7 @@ const INBOUND: &[Bridge] = &[
     Bridge {
         host: "Lua (C module)",
         direction: "shared object, through a generated C module",
-        types: "`int`, `bool`, `double`, raw pointer; a string is named unbridged",
+        types: "`int`, `bool`, `double`, `string`, raw pointer",
         ownership: "a pointer parameter or result is borrowed; ownership stays in Yashy",
         threads: "the caller's thread enters the runtime directly",
         asynchronous: "not exported",
@@ -368,7 +368,7 @@ const INBOUND: &[Bridge] = &[
     Bridge {
         host: "PHP (`FFI`)",
         direction: "shared object, through ext-ffi",
-        types: "`int`, `bool`, `double`, raw pointer; a string is named unbridged",
+        types: "`int`, `bool`, `double`, `string`, raw pointer",
         ownership: "a pointer parameter or result is borrowed; ownership stays in Yashy",
         threads: "the caller's thread enters the runtime directly",
         asynchronous: "not exported",
@@ -443,10 +443,11 @@ fn interop_matrix() -> String {
            `yashyc bridge --host` generator and no host harness ship yet\n\
            (Java ships JNI, Lua a C module, Node the built-in `node:ffi` and\n\
            PHP ext-ffi, above; the `ffi-napi` package route is not generated).\n\
-         - **A string, `Result`, callback or struct signature in a generated\n\
-           bridge**: the Ruby, Go, .NET, Java, Lua, Node and PHP bridges cover the scalar ABI\n\
-           (`int`, `bool`, `double`, raw pointer, `void`) and name every other\n\
-           export unbridged. The C header still exports strings by value.\n\
+         - **A `Result`, callback or struct signature in a generated\n\
+           bridge**: the bridges cover the scalar ABI plus `string` where the\n\
+           host can pass it by value (Go, .NET, Java, Lua, PHP); Ruby and Node\n\
+           name string signatures unbridged. The C header still exports\n\
+           strings by value.\n\
          - **WASM and cross targets**: the host has no wasm runtime or target SDK,\n\
            so `wasm32-unknown-unknown` and the cross matrix are not measured.\n\
          - **Bindgen**: a C header is read by hand; there is no generator, no\n\

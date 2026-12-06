@@ -526,7 +526,9 @@ having before the AI phase writes documentation about the language.
   each host test builds a real Yashy shared library and asserts its answers,
   and checked-in examples under `examples/interop/` are held by `--check`.
   The bridges cover the scalar ABI only; a string, `Result`, callback or
-  struct signature is named unbridged rather than guessed. Swift,
+  struct signature is named unbridged rather than guessed, and a `string`
+  crosses by value on Go, .NET, Java, Lua and PHP (Ruby and Node name it
+  unbridged: no struct-by-value there). Swift,
   R and Java's Panama FFM still have no generator and stay named
   exceptions in the matrix.
   The header also fixed its `bool` spelling to C `bool` (ABI version 3): the
