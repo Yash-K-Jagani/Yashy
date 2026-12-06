@@ -1,0 +1,19 @@
+// A field read on a call temporary: `handler(request).status` leaves the
+// response's owned strings live unless the temporary's references are
+// released after the read. The framework test binds responses to avoid
+// this shape; this program pins the direct read instead, under the leak
+// report.
+
+import http;
+
+fn handler(Request request) -> Response {
+    return response(200, "hello");
+}
+
+fn main() {
+    const request = Request {
+        method: "GET", target: "/", version: "HTTP/1.1", headers: "", body: ""
+    };
+    print(handler(request).status);
+    print(handler(request).body);
+}

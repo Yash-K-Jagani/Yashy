@@ -195,6 +195,18 @@ pub unsafe fn net_set_timeout(Socket peer, int millis) -> Result[int, NetError] 
     return Ok(code);
 }
 
+/// Bound how long `net_accept` waits on this listener before answering
+/// `Err(Timeout)`. The same socket timeout the connected sockets use;
+/// on a listening socket it is the accept timeout on both operating
+/// systems, which is what a shutdown poll loop needs.
+pub unsafe fn net_set_accept_timeout(Listener listener, int millis) -> Result[int, NetError] {
+    const code = yashy_tcp_set_timeout(listener.fd, millis);
+    if code != 0 {
+        return Err(NetError.Failure);
+    }
+    return Ok(code);
+}
+
 pub unsafe fn net_close_listener(Listener listener) {
     yashy_tcp_close(listener.fd);
 }

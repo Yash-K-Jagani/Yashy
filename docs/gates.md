@@ -289,9 +289,9 @@ test. Four rows cannot be met from this checkout:
 | Row | Reason | Owner | Closes when |
 |---|---|---|---|
 | 500 from a handler panic | Yashy has no exceptions; `panic` ends the process, so a connection boundary cannot catch it | language owner | a catchable handler fault exists without adding exceptions to the language |
-| Configurable slowloris caps | `server.ya` has named defaults (10 s header, 30 s idle, 10 MiB body, 128 workers) but they are not per-server arguments, and the header-count/per-connection-request caps are absent | HTTP package maintainer | a `ServerConfig` value threads all of them into `serve`, and a trickle fixture pins the deadline |
-| Graceful shutdown with two signals | no signal API in the stdlib or runtime | runtime owner | a signal registration verb exists and `serve` drains in-flight requests under a deadline |
-| Field read off a call temporary | `handler(request).status` leaves the response's strings live; binding the response first does not. The framework test binds responses to avoid it | codegen owner | a leak test pins a field read on a call result and the temporary's owned references are released |
+| Configurable slowloris caps | **closed 2026-12-06.** `server.ServerConfig` threads header deadline, idle timeout, header/body caps, worker count and per-connection request cap into `serve_with`; the trickle and oversized-head fixtures pin both refusals (`--test http_framework`'s slowloris test) | — | — |
+| Graceful shutdown with two signals | **closed 2026-12-06.** `serve_with` installs the `signal` handlers, polls `signal.requested()` between accepts on a short listener timeout (`net_set_accept_timeout`), then stops accepting, joins the workers and answers the accepted count; the slowloris test drives SIGTERM on Unix and asserts the graceful `served N` exit. The lifecycle drain contract (`lifecycle.ya`) is the in-flight side of the same shutdown | — | — |
+| Field read off a call temporary | **closed 2026-12-06.** `handler(request).status` now releases the temporary's owned references after the read; `packages/http/tests/temporary_field.ya` pins it under the leak report (0 live allocations) | — | — |
 
 **Dated exception (2026-12-05): the framework harness on macOS arm64.** The
 first macOS run that reached the tests after `c8fcc50` (run 47481110520) built

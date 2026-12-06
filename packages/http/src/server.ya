@@ -5,18 +5,50 @@
 // top-level function value; it runs on the connection thread, so a slow
 // handler occupies one worker, not the accept loop.
 //
-// A request header may take ten seconds in total and an idle keep-alive
-// connection thirty seconds. Both limits are enforced by a receive timeout
-// on the socket, renewed before every read, plus the wall-clock deadline
-// while the header is incomplete. A body larger than 10 MiB is a `413` and
-// the connection is closed; errors are responses, not panics.
+// Every bound is a `ServerConfig` argument (see `server_defaults`):
+// the header deadline is a wall-clock total for one request head, the
+// idle timeout is renewed before every read on a keep-alive connection,
+// and the header/body caps refuse work while its bytes are still
+// arriving. A body larger than the cap is a `413` and the connection is
+// closed; errors are responses, not panics.
+//
+// `serve_with` installs the signal handlers and polls them between
+// accepts (the listener carries a short accept timeout for exactly
+// this): on SIGINT/SIGTERM it stops accepting, joins the workers, and
+// answers the accepted count. `serve` is `serve_with` at the defaults.
 
 import http;
 
 import net;
 
-// The constants in this module are the ten-second header deadline, the
-// thirty-second idle timeout, and the 128-worker cap.
+import signal;
+
+/// The bounds of one server: every cap is an argument, never a hidden
+/// constant. A non-positive deadline or cap means "no bound" for that
+/// knob, except `max_workers`, where non-positive means the default
+/// 128. `max_requests_per_connection` of 0 is unlimited.
+pub struct ServerConfig {
+    pub header_deadline_ms: int,
+    pub idle_timeout_ms: int,
+    pub max_header_bytes: int,
+    pub max_body_bytes: int,
+    pub max_workers: int,
+    pub max_requests_per_connection: int,
+}
+
+/// The historical defaults: a ten-second header deadline, a
+/// thirty-second idle timeout, 64 KiB of headers, 10 MiB of body,
+/// 128 workers, unlimited requests per connection.
+pub fn server_defaults() -> ServerConfig {
+    return ServerConfig {
+        header_deadline_ms: 10000,
+        idle_timeout_ms: 30000,
+        max_header_bytes: 65536,
+        max_body_bytes: 10485760,
+        max_workers: 128,
+        max_requests_per_connection: 0,
+    };
+}
 
 struct Buffered {
     request: Request,
@@ -71,16 +103,21 @@ fn empty_buffer(int status) -> Buffered {
     };
 }
 
-fn wait_for_head(Socket peer, string pending, int started) -> Result[string, HttpError] {
+fn wait_for_head(
+    Socket peer,
+    string pending,
+    int started,
+    ServerConfig config,
+) -> Result[string, HttpError] {
     let pending = pending;
     while header_end(pending) < 0 {
-        if pending.len() > 65536 {
+        if config.max_header_bytes > 0 && pending.len() > config.max_header_bytes {
             return Err(HttpError.Failure);
         }
         const chunk = server_read_or(peer)?;
         if let Some(text) = chunk {
             pending = pending + text;
-            if now() - started > 10000 {
+            if config.header_deadline_ms > 0 && now() - started > config.header_deadline_ms {
                 return Err(HttpError.Failure);
             }
         } else {
@@ -90,7 +127,12 @@ fn wait_for_head(Socket peer, string pending, int started) -> Result[string, Htt
     return Ok(pending);
 }
 
-fn wait_for_body(Socket peer, string pending, int needed) -> Result[string, HttpError] {
+fn wait_for_body(
+    Socket peer,
+    string pending,
+    int needed,
+    ServerConfig config,
+) -> Result[string, HttpError] {
     let pending = pending;
     while pending.len() < needed {
         const chunk = server_read_or(peer)?;
@@ -99,16 +141,36 @@ fn wait_for_body(Socket peer, string pending, int needed) -> Result[string, Http
         } else {
             return Err(HttpError.Failure);
         }
-        if pending.len() > 65536 + 10485760 {
+        if pending.len() > pending_bound(config) {
             return Err(HttpError.Failure);
         }
     }
     return Ok(pending);
 }
 
-fn read_request(Socket peer, string pending, int started) -> Result[Buffered, HttpError] {
+/// The pending-buffer bound for one request: header allowance plus body
+/// allowance plus slack, with the historical constants behind any
+/// non-positive cap.
+fn pending_bound(ServerConfig config) -> int {
+    let header_allowance = 65536;
+    if config.max_header_bytes > 0 {
+        header_allowance = config.max_header_bytes;
+    }
+    let body_allowance = 10485760;
+    if config.max_body_bytes > 0 {
+        body_allowance = config.max_body_bytes;
+    }
+    return header_allowance + body_allowance + 65536;
+}
+
+fn read_request(
+    Socket peer,
+    string pending,
+    int started,
+    ServerConfig config,
+) -> Result[Buffered, HttpError] {
     let pending = pending;
-    let ready = wait_for_head(peer, pending, started)?;
+    let ready = wait_for_head(peer, pending, started, config)?;
     pending = ready;
     const boundary = header_end(pending);
     const head = pending.slice(0, boundary);
@@ -132,8 +194,12 @@ fn read_request(Socket peer, string pending, int started) -> Result[Buffered, Ht
             return Ok(empty_buffer(400));
         }
         if !decoded.complete {
-            const more = wait_for_body(peer, pending, boundary + 10485760)?;
-            return read_request(peer, more, started);
+            let wanted = boundary + 10485760;
+            if config.max_body_bytes > 0 {
+                wanted = boundary + config.max_body_bytes;
+            }
+            const more = wait_for_body(peer, pending, wanted, config)?;
+            return read_request(peer, more, started, config);
         }
         const head_body = head + rest.slice(0, decoded.consumed);
         const request = parse_request(head_body)?;
@@ -156,7 +222,10 @@ fn read_request(Socket peer, string pending, int started) -> Result[Buffered, Ht
     if count > 10485760 {
         return Ok(empty_buffer(413));
     }
-    const body_ready = wait_for_body(peer, pending, boundary + count)?;
+    if config.max_body_bytes > 0 && count > config.max_body_bytes {
+        return Ok(empty_buffer(413));
+    }
+    const body_ready = wait_for_body(peer, pending, boundary + count, config)?;
     const request = parse_request(body_ready.slice(0, boundary + count))?;
     return Ok(Buffered {
         request: request,
@@ -184,13 +253,18 @@ fn failure_response(int status) -> Response {
     return response(status, "");
 }
 
-unsafe fn connection(Socket peer, fn (Request) -> Response handler) {
+unsafe fn connection(
+    Socket peer,
+    fn (Request) -> Response handler,
+    ServerConfig config,
+) {
     server_set_timeout_or(peer, 1000);
     let pending = "";
     let active = true;
+    let served = 0;
     while active {
         const started = now();
-        const found_buffer = read_request(peer, pending, started);
+        const found_buffer = read_request(peer, pending, started, config);
         if let Ok(found) = found_buffer {
             if found.status != 0 {
                 const text = serialize_response(failure_response(found.status), false);
@@ -215,8 +289,17 @@ unsafe fn connection(Socket peer, fn (Request) -> Response handler) {
                 break;
             }
             pending = found.pending;
-            server_set_timeout_or(peer, 30000);
+            served = served + 1;
+            let idle = 30000;
+            if config.idle_timeout_ms > 0 {
+                idle = config.idle_timeout_ms;
+            }
+            server_set_timeout_or(peer, idle);
             if !keep {
+                break;
+            }
+            if config.max_requests_per_connection > 0
+                && served >= config.max_requests_per_connection {
                 break;
             }
         } else {
@@ -227,6 +310,32 @@ unsafe fn connection(Socket peer, fn (Request) -> Response handler) {
 }
 
 pub unsafe fn serve(string addr, fn (Request) -> Response handler) -> Result[int, HttpError] {
+    return serve_with(addr, handler, server_defaults());
+}
+
+/// One accept attempt: `Ok(Some)` accepted, `Ok(None)` timed out (poll
+/// again), `Err` a real failure.
+fn accept_poll(Listener listener) -> Result[Option[Socket], HttpError] {
+    const peer = net_accept(listener);
+    if let Ok(socket) = peer {
+        return Ok(Some(socket));
+    }
+    if let Err(NetError.Timeout) = peer {
+        const Option[Socket] none = None;
+        return Ok(none);
+    }
+    return Err(HttpError.Failure);
+}
+
+/// Serve until SIGINT/SIGTERM, then stop accepting, join the workers,
+/// and answer how many connections were accepted. The accept loop polls
+/// the signal flag on a short listener timeout; a timeout is not an
+/// error, it is the poll.
+pub unsafe fn serve_with(
+    string addr,
+    fn (Request) -> Response handler,
+    ServerConfig config,
+) -> Result[int, HttpError] {
     const colon = addr.index_of(":");
     const at = switch colon {
         case Some(found) {
@@ -253,23 +362,44 @@ pub unsafe fn serve(string addr, fn (Request) -> Response handler) -> Result[int
     if host.is_empty() || port <= 0 || port > 65535 {
         return Err(HttpError.Failure);
     }
+    signal.install();
     const listener = server_listen_or(host, port)?;
+    net_set_accept_timeout(listener, 200);
+    let workers = 128;
+    if config.max_workers > 0 {
+        workers = config.max_workers;
+    }
     let handles = []int {};
     let count = 0;
     let accepted = 0;
-    while true {
-        if count == 128 {
+    let accepting = true;
+    while accepting {
+        if signal.requested() {
+            accepting = false;
+        } else if count == workers {
             for handle in handles {
                 thread_join(handle);
             }
             handles.clear();
             count = 0;
+        } else {
+            const peer = accept_poll(listener);
+            if let Ok(maybe) = peer {
+                if let Some(socket) = maybe {
+                    count = count + 1;
+                    accepted = accepted + 1;
+                    handles.push(thread_spawn(connection, socket, handler, config));
+                }
+            } else {
+                accepting = false;
+            }
         }
-        const peer = server_accept_or(listener)?;
-        count = count + 1;
-        accepted = accepted + 1;
-        handles.push(thread_spawn(connection, peer, handler));
+    }
+    net_close_listener(listener);
+    for handle in handles {
+        thread_join(handle);
     }
     handles.free();
-    return Err(HttpError.Failure);
+    return Ok(accepted);
 }
+

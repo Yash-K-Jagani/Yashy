@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::process::Command;
 
 #[test]
@@ -76,4 +78,220 @@ fn http_framework_program_runs_without_leaks() {
         "the framework test leaked:\n{}",
         String::from_utf8_lossy(&run.stderr)
     );
+}
+
+
+/// Build and run one `packages/http/tests/<program>.ya` in its own work
+/// directory, requiring the exact stdout and a zero leak report.
+fn run_http_program(name: &str, program: &str, expected: &str) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let paths = common::search_path(&[
+        root.join("crates/yashy-stdlib/yashy"),
+        root.join("packages/net/src"),
+        root.join("packages/http/src"),
+    ]);
+    let dir = common::work_dir(name);
+    let binary = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let build = Command::new(common::yashyc())
+        .arg("build")
+        .arg(root.join("packages/http/tests").join(program))
+        .arg("-o")
+        .arg(&binary)
+        .env("YASHY_PATH", &paths)
+        .current_dir(&root)
+        .output()
+        .expect("the compiler must run");
+    assert!(
+        build.status.success(),
+        "building {program} failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&binary)
+        .env("YASHY_LEAK_REPORT", "1")
+        .current_dir(&dir)
+        .output()
+        .expect("the program must run");
+    assert!(
+        run.status.success(),
+        "{program} exited with {:?}:\n{}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        expected,
+        "unexpected output from {program}"
+    );
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("yashy: leak report: 0 live allocations"),
+        "{program} leaked:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn a_field_read_on_a_call_temporary_releases_its_strings() {
+    run_http_program(
+        "http-temporary-field",
+        "temporary_field.ya",
+        "200\nhello\n",
+    );
+}
+
+/// Read until EOF or the stream's own timeout; returns what arrived.
+fn read_to_close(stream: &mut TcpStream) -> Vec<u8> {
+    let mut got = Vec::new();
+    let mut buffer = [0u8; 1024];
+    loop {
+        match stream.read(&mut buffer) {
+            Ok(0) | Err(_) => return got,
+            Ok(size) => {
+                got.extend_from_slice(&buffer[..size]);
+                if got.len() > 65536 {
+                    return got;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn slowloris_deadline_and_header_cap_close_the_connection() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let paths = common::search_path(&[
+        root.join("crates/yashy-stdlib/yashy"),
+        root.join("packages/net/src"),
+        root.join("packages/http/src"),
+    ]);
+    let dir = common::work_dir("http-slowloris");
+    let binary = dir.join(format!("slowloris{}", std::env::consts::EXE_SUFFIX));
+    let build = Command::new(common::yashyc())
+        .arg("build")
+        .arg(root.join("packages/http/tests/slowloris_server.ya"))
+        .arg("-o")
+        .arg(&binary)
+        .env("YASHY_PATH", &paths)
+        .current_dir(&root)
+        .output()
+        .expect("the compiler must run");
+    assert!(
+        build.status.success(),
+        "building the slowloris server failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a free port");
+    let port = listener.local_addr().expect("fixture address").port();
+    drop(listener);
+    let mut child = Command::new(&binary)
+        .arg(port.to_string())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("the slowloris server must start");
+    let pid = child.id();
+
+    // A healthy request is answered (the server is up and routing).
+    {
+        let mut stream =
+            TcpStream::connect(("127.0.0.1", port)).expect("connect to the server");
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("read timeout");
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .expect("write request");
+        let got = read_to_close(&mut stream);
+        assert!(
+            String::from_utf8_lossy(&got).contains("200"),
+            "a complete request is answered: {}",
+            String::from_utf8_lossy(&got)
+        );
+    }
+
+    // A trickled head is refused by the header deadline (300 ms), not by
+    // the byte cap: the server closes the connection well before a
+    // patient client would finish the headers.
+    {
+        let mut stream =
+            TcpStream::connect(("127.0.0.1", port)).expect("connect to the server");
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("read timeout");
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n")
+            .expect("write partial head");
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        let _ = stream.write_all(b"X-Trickle: still-here\r\n");
+        let started = std::time::Instant::now();
+        let got = read_to_close(&mut stream);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "the deadline closes a trickled head promptly"
+        );
+        assert!(
+            !String::from_utf8_lossy(&got).contains("200"),
+            "a trickled head is never answered: {}",
+            String::from_utf8_lossy(&got)
+        );
+    }
+
+    // An oversized head is refused by the byte cap long before any
+    // deadline: 8 KiB of header against a 4 KiB cap, no final CRLFCRLF.
+    {
+        let mut stream =
+            TcpStream::connect(("127.0.0.1", port)).expect("connect to the server");
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("read timeout");
+        let mut head = b"GET / HTTP/1.1\r\nX-Pad: ".to_vec();
+        head.extend(std::iter::repeat(b'a').take(8192));
+        stream.write_all(&head).expect("write oversized head");
+        let started = std::time::Instant::now();
+        let got = read_to_close(&mut stream);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "the header cap closes an oversized head promptly"
+        );
+        assert!(
+            !String::from_utf8_lossy(&got).contains("200"),
+            "an oversized head is never answered: {}",
+            String::from_utf8_lossy(&got)
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        // SIGTERM stops the accept loop: the process exits on its own and
+        // reports how many connections it accepted.
+        let killed = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        assert!(killed, "kill(1) must deliver SIGTERM");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match child.try_wait().expect("wait for the server") {
+                Some(_) => break,
+                None if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                None => {
+                    let _ = child.kill();
+                    panic!("the server did not stop on SIGTERM");
+                }
+            }
+        }
+        let output = child.wait_with_output().expect("server output");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("served "),
+            "graceful shutdown reports the accepted count: {stdout}"
+        );
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
