@@ -376,10 +376,13 @@ six modules (`--test db_interface`, `--test db_codes`, `--test sqlite`).
 | Query and codecs | `cargo test -p yashy-driver --test db_codes` | three filters, IN, ORDER BY, LIMIT, injection corpus, versioned round-trips, checksummed migrations, bounded pool, zero leaks |
 | Shop example | `cargo test -p yashy-driver --test examples` + the shop smoke | migration, create/list/delete and JSON, zero leaks |
 
-**Dated exception (2026-11-24): tutorial chapter for the shop example.** The
-example ships with source comments and a README; the executable tutorial
-chapter and the `docs/packages.md` link are not written. Owner: docs owner.
-Closes when a chapter builds the same program and `docs/tutorial/run.sh` passes.
+**Dated exception (2026-11-24): tutorial chapter for the shop example —
+closed 2026-12-06.** `docs/tutorial/20-shop.md` walks the shop's four
+moving parts (checksummed migration ledger, pool counts, routing table,
+and the `db.migrate` task) with runnable standard-library miniatures of
+each, and `docs/packages.md` links it from a new worked-example section.
+The chapter's blocks are executed by `--test tutorial` like every other
+chapter's.
 
 **Dated exception (2026-11-24): 50-client shop load.** The shop example and a
 single-worker load program are committed; the smoke reports zero leaks and one

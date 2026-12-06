@@ -233,6 +233,15 @@ publishing test
 published 6 package(s) into registry
 ```
 
+## Worked example: the shop
+
+[`examples/shop`](../examples/shop) is the end-to-end program this
+repository builds its claims on: an HTTP service over SQLite, with
+checksummed migrations applied by `yashyc task db.migrate` and a bounded
+connection pool from the `db` package. [Tutorial chapter 20](tutorial/20-shop.md)
+walks its moving parts — migration ledger, pool counts, routing table —
+with runnable miniatures of each.
+
 ## What the prototype does not do
 
 - There is no version solver. Every dependency is an exact pin.
