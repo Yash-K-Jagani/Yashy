@@ -25,10 +25,30 @@ extern const char *yashy_str_ptr(const yashy_str *s);
 
 #define YASHY_SQLITE_MAX_DB 64
 #define YASHY_SQLITE_MAX_STMT 256
+#define YASHY_SQLITE_CACHE_MAX 64
 
 static sqlite3 *yashy_dbs[YASHY_SQLITE_MAX_DB];
 static sqlite3_stmt *yashy_stmts[YASHY_SQLITE_MAX_STMT];
 static char yashy_sqlite_message[1024];
+
+/* Per-connection prepared-statement cache, keyed by (db handle, SQL text).
+ * Compiling SQL is the expensive part; re-binding a reset statement is
+ * not. Entries are evicted FIFO when the table fills and on close. */
+typedef struct {
+    int db;
+    char *sql;
+    long long stmt_id;
+} yashy_stmt_cache_entry;
+
+static yashy_stmt_cache_entry yashy_stmt_cache[YASHY_SQLITE_CACHE_MAX];
+static int yashy_stmt_cache_next = 0;
+
+static char *yashy_sqlite_dup(const char *text) {
+    size_t n = strlen(text) + 1;
+    char *copy = (char *)malloc(n);
+    if (copy != NULL) memcpy(copy, text, n);
+    return copy;
+}
 
 static yashy_str *yashy_sqlite_string(const char *text, long long len) {
     if (text == NULL) return yashy_str_from_bytes((const uint8_t *)"", 0);
@@ -72,9 +92,21 @@ void yashy_sqlite_close(long long handle) {
     if (handle <= 0 || handle >= YASHY_SQLITE_MAX_DB) return;
     sqlite3 *db = yashy_dbs[handle];
     if (db == NULL) return;
-    for (int i = 1; i < YASHY_SQLITE_MAX_STMT; i++) {
-        /* Statements are finalized by the caller; close still runs after them. */
-        (void)i;
+    /* Cached statements belong to this connection: finalize and forget
+     * them before the handle goes away, so a reused handle number can
+     * never inherit a dead statement. */
+    for (int i = 0; i < YASHY_SQLITE_CACHE_MAX; i++) {
+        if (yashy_stmt_cache[i].db == (int)handle) {
+            long long stmt_id = yashy_stmt_cache[i].stmt_id;
+            if (stmt_id > 0 && stmt_id < YASHY_SQLITE_MAX_STMT) {
+                if (yashy_stmts[stmt_id] != NULL) sqlite3_finalize(yashy_stmts[stmt_id]);
+                yashy_stmts[stmt_id] = NULL;
+            }
+            free(yashy_stmt_cache[i].sql);
+            yashy_stmt_cache[i].db = 0;
+            yashy_stmt_cache[i].sql = NULL;
+            yashy_stmt_cache[i].stmt_id = 0;
+        }
     }
     sqlite3_close(db);
     yashy_dbs[handle] = NULL;
@@ -98,17 +130,12 @@ int yashy_sqlite_exec(long long handle, const yashy_str *sql) {
     return 0;
 }
 
-/* Prepare a parameterised statement. Returns 0 on failure. */
-long long yashy_sqlite_prepare(long long handle, const yashy_str *sql) {
-    if (handle <= 0 || handle >= YASHY_SQLITE_MAX_DB || yashy_dbs[handle] == NULL) {
-        strcpy(yashy_sqlite_message, "invalid database handle");
-        return 0;
-    }
+/* Prepare SQL text into a free statement slot. Returns the slot id or 0. */
+static long long yashy_sqlite_prepare_text(sqlite3 *db, const char *text) {
     sqlite3_stmt *stmt = NULL;
-    const char *text = sql == NULL ? "" : yashy_str_ptr(sql);
-    int rc = sqlite3_prepare_v2(yashy_dbs[handle], text, -1, &stmt, NULL);
+    int rc = sqlite3_prepare_v2(db, text, -1, &stmt, NULL);
     if (rc != SQLITE_OK) {
-        yashy_sqlite_note(yashy_dbs[handle], rc);
+        yashy_sqlite_note(db, rc);
         return 0;
     }
     for (int i = 1; i < YASHY_SQLITE_MAX_STMT; i++) {
@@ -121,6 +148,73 @@ long long yashy_sqlite_prepare(long long handle, const yashy_str *sql) {
     sqlite3_finalize(stmt);
     strcpy(yashy_sqlite_message, "statement table full");
     return 0;
+}
+
+/* Prepare a parameterised statement. Returns 0 on failure. */
+long long yashy_sqlite_prepare(long long handle, const yashy_str *sql) {
+    if (handle <= 0 || handle >= YASHY_SQLITE_MAX_DB || yashy_dbs[handle] == NULL) {
+        strcpy(yashy_sqlite_message, "invalid database handle");
+        return 0;
+    }
+    const char *text = sql == NULL ? "" : yashy_str_ptr(sql);
+    return yashy_sqlite_prepare_text(yashy_dbs[handle], text);
+}
+
+/* Prepare through the per-connection cache: the same SQL on the same
+ * connection answers the same (reset) statement. Returns 0 on failure. */
+long long yashy_sqlite_prepare_cached(long long handle, const yashy_str *sql) {
+    if (handle <= 0 || handle >= YASHY_SQLITE_MAX_DB || yashy_dbs[handle] == NULL) {
+        strcpy(yashy_sqlite_message, "invalid database handle");
+        return 0;
+    }
+    const char *text = sql == NULL ? "" : yashy_str_ptr(sql);
+    for (int i = 0; i < YASHY_SQLITE_CACHE_MAX; i++) {
+        yashy_stmt_cache_entry *entry = &yashy_stmt_cache[i];
+        if (entry->db == (int)handle && entry->sql != NULL &&
+            strcmp(entry->sql, text) == 0) {
+            long long stmt_id = entry->stmt_id;
+            if (stmt_id > 0 && stmt_id < YASHY_SQLITE_MAX_STMT &&
+                yashy_stmts[stmt_id] != NULL) {
+                sqlite3_reset(yashy_stmts[stmt_id]);
+                sqlite3_clear_bindings(yashy_stmts[stmt_id]);
+                yashy_sqlite_message[0] = '\0';
+                return stmt_id;
+            }
+            entry->db = 0;
+            free(entry->sql);
+            entry->sql = NULL;
+            entry->stmt_id = 0;
+            break;
+        }
+    }
+    long long stmt_id = yashy_sqlite_prepare_text(yashy_dbs[handle], text);
+    if (stmt_id == 0) return 0;
+    int slot = yashy_stmt_cache_next;
+    yashy_stmt_cache_next = (yashy_stmt_cache_next + 1) % YASHY_SQLITE_CACHE_MAX;
+    yashy_stmt_cache_entry *entry = &yashy_stmt_cache[slot];
+    if (entry->stmt_id > 0 && entry->stmt_id < YASHY_SQLITE_MAX_STMT &&
+        yashy_stmts[entry->stmt_id] != NULL) {
+        sqlite3_finalize(yashy_stmts[entry->stmt_id]);
+        yashy_stmts[entry->stmt_id] = NULL;
+    }
+    free(entry->sql);
+    entry->sql = yashy_sqlite_dup(text);
+    if (entry->sql == NULL) {
+        strcpy(yashy_sqlite_message, "out of memory caching statement");
+        return stmt_id;
+    }
+    entry->db = (int)handle;
+    entry->stmt_id = stmt_id;
+    return stmt_id;
+}
+
+/* Return a cached statement to the cache: reset and clear its bindings
+ * instead of finalizing it. Unknown ids are ignored. */
+void yashy_sqlite_release_cached(long long stmt_id) {
+    if (stmt_id <= 0 || stmt_id >= YASHY_SQLITE_MAX_STMT) return;
+    if (yashy_stmts[stmt_id] == NULL) return;
+    sqlite3_reset(yashy_stmts[stmt_id]);
+    sqlite3_clear_bindings(yashy_stmts[stmt_id]);
 }
 
 int yashy_sqlite_bind_text(long long stmt_id, int index, const yashy_str *value) {

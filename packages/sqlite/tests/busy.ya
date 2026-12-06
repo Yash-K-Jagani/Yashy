@@ -1,0 +1,34 @@
+// A file-backed database under lock contention: the second connection's
+// busy timeout is respected, and the write succeeds once the lock clears.
+
+import sqlite;
+
+fn main() {
+    const opened = sqlite.open("busy_fixture.db");
+    let int first = 0;
+    if let Ok(handle) = opened {
+        first = handle;
+    } else {
+        panic("sqlite: could not open the fixture database");
+    }
+    assert(sqlite.exec(first, "CREATE TABLE t (x INTEGER)").matches (Ok(_)));
+    assert(sqlite.exec(first, "BEGIN EXCLUSIVE").matches (Ok(_)));
+
+    const opened_second = sqlite.open("busy_fixture.db");
+    let int second = 0;
+    if let Ok(handle) = opened_second {
+        second = handle;
+    } else {
+        panic("sqlite: could not open the second connection");
+    }
+    sqlite.busy_timeout(second, 100);
+    const blocked = sqlite.exec(second, "INSERT INTO t VALUES (1)");
+    assert(blocked matches Err(_));
+
+    assert(sqlite.exec(first, "ROLLBACK").matches (Ok(_)));
+    assert(sqlite.exec(second, "INSERT INTO t VALUES (1)").matches (Ok(_)));
+
+    sqlite.close(second);
+    sqlite.close(first);
+    print("sqlite-busy-ok");
+}

@@ -416,9 +416,9 @@ and the in-memory CRUD matrix is green. Four rows remain owned:
 
 | Row | Reason | Owner | Closes when |
 |---|---|---|---|
-| File-backed and busy-timeout fixture | the harness uses `:memory:`; contention needs a second process holding a lock | db package maintainer | a file fixture opens two handles and the second respects the busy timeout |
-| Per-connection statement cache | each `prepare` compiles a fresh statement; no cache keyed by SQL exists | db package maintainer | the connection owns a bounded SQL→statement cache and a test reuses one prepared statement with different bindings |
-| WAL mode opt-in | no pragma API is exposed | db package maintainer | a documented `journal_mode` option selects WAL and a test verifies the mode |
+| File-backed and busy-timeout fixture | **closed 2026-12-06.** `packages/sqlite/tests/busy.ya` opens a file database on two connections, holds `BEGIN EXCLUSIVE` on the first, and pins the second's 100 ms busy timeout refusing the write, then succeeding after rollback | — | — |
+| Per-connection statement cache | **closed 2026-12-06.** The shim caches prepared statements per connection keyed by SQL (bounded, FIFO eviction, evicted on close); `prepare_cached` answers the reset statement and `finalize` returns it to the cache. `packages/sqlite/tests/cache.ya` pins reuse by statement id | — | — |
+| WAL mode opt-in | **closed 2026-12-06.** `journal_mode(db, mode)` whitelists the mode and answers what SQLite reports; `packages/sqlite/tests/wal.ya` pins `wal` persisting across a reopen | — | — |
 | Shared `db.Value` results | **closed 2026-12-06.** sqlite maps its column tags into `db.value.Value` (`column_value`) and builds the shared `db.row.Row` (`row`), with `column_name`/`column_double` shim entries; `packages/sqlite/tests/values.ya` pins int/float/text/blob/null through `--test sqlite` | — | — |
 
 **Dated exception (2026-11-24): PostgreSQL and MySQL (Task 3).** Neither host

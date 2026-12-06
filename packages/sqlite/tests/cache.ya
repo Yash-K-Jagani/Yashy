@@ -1,0 +1,46 @@
+// The per-connection statement cache: the same SQL answers the same
+// statement, reset with its bindings cleared, and `finalize` on a cached
+// statement returns it to the cache instead of destroying it.
+
+import sqlite;
+
+fn main() {
+    const opened = sqlite.open(":memory:");
+    let int db = 0;
+    if let Ok(handle) = opened {
+        db = handle;
+    } else {
+        panic("sqlite: could not open the in-memory database");
+    }
+    assert(sqlite.exec(db, "CREATE TABLE t (x INTEGER)").matches (Ok(_)));
+
+    const first = sqlite.prepare_cached(db, "INSERT INTO t VALUES (?)");
+    if let Ok(stmt) = first {
+        assert(sqlite.bind_int(stmt, 1, 10).matches (Ok(_)));
+        assert(sqlite.step(stmt) matches Ok(_));
+        sqlite.finalize(stmt);
+
+        const second = sqlite.prepare_cached(db, "INSERT INTO t VALUES (?)");
+        if let Ok(again) = second {
+            assert(sqlite.statement_id(again) == sqlite.statement_id(stmt));
+            assert(sqlite.bind_int(again, 1, 20).matches (Ok(_)));
+            assert(sqlite.step(again) matches Ok(_));
+            sqlite.finalize(again);
+        } else {
+            panic("sqlite: cached prepare refused");
+        }
+    } else {
+        panic("sqlite: could not prepare the insert");
+    }
+
+    const count = sqlite.prepare(db, "SELECT COUNT(*) FROM t");
+    if let Ok(stmt) = count {
+        assert(sqlite.step(stmt) matches Ok(true));
+        assert(sqlite.column_int(stmt, 0) == 2);
+        sqlite.finalize(stmt);
+    } else {
+        panic("sqlite: could not prepare the count");
+    }
+    sqlite.close(db);
+    print("sqlite-cache-ok");
+}

@@ -1,0 +1,39 @@
+// WAL journal mode: opt in on a file database, read the mode SQLite
+// reports back, and see it persist across a reopen. Unknown modes are
+// refused by the whitelist, never spliced into the pragma.
+
+import sqlite;
+
+fn main() {
+    const opened = sqlite.open("wal_fixture.db");
+    let int db = 0;
+    if let Ok(handle) = opened {
+        db = handle;
+    } else {
+        panic("sqlite: could not open the fixture database");
+    }
+    const applied = sqlite.journal_mode(db, "wal");
+    if let Ok(mode) = applied {
+        assert(mode == "wal");
+    } else {
+        panic("sqlite: wal mode was refused");
+    }
+    assert(sqlite.journal_mode(db, "bogus") matches Err(_));
+    sqlite.close(db);
+
+    const reopened = sqlite.open("wal_fixture.db");
+    if let Ok(again) = reopened {
+        const prepared = sqlite.prepare(again, "PRAGMA journal_mode");
+        if let Ok(stmt) = prepared {
+            assert(sqlite.step(stmt) matches Ok(true));
+            assert(sqlite.column_text(stmt, 0) == "wal");
+            sqlite.finalize(stmt);
+        } else {
+            panic("sqlite: could not prepare the pragma");
+        }
+        sqlite.close(again);
+    } else {
+        panic("sqlite: could not reopen the fixture database");
+    }
+    print("sqlite-wal-ok");
+}

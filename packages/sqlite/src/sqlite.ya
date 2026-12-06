@@ -17,6 +17,8 @@ extern "C" link "../native/yashy_sqlite_shim.c" {
     unsafe fn c_close(int db) link_name "yashy_sqlite_close";
     unsafe fn c_exec(int db, string sql) -> int link_name "yashy_sqlite_exec";
     unsafe fn c_prepare(int db, string sql) -> int link_name "yashy_sqlite_prepare";
+    unsafe fn c_prepare_cached(int db, string sql) -> int link_name "yashy_sqlite_prepare_cached";
+    unsafe fn c_release_cached(int stmt) link_name "yashy_sqlite_release_cached";
     unsafe fn c_bind_text(int stmt, int index, string value) -> int link_name "yashy_sqlite_bind_text";
     unsafe fn c_bind_int(int stmt, int index, int value) -> int link_name "yashy_sqlite_bind_int";
     unsafe fn c_bind_null(int stmt, int index) -> int link_name "yashy_sqlite_bind_null";
@@ -75,10 +77,13 @@ pub fn busy_timeout(int db, int millis) {
 }
 
 /// A prepared statement: the SQL is compiled once and bound parameters are
-/// values, never text spliced into the statement.
+/// values, never text spliced into the statement. `cached` marks a
+/// statement the per-connection cache owns; `finalize` then resets it for
+/// reuse instead of destroying it.
 pub struct Statement {
     id: int,
     db: int,
+    cached: bool,
 }
 
 /// Prepare a statement.
@@ -88,9 +93,29 @@ pub fn prepare(int db, string sql) -> Result[Statement, string] {
         return Err(c_error_message());
     }
     return Ok(Statement {
-        id: id, db: db
+        id: id, db: db, cached: false
     }
     );
+}
+
+/// Prepare through the per-connection statement cache: the same SQL on
+/// the same connection answers the same statement, reset with its
+/// bindings cleared, instead of recompiling. The cache is bounded
+/// (64 entries, evicted oldest-first) and dies with the connection.
+pub fn prepare_cached(int db, string sql) -> Result[Statement, string] {
+    const int id = c_prepare_cached(db, sql);
+    if id == 0 {
+        return Err(c_error_message());
+    }
+    return Ok(Statement {
+        id: id, db: db, cached: true
+    }
+    );
+}
+
+/// The statement's handle id, for diagnostics and cache tests.
+pub fn statement_id(Statement statement) -> int {
+    return statement.id;
 }
 
 /// Bind a text parameter, one-based like SQLite.
@@ -221,9 +246,43 @@ pub fn row(Statement statement) -> row.Row {
     return row.make_row(names, kinds, numbers, reals, texts, flags);
 }
 
-/// Finalize a statement, releasing its prepared state.
+/// Finalize a statement, releasing its prepared state. A cached
+/// statement is reset and returned to the cache instead.
 pub fn finalize(Statement statement) {
-    c_finalize(statement.id);
+    if statement.cached {
+        c_release_cached(statement.id);
+    } else {
+        c_finalize(statement.id);
+    }
+}
+
+/// Set the journal mode (`delete`, `truncate`, `persist`, `memory`,
+/// `wal` or `off`) and answer the mode SQLite reports back. The mode is
+/// whitelisted here, never spliced into SQL unchecked. WAL needs a
+/// file-backed database; on `:memory:` SQLite answers `memory`.
+pub fn journal_mode(int db, string mode) -> Result[string, string] {
+    if mode != "delete" && mode != "truncate" && mode != "persist"
+        && mode != "memory" && mode != "wal" && mode != "off" {
+        return Err("unknown journal mode: " + mode);
+    }
+    const prepared = prepare(db, "PRAGMA journal_mode = " + mode);
+    if let Ok(stmt) = prepared {
+        const stepped = step(stmt);
+        if let Ok(has_row) = stepped {
+            if has_row {
+                const applied = column_text(stmt, 0);
+                finalize(stmt);
+                return Ok(applied);
+            }
+        }
+        const failure = c_error_message();
+        finalize(stmt);
+        if failure != "" {
+            return Err(failure);
+        }
+        return Err("journal_mode pragma returned no row");
+    }
+    return Err(c_error_message());
 }
 
 /// The row id of the most recent insert on a connection.
