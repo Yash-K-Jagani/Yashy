@@ -1,0 +1,39 @@
+// A heap string assigned from a local into a struct field, the struct
+// returned inside a Result: the field must own its own reference, or the
+// local's scope-exit release frees the buffer the caller then reads.
+
+struct Reg {
+    pub first: string,
+    pub second: string,
+    pub count: int,
+}
+
+fn build_string() -> string {
+    let text = "";
+    let index = 0;
+    while index < 16 {
+        text = text + "0123abcd";
+        index = index + 1;
+    }
+    return text;
+}
+
+fn make() -> Result[Reg, string] {
+    let reg = Reg { first: "", second: "", count: 0 };
+    let owned = build_string();
+    reg.second = owned;
+    reg.first = build_string();
+    reg.count = 7;
+    return Ok(reg);
+}
+
+fn main() {
+    const answer = make();
+    if let Ok(reg) = answer {
+        print("first=${reg.first}");
+        print("second=${reg.second}");
+        print("count=${reg.count}");
+    } else {
+        print("err");
+    }
+}

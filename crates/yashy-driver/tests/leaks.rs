@@ -453,3 +453,22 @@ fn a_break_or_continue_from_a_nested_block_releases_the_loop_body() {
     );
     assert_no_leaks("loop_exit", &output);
 }
+
+#[test]
+fn a_string_assigned_into_a_field_outlives_its_local() {
+    // `field_assign_ownership.ya` assigns a local heap string into a struct
+    // field and returns the struct inside a Result. Before the store
+    // retained the value, the field aliased the local: the local's
+    // scope-exit release freed the buffer, the caller read freed memory
+    // (garbled first field, heap corruption at teardown). The exact
+    // stdout proves both fields survived the return.
+    let output = build_and_run("field_assign_ownership");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let block = "0123abcd".repeat(16);
+    assert_eq!(
+        stdout,
+        format!("first={block}\nsecond={block}\ncount=7\n"),
+        "both assigned strings must survive the return:\n{stdout}"
+    );
+    assert_no_leaks("field_assign_ownership", &output);
+}

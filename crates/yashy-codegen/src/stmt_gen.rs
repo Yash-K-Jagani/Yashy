@@ -249,6 +249,29 @@ fn close_local_scope(ctx: &mut FnCtx<'_>) {
     }
 }
 
+/// Prepare a stored value so the destination owns its references.
+///
+/// A store into a field or element the aggregate keeps must not alias a
+/// named local's reference: the local drops at scope exit and the field
+/// would dangle (the returned aggregate then reads freed memory). The
+/// rule mirrors slice push: an owned temporary transfers its reference
+/// (forgotten here so the store is its one owner), and anything else —
+/// a named local, a field read — is retained first so the destination
+/// owns a reference of its own. The overwritten destination value is
+/// deliberately not released, as before: releasing it would need proof
+/// the aggregate owned that reference, and leaking on overwrite is the
+/// chosen failure mode over freeing a reference we do not own.
+fn retain_for_store(ctx: &mut FnCtx<'_>, mut value: GenValue) -> GenValue {
+    if owns_string_refs(ctx, &value.ty) && !value.value.is_empty() {
+        if ctx.is_owned(&value.value) {
+            ctx.forget_owned(&value.value);
+        } else {
+            value.value = retain_payload(ctx, &value.value, &value.ty);
+        }
+    }
+    value
+}
+
 /// Replace the field named by `steps` inside the aggregate `base` of type
 /// `aggregate`, returning the new aggregate value.
 ///
@@ -618,7 +641,8 @@ pub fn gen_stmt(ctx: &mut FnCtx<'_>, stmt: &HirStmt) -> Flow {
             // representation rather than from a fixed `i64`.
             let ptr = gen_expr(ctx, base);
             let idx = gen_expr(ctx, index);
-            let val = gen_expr(ctx, value);
+            let generated = gen_expr(ctx, value);
+            let val = retain_for_store(ctx, generated);
             let element = match &ptr.ty {
                 TypeKind::Ptr(inner) => (**inner).clone(),
                 other => Type {
@@ -644,12 +668,16 @@ pub fn gen_stmt(ctx: &mut FnCtx<'_>, stmt: &HirStmt) -> Flow {
             // the way out of a nested chain), and store the result back. The
             // checker resolved `steps`, so no declaration is looked up twice.
             //
-            // Nothing is released or retained here, on purpose: a struct's field
-            // references are not tracked, and `P { name: s }` stores `s`'s
-            // pointer *without* a retain, so dropping the old field would drop a
-            // reference the aggregate may not own. That is a leak, which is the
-            // failure mode chosen wherever ownership cannot be proved.
+            // The stored value is retained (or its temporary reference
+            // transferred) so the field owns a reference of its own; the
+            // overwritten field value is not released, on purpose: a
+            // struct's field references are not tracked, so dropping the
+            // old field would drop a reference the aggregate may not own.
+            // That is a leak, which is the failure mode chosen wherever
+            // ownership cannot be proved — but it must not become a
+            // dangling field when the stored local drops.
             let value = gen_expr(ctx, value);
+            let value = retain_for_store(ctx, value);
             let slot = ctx.locals.get(root).cloned();
             let Some((slot, root_ty)) = slot else {
                 ctx.push(format!(
@@ -702,7 +730,8 @@ pub fn gen_stmt(ctx: &mut FnCtx<'_>, stmt: &HirStmt) -> Flow {
                 addr = next;
                 current = step.ty.clone();
             }
-            let val = gen_expr(ctx, value);
+            let generated = gen_expr(ctx, value);
+            let val = retain_for_store(ctx, generated);
             ctx.push(format!(
                 "store {} {}, ptr {addr}",
                 repr_type(&current.kind),
