@@ -239,7 +239,7 @@ follow-up, not claimed as complete.
 | Gate | Reason | Owner | Closes when |
 |---|---|---|---|
 | Independent crypto security review | No independent reviewer or signing workflow is available in this checkout; self-review is recorded in `packages/crypto/SECURITY.md` | release security reviewer | an external sign-off names the pinned versions and the shim |
-| Method spellings on raw slices (`xs.zip`, `xs.rev`) | The checker has no user-defined method resolution for slices; adding it changes method lookup for every type, so the free-function and cursor spellings stay the shipped surface | language owner | a slice receiver resolves to the existing cursor constructors without changing other receivers |
+| Method spellings on raw slices (`xs.zip`, `xs.rev`) | **closed 2026-12-06.** A slice receiver resolves to the `iter_adapters` cursor constructors (`rev_of`, `zip_of`, `enumerate_of`, `take_of`, `skip_of`, `chain_of`, and `chunks_of`/`windows_of` over the slice length), the same cursors `Vec`'s methods answer; `crates/yashy-driver/tests/programs/slice_cursors.ya` pins the spellings. Without the `collections`/`iter_adapters` import the diagnostic names the missing module. | language owner | — |
 | 10k-element set timing assertion | The typed `Set` uses an insertion-ordered linear-scan array, so an expected-constant-time assertion would be false today | collections owner | lookup moves to a hashed index while insertion order is preserved |
 
 ### Phase 6 (2026-11-15) — network and web
@@ -355,13 +355,17 @@ half. Every row has a date, owner and closing condition; none blocks the phase.
 ### Phase 7 — data persistence (the 2.0 plan)
 
 **Dated exception (2026-11-24): one-module `db` interface.** The plan asks for
-six modules (`conn`, `row`, `value`, `error`, `pool`, `tx`). Yashy does not
-resolve a qualified type name such as `row.Row` inside a generic argument, and
-a method cannot be called on a field access (`row.names.len()`), so a fake
-driver in another module cannot construct or read a row. The interface is one
-`packages/db/src/db.ya` module instead. Owner: language owner. Closes when
-cross-module qualified types in generic arguments and method calls on field
-accesses are supported; the six-file split is then mechanical.
+six modules (`conn`, `row`, `value`, `error`, `pool`, `tx`). The language
+reasons recorded then — a qualified type name such as `row.Row` inside a
+generic argument did not resolve, and a method could not be called on a field
+access (`row.names.len()`) — **closed 2026-12-06**: both spellings resolve
+through the importing file's module aliases (pinned by
+`crates/yashy-driver/tests/modules.rs::a_qualified_type_name_resolves_across_modules`
+and `crates/yashy-driver/tests/programs/field_receivers.ya`), with field
+privacy still enforced (`E0801`). What remains is the mechanical split of
+`packages/db/src/db.ya` into the six modules, then sqlite mapping its column
+tags into the shared `db.Value` (the SQLite row below). Owner: language owner
+with the db maintainer.
 
 | Gate | Command | Passes when |
 |---|---|---|
@@ -414,7 +418,7 @@ and the in-memory CRUD matrix is green. Four rows remain owned:
 | File-backed and busy-timeout fixture | the harness uses `:memory:`; contention needs a second process holding a lock | db package maintainer | a file fixture opens two handles and the second respects the busy timeout |
 | Per-connection statement cache | each `prepare` compiles a fresh statement; no cache keyed by SQL exists | db package maintainer | the connection owns a bounded SQL→statement cache and a test reuses one prepared statement with different bindings |
 | WAL mode opt-in | no pragma API is exposed | db package maintainer | a documented `journal_mode` option selects WAL and a test verifies the mode |
-| Shared `db.Value` results | the checker cannot resolve `db.Value` inside a generic argument from another module, and `Row` fields stay private across modules | language owner with the db maintainer | the qualified-type gap in the one-module exception closes, then sqlite maps its column tags into `db.Value` |
+| Shared `db.Value` results | the qualified-type gap closed 2026-12-06 (see the one-module row above); what remains is sqlite mapping its column tags into `db.Value`, which follows the six-module split | language owner with the db maintainer | the split lands, then sqlite maps its column tags into `db.Value` |
 
 **Dated exception (2026-11-24): PostgreSQL and MySQL (Task 3).** Neither host
 has libpq or MariaDB development headers, and the `link` convention cannot

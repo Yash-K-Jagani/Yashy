@@ -49,9 +49,7 @@ fn build(dir: &Path, entry: &Path, search: Option<&Path>) -> Output {
         Some(root) => command.env("YASHY_PATH", root),
         None => command.env_remove("YASHY_PATH"),
     };
-    command
-        .output()
-        .expect("the yashyc CLI must be runnable")
+    command.output().expect("the yashyc CLI must be runnable")
 }
 
 fn stderr_of(output: &Output) -> String {
@@ -85,7 +83,11 @@ fn run(path: &Path) -> Output {
 
 /// The `YASHY_PATH` separator on this platform.
 fn path_separator() -> &'static str {
-    if cfg!(windows) { ";" } else { ":" }
+    if cfg!(windows) {
+        ";"
+    } else {
+        ":"
+    }
 }
 
 #[test]
@@ -108,6 +110,66 @@ fn a_dotted_path_resolves_to_a_nested_file() {
 }
 
 #[test]
+fn a_qualified_type_name_resolves_across_modules() {
+    // `row.Row` in a signature, a generic argument and a construction, a
+    // generic scheme spelled qualified, an enum path, and a method on a
+    // field — the shapes the old one-module `db` interface could not write.
+    let dir = work_dir("qualified-types");
+    write(
+        &dir,
+        "row.ya",
+        "pub struct Row {\n    pub names: []string,\n}\n\n\
+         pub fn make([]string names) -> Row {\n    return Row { names: names };\n}\n\n\
+         pub struct Pair[T] {\n    pub first: T,\n}\n\n\
+         pub enum Color {\n    Red,\n    Blue,\n}\n",
+    );
+    write(
+        &dir,
+        "main.ya",
+        "import row;\n\n\
+         fn count(Result[row.Row, int] r) -> int {\n    return 1;\n}\n\n\
+         fn main() {\n    \
+         let []string names = []string { \"a\", \"b\" };\n    \
+         let row.Row r = row.make(names);\n    \
+         print(r.names.len());\n    \
+         print(count(Ok(r)));\n    \
+         let row.Pair[int] p = row.Pair { first: 3 };\n    \
+         print(p.first);\n    \
+         let row.Color c = row.Color.Red;\n    \
+         print(switch c {\n        case row.Color.Red { 1 }\n        case row.Color.Blue { 2 }\n    });\n\
+         }\n",
+    );
+
+    let output = build(&dir, &dir.join("main.ya"), None);
+    assert!(
+        output.status.success(),
+        "the build must succeed:\n{}",
+        stderr_of(&output)
+    );
+    let output = run(&exe(&dir));
+    assert!(output.status.success(), "{}", stderr_of(&output));
+    assert_eq!(stdout_of(&output), "2\n1\n3\n1\n");
+
+    // A qualifier this file never imported does not resolve, however real
+    // the bare type is.
+    write(
+        &dir,
+        "bad.ya",
+        "fn main() { let other.Row r = other_things(); }\n",
+    );
+    let output = build(&dir, &dir.join("bad.ya"), None);
+    assert!(
+        !output.status.success(),
+        "an unimported qualifier must fail"
+    );
+    assert!(
+        stderr_of(&output).contains("cannot find type `other.Row`"),
+        "{}",
+        stderr_of(&output)
+    );
+}
+
+#[test]
 fn a_module_directory_containing_mod_ot_is_found() {
     let dir = work_dir("mod-ot");
     write(
@@ -115,7 +177,11 @@ fn a_module_directory_containing_mod_ot_is_found() {
         "main.ya",
         "import pkg.nested;\nfn main() { print(three()); }\n",
     );
-    write(&dir, "pkg/nested/mod.ya", "pub fn three() -> int { return 3; }\n");
+    write(
+        &dir,
+        "pkg/nested/mod.ya",
+        "pub fn three() -> int { return 3; }\n",
+    );
 
     let output = build(&dir, &dir.join("main.ya"), None);
     assert!(
@@ -130,7 +196,11 @@ fn a_module_directory_containing_mod_ot_is_found() {
 fn a_module_search_prefers_the_flat_file_then_the_directory() {
     let dir = work_dir("resolve");
     write(&dir, "root/a/b.ya", "fn flat() -> int { return 1; }\n");
-    write(&dir, "root/a/c/mod.ya", "fn nested() -> int { return 2; }\n");
+    write(
+        &dir,
+        "root/a/c/mod.ya",
+        "fn nested() -> int { return 2; }\n",
+    );
     let roots = vec![dir.join("root")];
 
     assert_eq!(
@@ -165,11 +235,12 @@ fn a_missing_module_is_a_diagnostic_naming_every_root_tried() {
         .arg("-o")
         .arg(exe(&dir))
         .env("YASHY_PATH", &search);
-    let output = command
-        .output()
-        .expect("the yashyc CLI must be runnable");
+    let output = command.output().expect("the yashyc CLI must be runnable");
 
-    assert!(!output.status.success(), "a missing module must fail the build");
+    assert!(
+        !output.status.success(),
+        "a missing module must fail the build"
+    );
     let stderr = stderr_of(&output);
     assert!(
         stderr.contains("cannot find module `lib.nope`"),
@@ -193,7 +264,11 @@ fn a_missing_module_is_a_diagnostic_naming_every_root_tried() {
 fn an_import_cycle_is_reported_not_looped_on() {
     let dir = work_dir("cycle");
     write(&dir, "main.ya", "import a;\nfn main() { }\n");
-    write(&dir, "a.ya", "import b;\npub fn a() -> int { return b(); }\n");
+    write(
+        &dir,
+        "a.ya",
+        "import b;\npub fn a() -> int { return b(); }\n",
+    );
     write(&dir, "b.ya", "import a;\npub fn b() -> int { return 1; }\n");
 
     let output = build(&dir, &dir.join("main.ya"), None);
@@ -203,7 +278,10 @@ fn an_import_cycle_is_reported_not_looped_on() {
         stderr.contains("import cycle"),
         "the message must say it is a cycle:\n{stderr}"
     );
-    assert!(stderr.contains("E0802"), "the code must be present:\n{stderr}");
+    assert!(
+        stderr.contains("E0802"),
+        "the code must be present:\n{stderr}"
+    );
     assert!(
         stderr.contains("a.ya") && stderr.contains("b.ya"),
         "the cycle must name both modules:\n{stderr}"
@@ -217,7 +295,10 @@ fn a_self_import_is_a_cycle() {
     write(&dir, "a.ya", "import a;\npub fn a() -> int { return 1; }\n");
 
     let output = build(&dir, &dir.join("main.ya"), None);
-    assert!(!output.status.success(), "a self-import must fail the build");
+    assert!(
+        !output.status.success(),
+        "a self-import must fail the build"
+    );
     let stderr = stderr_of(&output);
     assert!(stderr.contains("import cycle"), "must say cycle:\n{stderr}");
     assert!(stderr.contains("E0802"), "must carry E0802:\n{stderr}");
@@ -241,11 +322,7 @@ fn a_fifty_module_chain_resolves() {
             ),
         );
     }
-    write(
-        &dir,
-        "main.ya",
-        "import m0;\nfn main() { print(v0()); }\n",
-    );
+    write(&dir, "main.ya", "import m0;\nfn main() { print(v0()); }\n");
 
     let output = build(&dir, &dir.join("main.ya"), None);
     assert!(
@@ -275,11 +352,7 @@ fn importing_the_same_module_from_two_files_defines_it_once() {
         "b.ya",
         "import shared;\npub fn from_b() -> int { return answer(); }\n",
     );
-    write(
-        &dir,
-        "shared.ya",
-        "pub fn answer() -> int { return 21; }\n",
-    );
+    write(&dir, "shared.ya", "pub fn answer() -> int { return 21; }\n");
 
     let output = build(&dir, &dir.join("main.ya"), None);
     assert!(
@@ -348,7 +421,11 @@ fn yashy_path_overrides_the_default_root() {
         "main.ya",
         "import vendor.helper;\nfn main() { print(helper()); }\n",
     );
-    write(&dir, "external/vendor/helper.ya", "pub fn helper() -> int { return 9; }\n");
+    write(
+        &dir,
+        "external/vendor/helper.ya",
+        "pub fn helper() -> int { return 9; }\n",
+    );
     let search = dir.join("external");
 
     let without = build(&dir, &dir.join("main.ya"), None);
@@ -381,9 +458,7 @@ fn check_accepts_a_multi_file_program_without_building_it() {
         .arg("check")
         .arg(dir.join("main.ya"))
         .env_remove("YASHY_PATH");
-    let output = command
-        .output()
-        .expect("the yashyc CLI must be runnable");
+    let output = command.output().expect("the yashyc CLI must be runnable");
 
     assert!(
         output.status.success(),
@@ -404,16 +479,18 @@ fn an_import_used_only_through_its_alias_is_not_unused() {
         "main.ya",
         "import lib.vendor as v;\nfn main() { print(v.helper()); }\n",
     );
-    write(&dir, "lib/vendor.ya", "pub fn helper() -> int { return 9; }\n");
+    write(
+        &dir,
+        "lib/vendor.ya",
+        "pub fn helper() -> int { return 9; }\n",
+    );
 
     let mut command = Command::new(yashyc());
     command
         .arg("check")
         .arg(dir.join("main.ya"))
         .env_remove("YASHY_PATH");
-    let output = command
-        .output()
-        .expect("the yashyc CLI must be runnable");
+    let output = command.output().expect("the yashyc CLI must be runnable");
 
     assert!(
         output.status.success(),
@@ -435,16 +512,18 @@ fn a_truly_unused_import_still_warns() {
         "main.ya",
         "import lib.vendor as v;\nfn main() { print(3); }\n",
     );
-    write(&dir, "lib/vendor.ya", "pub fn helper() -> int { return 9; }\n");
+    write(
+        &dir,
+        "lib/vendor.ya",
+        "pub fn helper() -> int { return 9; }\n",
+    );
 
     let mut command = Command::new(yashyc());
     command
         .arg("check")
         .arg(dir.join("main.ya"))
         .env_remove("YASHY_PATH");
-    let output = command
-        .output()
-        .expect("the yashyc CLI must be runnable");
+    let output = command.output().expect("the yashyc CLI must be runnable");
 
     assert!(
         stderr_of(&output).contains("E2001"),
@@ -479,9 +558,7 @@ fn an_import_used_only_by_a_trait_impl_is_not_unused() {
         .arg("check")
         .arg(dir.join("main.ya"))
         .env_remove("YASHY_PATH");
-    let output = command
-        .output()
-        .expect("the yashyc CLI must be runnable");
+    let output = command.output().expect("the yashyc CLI must be runnable");
 
     assert!(
         output.status.success(),

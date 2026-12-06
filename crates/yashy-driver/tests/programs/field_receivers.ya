@@ -1,0 +1,50 @@
+// Read-only methods on a field receiver: `s.items.len()`, `s.name.upper()`,
+// `s.scores.get(3)`, `s.inner.doubled()` ? the receiver is a field access,
+// not a binding. Writes that rewrite the receiver's own header slot
+// (`push` into a field's array, `insert` into its map) stay refused.
+
+struct Inner { n: int }
+
+impl Inner {
+    fn doubled(self) -> int {
+        return self.n + self.n;
+    }
+}
+
+struct S {
+    items: []int,
+    name: string,
+    scores: map[int]int,
+    inner: Inner,
+}
+
+fn main() {
+    let map[int]int scores = map_new();
+    scores.insert(3, 30);
+    let S s = S {
+        items: []int { 7, 8, 9 },
+        name: "yashy",
+        scores: scores,
+        inner: Inner { n: 4 },
+    };
+    print(s.items.len());
+    let Option[int] second = s.items.get(1);
+    print(switch second {
+        case Some(x) { x }
+        case None { 0 }
+    });
+    print(s.name.len());
+    print(s.name.to_upper());
+    print(s.scores.len());
+    let Option[int] v = s.scores.get(3);
+    print(switch v {
+        case Some(x) { x }
+        case None { 0 }
+    });
+    print(s.inner.doubled());
+    print(s.inner.n.to_string());
+    let []int items = s.items;
+    items.free();
+    let map[int]int held = move s.scores;
+    held.free();
+}

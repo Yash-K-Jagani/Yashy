@@ -1,0 +1,25 @@
+// The cursor spellings on a raw slice resolve to the same `iter_adapters`
+// constructors `Vec`'s methods use: `xs.rev()`, `xs.zip(ys)`,
+// `xs.enumerate()`, `xs.take(n)`.
+
+import iter_adapters;
+
+fn main() {
+    let []int xs = []int { 7, 8, 9 };
+    for item in xs.rev() {
+        print("reversed ${item}");
+    }
+    let []int zs = []int { 1, 2 };
+    let []int ys = []int { 10, 20, 30 };
+    for (number, other) in zs.zip(ys) {
+        print("zipped ${number} ${other}");
+    }
+    let []int ws = []int { 5, 6 };
+    for (index, item) in ws.enumerate() {
+        print("enumerated ${index} ${item}");
+    }
+    let []int vs = []int { 9, 8, 7 };
+    for item in vs.take(2) {
+        print("took ${item}");
+    }
+}

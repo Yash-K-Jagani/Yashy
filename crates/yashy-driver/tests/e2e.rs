@@ -579,6 +579,26 @@ fn array_builtins_can_be_called_as_methods() {
 }
 
 #[test]
+fn read_only_methods_work_on_a_field_receiver() {
+    // `s.items.len()`, `s.scores.get(3)`, `s.inner.doubled()`: the receiver
+    // is a field access, and the read-only methods run on its value.
+    let output = build_and_run("field_receivers");
+    assert_eq!(stdout_of(&output), "3\n8\n5\nYASHY\n1\n30\n8\n4\n");
+}
+
+#[test]
+fn slice_receivers_resolve_to_the_cursor_constructors() {
+    // `xs.rev()` / `xs.zip(ys)` spell the `iter_adapters` constructors, the
+    // same cursors `Vec`'s methods answer.
+    let output = build_and_run("slice_cursors");
+    assert_eq!(
+        stdout_of(&output),
+        "reversed 9\nreversed 8\nreversed 7\nzipped 1 10\nzipped 2 20\n\
+         enumerated 0 5\nenumerated 1 6\ntook 9\ntook 8\n"
+    );
+}
+
+#[test]
 fn functions_can_be_passed_and_called_through_values() {
     let output = build_and_run("functions");
     assert_eq!(stdout_of(&output), "49\n16\n");

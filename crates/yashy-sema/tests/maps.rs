@@ -9,7 +9,9 @@ use yashy_sema::{check_program, HirProgram};
 fn check(src: &str) -> Result<HirProgram, Vec<Diagnostic>> {
     let mut sources = SourceMap::new();
     let file = sources.add_file("test.ya", src.to_string());
-    let tokens = Lexer::new(src).tokenize().expect("the lexer must not panic");
+    let tokens = Lexer::new(src)
+        .tokenize()
+        .expect("the lexer must not panic");
     let mut parser = Parser::new(tokens, &sources, file);
     let program = parser
         .parse_program()
@@ -143,20 +145,32 @@ fn a_method_on_a_temporary_is_rejected() {
 
 #[test]
 fn a_field_map_cannot_be_used_where_a_binding_is_needed() {
+    // Reads copy the header, so a field's map reads like a binding's; the
+    // writes still need the binding slot the header is rewritten in place.
+    check(
+        "struct S { m: map[int]int } \
+         fn inspect(S s) { let v = s.m.get(1); let n = s.m.len(); } \
+         fn main() { }",
+    )
+    .expect("a field map answers reads");
     assert_rejected(
         "struct S { m: map[int]int } \
-         fn inspect(S s) { let v = s.m.get(1); } \
+         fn inspect(S s) { s.m.insert(1, 2); } \
          fn main() { }",
-        "field access is not a binding",
+        "needs a map binding, not a field access",
+    );
+    assert_rejected(
+        "struct S { m: map[int]int } \
+         fn inspect(S s) { s.m.free(); } \
+         fn main() { }",
+        "needs a map binding, not a field access",
     );
 }
 
 #[test]
 fn len_measures_a_map() {
-    check(
-        "fn main() { let map[int]int m = map_new(); let int n = m.len(); m.free(); }",
-    )
-    .expect("a map has the same `len` method as an array and a string");
+    check("fn main() { let map[int]int m = map_new(); let int n = m.len(); m.free(); }")
+        .expect("a map has the same `len` method as an array and a string");
 }
 
 #[test]

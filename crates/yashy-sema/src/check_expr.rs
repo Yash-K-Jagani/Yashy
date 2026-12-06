@@ -29,7 +29,8 @@ use yashy_hir::layout::{self as type_layout, Decls, Layout, NamedType};
 use yashy_parser::ast::{
     BinOp, BindingKeyword, Block, CallArg, CaptureMode as AstCaptureMode, Contract, Expr,
     ExternDecl, FieldDef, InterpFormat, InterpPart, Item, LambdaParam, Literal, Param, Pattern,
-    PtrKind, SliceElement, Stmt, StringLit, SwitchArm, TypeExpr, TypeParam, VariantDef, VariantField,
+    PtrKind, SliceElement, Stmt, StringLit, SwitchArm, TypeExpr, TypeParam, VariantDef,
+    VariantField,
 };
 
 use crate::check_pat::{check_pattern, hir_pattern_span, is_irrefutable};
@@ -1494,32 +1495,20 @@ impl<'src> Checker<'src> {
                 vec![prim(TypeKind::I64), prim(TypeKind::I64)],
                 prim(TypeKind::I64),
             ),
+            ("rc_clone", vec![prim(TypeKind::I64)], prim(TypeKind::I64)),
             (
-                "rc_clone",
+                "rc_release",
                 vec![prim(TypeKind::I64)],
-                prim(TypeKind::I64),
+                prim(TypeKind::Unit),
             ),
-            ("rc_release", vec![prim(TypeKind::I64)], prim(TypeKind::Unit)),
             (
                 "rc_get",
                 vec![prim(TypeKind::I64)],
                 option_of(prim(TypeKind::I64)),
             ),
-            (
-                "rc_strong",
-                vec![prim(TypeKind::I64)],
-                prim(TypeKind::I64),
-            ),
-            (
-                "rc_weak",
-                vec![prim(TypeKind::I64)],
-                prim(TypeKind::I64),
-            ),
-            (
-                "weak_new",
-                vec![prim(TypeKind::I64)],
-                prim(TypeKind::I64),
-            ),
+            ("rc_strong", vec![prim(TypeKind::I64)], prim(TypeKind::I64)),
+            ("rc_weak", vec![prim(TypeKind::I64)], prim(TypeKind::I64)),
+            ("weak_new", vec![prim(TypeKind::I64)], prim(TypeKind::I64)),
             (
                 "weak_upgrade",
                 vec![prim(TypeKind::I64)],
@@ -2232,9 +2221,10 @@ impl<'src> Checker<'src> {
                 }
             }
         }
+        // Import aliases are collected for every module before any item is
+        // declared: a signature in pass one may spell a type through the
+        // alias (`Result[row.Row, E]`), and the table must already answer.
         for (file, ast) in &expanded {
-            self.file = *file;
-            self.declare_items(&ast.items);
             let mut module_aliases: HashMap<String, String> = HashMap::new();
             for item in &ast.items {
                 if let Item::Import { path, alias, .. } = item {
@@ -2245,6 +2235,10 @@ impl<'src> Checker<'src> {
                 }
             }
             self.aliases.push((*file, module_aliases));
+        }
+        for (file, ast) in &expanded {
+            self.file = *file;
+            self.declare_items(&ast.items);
         }
         self.check_symbol_collisions();
         // Pass one may have interned a monomorph before it saw the generic
@@ -3619,6 +3613,52 @@ impl<'src> Checker<'src> {
         }
     }
 
+    /// The internal name for a type written with a module qualifier, as in
+    /// `row.Row` or `alias.Pair[int]`.
+    ///
+    /// Types live in one shared namespace under their bare names, so a
+    /// qualified spelling resolves by matching the qualifier against this
+    /// file's imports (alias included) and the bare name against the module
+    /// it was declared in — the same rule a qualified call follows. A name
+    /// already registered whole (the builtin `io.Error`) resolves to itself.
+    /// `None` means no such resolution: the caller reports the name as
+    /// written, which keeps `cannot find type` honest for a qualifier that
+    /// names a module this file never imported.
+    fn canonical_type_name(&self, name: &str) -> Option<String> {
+        if self.structs.contains_key(name)
+            || self.enums.contains_key(name)
+            || self.struct_schemes.contains_key(name)
+            || self.enum_schemes.contains_key(name)
+            || self.type_aliases.contains_key(name)
+            || self.generic_aliases.contains_key(name)
+            || self.traits.contains_key(name)
+        {
+            return Some(name.to_string());
+        }
+        let (qualifier, bare) = name.rsplit_once('.')?;
+        let key = qualifier.rsplit('.').next()?;
+        let target = self
+            .aliases
+            .iter()
+            .find(|(file, _)| *file == self.file)
+            .and_then(|(_, table)| table.get(key))?;
+        if !(self.structs.contains_key(bare)
+            || self.enums.contains_key(bare)
+            || self.struct_schemes.contains_key(bare)
+            || self.enum_schemes.contains_key(bare)
+            || self.type_aliases.contains_key(bare)
+            || self.generic_aliases.contains_key(bare)
+            || self.traits.contains_key(bare))
+        {
+            return None;
+        }
+        let origin = self.item_origins.get(bare)?;
+        if self.module_name(origin.file) != *target {
+            return None;
+        }
+        Some(bare.to_string())
+    }
+
     /// Pass 1: declare every item name so signatures can reference each other.
     fn declare_items(&mut self, items: &[Item]) {
         for item in items {
@@ -4267,6 +4307,7 @@ impl<'src> Checker<'src> {
                         ),
                     );
                 }
+                self.record_origin(name, public);
             }
             Item::Trait {
                 name,
@@ -4663,11 +4704,17 @@ impl<'src> Checker<'src> {
         args: &[TypeExpr],
         span: Span,
     ) -> Result<(TypeKind, Vec<TypeParam>), TypeError> {
-        let (params, is_enum) = if let Some(scheme) = self.struct_schemes.get(name) {
+        // A qualified scheme name (`row.Pair[int]`) mangles from the bare
+        // name: the instantiation is the same internal type either spelling
+        // names, and diagnostics keep the written name.
+        let canonical = self
+            .canonical_type_name(name)
+            .unwrap_or_else(|| name.to_string());
+        let (params, is_enum) = if let Some(scheme) = self.struct_schemes.get(&canonical) {
             (scheme.type_params.clone(), false)
-        } else if let Some(scheme) = self.enum_schemes.get(name) {
+        } else if let Some(scheme) = self.enum_schemes.get(&canonical) {
             (scheme.type_params.clone(), true)
-        } else if self.structs.contains_key(name) || self.enums.contains_key(name) {
+        } else if self.structs.contains_key(&canonical) || self.enums.contains_key(&canonical) {
             return Err(TypeError::new(
                 span,
                 format!("`{name}` is not generic: it takes no type arguments"),
@@ -4704,7 +4751,7 @@ impl<'src> Checker<'src> {
                 arg_tys.push(self.resolve_type_in(arg, false)?);
             }
         }
-        let mangled = mangled_generic_name(name, &arg_tys);
+        let mangled = mangled_generic_name(&canonical, &arg_tys);
         let kind = if is_enum {
             TypeKind::Enum(mangled)
         } else {
@@ -4732,9 +4779,30 @@ impl<'src> Checker<'src> {
                         span: *span,
                     });
                 }
+                // A qualified spelling (`row.Row`) names the bare type in the
+                // module this file imported it from. A private type reached
+                // that way is refused here, where the spelling is visible:
+                // type resolution cannot defer to `check_visibility`.
+                let canonical = self
+                    .canonical_type_name(name)
+                    .unwrap_or_else(|| name.to_string());
+                if canonical != *name {
+                    if let Some(origin) = self.item_origins.get(&canonical) {
+                        if !origin.public && origin.file != self.file {
+                            return Err(TypeError::new(
+                                *span,
+                                format!(
+                                    "`{canonical}` is private to module `{}`",
+                                    self.module_name(origin.file)
+                                ),
+                            )
+                            .with_code(codes::PRIVATE_ITEM));
+                        }
+                    }
+                }
                 // A type alias is transparent: what the checker and the
                 // backend see is the target type, never the spelling.
-                if let Some(aliased) = self.type_aliases.get(name) {
+                if let Some(aliased) = self.type_aliases.get(&canonical) {
                     return Ok(Type {
                         kind: aliased.clone(),
                         span: *span,
@@ -4808,11 +4876,11 @@ impl<'src> Checker<'src> {
                         // unknown type: the name is known, the count is wrong.
                         let generic_size = self
                             .struct_schemes
-                            .get(name)
+                            .get(&canonical)
                             .map(|scheme| scheme.type_params.len())
                             .or_else(|| {
                                 self.enum_schemes
-                                    .get(name)
+                                    .get(&canonical)
                                     .map(|scheme| scheme.type_params.len())
                             });
                         if let Some(declared) = generic_size {
@@ -4827,10 +4895,10 @@ impl<'src> Checker<'src> {
                         }
                         if let Some(kind) = TypeKind::from_c_spelling(name) {
                             Some(kind)
-                        } else if self.structs.contains_key(name) {
-                            Some(TypeKind::Struct(name.clone()))
-                        } else if self.enums.contains_key(name) {
-                            Some(TypeKind::Enum(name.clone()))
+                        } else if self.structs.contains_key(&canonical) {
+                            Some(TypeKind::Struct(canonical.clone()))
+                        } else if self.enums.contains_key(&canonical) {
+                            Some(TypeKind::Enum(canonical.clone()))
                         } else {
                             None
                         }
@@ -4851,7 +4919,10 @@ impl<'src> Checker<'src> {
             TypeExpr::Generic { name, args, span } => {
                 // A generic alias expands to its target with the written
                 // arguments substituted; the expansion is still a plain type.
-                if let Some((params, target)) = self.generic_aliases.get(name).cloned() {
+                let canonical = self
+                    .canonical_type_name(name)
+                    .unwrap_or_else(|| name.to_string());
+                if let Some((params, target)) = self.generic_aliases.get(&canonical).cloned() {
                     if params.len() != args.len() {
                         return Err(TypeError::new(
                             *span,
@@ -8388,7 +8459,12 @@ impl<'src> Checker<'src> {
         args: &[Expr],
         span: Span,
     ) -> Option<Option<HirExpr>> {
-        let (enum_name, variant_name) = split_enum_path(callee)?;
+        let (written_enum, variant_name) = split_enum_path(callee)?;
+        // `row.Color.Red(..)`: the enum is registered bare, so the written
+        // qualifier resolves through this file's imports as a type name does.
+        let enum_name = self
+            .canonical_type_name(&written_enum)
+            .unwrap_or_else(|| written_enum.clone());
         // A generic enum is a scheme, not a type: `Maybe.Just(2)` has to
         // infer the argument tuple from the payload before the concrete
         // variant exists. A name that is neither an enum nor a scheme falls
@@ -8460,7 +8536,11 @@ impl<'src> Checker<'src> {
             checked.push(value);
         }
         Some(Some(HirExpr::Call {
-            callee: callee.to_vec(),
+            callee: if enum_name == written_enum {
+                callee.to_vec()
+            } else {
+                vec![enum_name.clone(), variant_name.to_string()]
+            },
             args: checked,
             unsafe_call: false,
             span,
@@ -8586,7 +8666,10 @@ impl<'src> Checker<'src> {
     /// A dotted name is otherwise a field chain; an enum has no fields, so a
     /// name whose head is an enum can only be construction.
     fn check_enum_path(&mut self, path: &[String], span: Span) -> Option<Option<HirExpr>> {
-        let (enum_name, variant_name) = split_enum_path(path)?;
+        let (written_enum, variant_name) = split_enum_path(path)?;
+        let enum_name = self
+            .canonical_type_name(&written_enum)
+            .unwrap_or_else(|| written_enum.clone());
         let sig = self.enums.get(&enum_name)?.clone();
         // The enum is an item, so it is private to the module that declares
         // it unless it is `pub`.
@@ -8608,7 +8691,11 @@ impl<'src> Checker<'src> {
             return Some(None);
         }
         Some(Some(HirExpr::Call {
-            callee: path.to_vec(),
+            callee: if enum_name == written_enum {
+                path.to_vec()
+            } else {
+                vec![enum_name.clone(), variant_name.to_string()]
+            },
             args: Vec::new(),
             unsafe_call: false,
             span,
@@ -8630,7 +8717,10 @@ impl<'src> Checker<'src> {
         fields: &[(String, Expr, Span)],
         span: Span,
     ) -> Option<Option<HirExpr>> {
-        let (enum_name, variant_name) = split_enum_path(path)?;
+        let (written_enum, variant_name) = split_enum_path(path)?;
+        let enum_name = self
+            .canonical_type_name(&written_enum)
+            .unwrap_or_else(|| written_enum.clone());
         let sig = self.enums.get(&enum_name)?.clone();
         // The enum is an item, so it is private to the module that declares
         // it unless it is `pub`.
@@ -8709,7 +8799,11 @@ impl<'src> Checker<'src> {
             }
         }
         Some(Some(HirExpr::Call {
-            callee: path.to_vec(),
+            callee: if enum_name == written_enum {
+                path.to_vec()
+            } else {
+                vec![enum_name.clone(), variant_name.to_string()]
+            },
             args: ordered,
             unsafe_call: false,
             span,
@@ -8781,7 +8875,7 @@ impl<'src> Checker<'src> {
     }
 
     /// Rewrite `receiver.method(args)` into the receiver-first builtin
-    /// `builtin(receiver, args)` and check that.
+    /// `builtin(receiver_path, args)` and check that.
     ///
     /// The parser flattens a dotted call into a callee path, so the method form
     /// reaches the checker as `["receiver", "method"]`. The first segment is a
@@ -8796,18 +8890,12 @@ impl<'src> Checker<'src> {
     /// compiler already knows: there is no range HIR node and no runtime helper.
     fn check_range_method(
         &mut self,
-        receiver: &str,
+        receiver: HirExpr,
         method: &str,
         args: &[Expr],
         span: Span,
     ) -> Option<Option<HirExpr>> {
-        let ident = || {
-            HirExpr::Ident(
-                vec![receiver.to_string()],
-                span,
-                prim(TypeKind::Struct("Range".to_string())),
-            )
-        };
+        let ident = || receiver.clone();
         let field = |base: HirExpr, index: usize, name: &str| HirExpr::FieldAccess {
             base: Box::new(base),
             field: name.to_string(),
@@ -8910,30 +8998,58 @@ impl<'src> Checker<'src> {
         args: &[Expr],
         span: Span,
     ) -> Option<Option<HirExpr>> {
-        if callee.len() != 2 {
+        if callee.len() < 2 {
             return None;
         }
-        let receiver = &callee[0];
-        let method = &callee[1];
-        // `Counter.new(3)` is a call on the *type*, not on a value of it: a
-        // static method, found by the type's name.
-        if self.is_type_name(receiver) {
-            return Some(self.check_static_method(receiver, method, args, span));
+        let (receiver_path, method) = callee.split_at(callee.len() - 1);
+        let method = &method[0];
+        if receiver_path.len() == 1 {
+            let receiver = &receiver_path[0];
+            // `Counter.new(3)` is a call on the *type*, not on a value of it: a
+            // static method, found by the type's name.
+            if self.is_type_name(receiver) {
+                return Some(self.check_static_method(receiver, method, args, span));
+            }
+            return self.check_named_receiver_method(receiver, method, args, span);
         }
+        // `row.Row.new(..)`: a static call on a qualified type name, when the
+        // head is not a local binding (that would be a field receiver).
+        if receiver_path.len() == 2 && self.scope.resolve(&receiver_path[0]).is_none() {
+            let written = receiver_path.join(".");
+            if let Some(canonical) = self.canonical_type_name(&written) {
+                if self.structs.contains_key(&canonical) || self.enums.contains_key(&canonical) {
+                    return Some(self.check_static_method(&canonical, method, args, span));
+                }
+            }
+        }
+        if self.scope.resolve(&receiver_path[0]).is_none() {
+            return None;
+        }
+        self.check_field_receiver_method(receiver_path, method, args, span)
+    }
+
+    /// `receiver.method(args)` where the receiver is one binding name.
+    fn check_named_receiver_method(
+        &mut self,
+        receiver: &str,
+        method: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Option<Option<HirExpr>> {
         let binding = self.scope.resolve(receiver)?;
         let receiver_ty = binding.ty.clone();
         // The scalar conversions are methods on a value, so they are resolved
         // before a user method of the same name could be: `to_int` on a `char`
         // is not something a program declares.
         if matches!(
-            method.as_str(),
+            method,
             "to_int" | "to_char" | "to_string" | "to_float" | "round" | "floor" | "ceil" | "trunc"
         ) && matches!(
             receiver_ty.kind,
             TypeKind::Char | TypeKind::I64 | TypeKind::F64 | TypeKind::Bool
         ) {
             if let Some(receiver_checked) =
-                self.check_expr(&Expr::Ident(vec![receiver.clone()], span))
+                self.check_expr(&Expr::Ident(vec![receiver.to_owned()], span))
             {
                 if let Some(converted) =
                     self.check_scalar_method(receiver_checked, method, args, span)
@@ -8949,7 +9065,13 @@ impl<'src> Checker<'src> {
         }
         if let TypeKind::Struct(name) = &receiver_ty.kind {
             if name == "Range" {
-                if let Some(checked) = self.check_range_method(receiver, method, args, span) {
+                let Some(receiver_checked) =
+                    self.check_expr(&Expr::Ident(vec![receiver.to_owned()], span))
+                else {
+                    return Some(None);
+                };
+                if let Some(checked) = self.check_range_method(receiver_checked, method, args, span)
+                {
                     return Some(checked);
                 }
             }
@@ -8958,14 +9080,26 @@ impl<'src> Checker<'src> {
             receiver_ty.kind,
             TypeKind::FixedArray(_, _) | TypeKind::View(_)
         ) {
-            if let Some(checked) =
-                self.check_fixed_array_method(receiver, method, args, span, &receiver_ty)
-            {
+            let Some(receiver_checked) =
+                self.check_expr(&Expr::Ident(vec![receiver.to_owned()], span))
+            else {
+                return Some(None);
+            };
+            if let Some(checked) = self.check_fixed_array_method(
+                &receiver_checked,
+                &[receiver.to_string()],
+                method,
+                args,
+                span,
+                &receiver_ty,
+            ) {
                 return Some(checked);
             }
         }
         if matches!(receiver_ty.kind, TypeKind::Slice(_)) {
-            if let Some(checked) = self.check_array_method(receiver, method, args, span) {
+            if let Some(checked) =
+                self.check_array_method(&[receiver.to_string()], method, args, span)
+            {
                 return Some(checked);
             }
         }
@@ -8977,7 +9111,7 @@ impl<'src> Checker<'src> {
             if self
                 .borrowed_bindings
                 .iter()
-                .any(|(borrowed, _)| borrowed == receiver)
+                .any(|(borrowed, _)| borrowed.as_str() == receiver)
             {
                 // One diagnostic is enough; checking the call would report the
                 // same write again from inside the method.
@@ -8985,11 +9119,13 @@ impl<'src> Checker<'src> {
             }
         }
         if matches!(receiver_ty.kind, TypeKind::Str) {
-            if let Some(checked) = self.check_string_method(receiver, method, args, span) {
+            if let Some(checked) =
+                self.check_string_method(&[receiver.to_string()], method, args, span)
+            {
                 return Some(checked);
             }
         }
-        if let Some(checked) = self.check_user_method(receiver, method, args, span) {
+        if let Some(checked) = self.check_user_method(&[receiver.to_string()], method, args, span) {
             return Some(checked);
         }
         let Some(builtin) = builtin_method_name(method, &receiver_ty.kind) else {
@@ -9005,7 +9141,7 @@ impl<'src> Checker<'src> {
             return Some(None);
         };
         let mut call_args = Vec::with_capacity(args.len().saturating_add(1));
-        call_args.push(Expr::Ident(vec![receiver.clone()], span));
+        call_args.push(Expr::Ident(vec![receiver.to_owned()], span));
         call_args.extend(args.iter().cloned());
         // The method layer still lowers to the receiver-first runtime calls,
         // but it does not go back through `Expr::Call`: the old free-function
@@ -9029,6 +9165,136 @@ impl<'src> Checker<'src> {
             _ => None,
         };
         Some(checked)
+    }
+
+    /// `receiver.field.method(args)`: the receiver is a field chain on a
+    /// binding, as the parser flattens it (`row.names.len()`).
+    ///
+    /// Read-only methods work exactly as on the binding: the receiver is
+    /// checked once, by its type, and the same helpers run on the path.
+    /// Methods that rewrite the receiver's own slot — pushing into a field's
+    /// array, freeing it — still refuse, because lowering updates a binding
+    /// slot by name and a field has none; the diagnostic says so instead of
+    /// letting the call silently do nothing.
+    fn check_field_receiver_method(
+        &mut self,
+        receiver_path: &[String],
+        method: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Option<Option<HirExpr>> {
+        let receiver_ast = Expr::Ident(receiver_path.to_vec(), span);
+        let Some(receiver_checked) = self.check_expr(&receiver_ast) else {
+            return Some(None);
+        };
+        let receiver_ty = expr_ty(&receiver_checked);
+        if matches!(
+            method,
+            "to_int" | "to_char" | "to_string" | "to_float" | "round" | "floor" | "ceil" | "trunc"
+        ) && matches!(
+            receiver_ty.kind,
+            TypeKind::Char | TypeKind::I64 | TypeKind::F64 | TypeKind::Bool
+        ) {
+            if let Some(converted) =
+                self.check_scalar_method(receiver_checked.clone(), method, args, span)
+            {
+                return Some(Some(converted));
+            }
+        }
+        if let TypeKind::Struct(name) = &receiver_ty.kind {
+            self.check_visibility(name, span);
+        }
+        if matches!(&receiver_ty.kind, TypeKind::Struct(name) if name == "Range") {
+            if let Some(checked) =
+                self.check_range_method(receiver_checked.clone(), method, args, span)
+            {
+                return Some(checked);
+            }
+        }
+        if matches!(
+            receiver_ty.kind,
+            TypeKind::FixedArray(_, _) | TypeKind::View(_)
+        ) {
+            if let Some(checked) = self.check_fixed_array_method(
+                &receiver_checked,
+                receiver_path,
+                method,
+                args,
+                span,
+                &receiver_ty,
+            ) {
+                return Some(checked);
+            }
+        }
+        if matches!(receiver_ty.kind, TypeKind::Slice(_)) {
+            if matches!(
+                method,
+                "set" | "insert" | "remove" | "clear" | "reverse" | "sort" | "extend"
+            ) {
+                self.error(
+                    span,
+                    format!(
+                        "`{method}` needs an array binding as the receiver: \
+                         a field access is not a binding"
+                    ),
+                );
+                return Some(None);
+            }
+            if let Some(checked) = self.check_array_method(receiver_path, method, args, span) {
+                return Some(checked);
+            }
+        }
+        if mutates_storage(method) {
+            let root = &receiver_path[0];
+            self.reject_borrowed_write(root, span);
+            if self
+                .borrowed_bindings
+                .iter()
+                .any(|(borrowed, _)| borrowed.as_str() == root.as_str())
+            {
+                return Some(None);
+            }
+        }
+        if matches!(receiver_ty.kind, TypeKind::Str) {
+            if let Some(checked) = self.check_string_method(receiver_path, method, args, span) {
+                return Some(checked);
+            }
+        }
+        if let Some(checked) =
+            self.check_user_method_on(receiver_checked.clone(), method, args, span)
+        {
+            return Some(checked);
+        }
+        if let TypeKind::Map(_, _) = &receiver_ty.kind {
+            if let Some(builtin) = builtin_method_name(method, &receiver_ty.kind) {
+                let mut call_args = Vec::with_capacity(args.len().saturating_add(1));
+                call_args.push(receiver_ast);
+                call_args.extend(args.iter().cloned());
+                return Some(self.check_map_builtin(builtin, &call_args, span).flatten());
+            }
+        }
+        if method == "len" {
+            return Some(self.check_len_builtin(&[receiver_ast], span));
+        }
+        if builtin_method_name(method, &receiver_ty.kind).is_some() {
+            self.error(
+                span,
+                format!(
+                    "`{method}` needs a binding as the receiver: a field access is not a binding"
+                ),
+            );
+            return Some(None);
+        }
+        if method == "contains" {
+            self.error_code(
+                span,
+                codes::MEMBERSHIP_UNSUPPORTED,
+                format!("`in` needs a `contains` method on `{receiver_ty}`"),
+            );
+        } else {
+            self.error(span, format!("no method `{method}` on `{receiver_ty}`"));
+        }
+        Some(None)
     }
 
     /// Whether a name is one of the declared types.
@@ -9131,6 +9397,12 @@ impl<'src> Checker<'src> {
         args: &[Expr],
         span: Span,
     ) -> Option<HirExpr> {
+        // `row.Row::new(..)`: the head is a qualified type name, resolved
+        // through this file's imports as in a type position.
+        let canonical = self
+            .canonical_type_name(base)
+            .unwrap_or_else(|| base.to_string());
+        let base = canonical.as_str();
         // The type form first: `Point::new(args)`.
         if self.structs.contains_key(base) || self.enums.contains_key(base) {
             return self.check_associated_call(base, method, args, span);
@@ -9543,12 +9815,12 @@ impl<'src> Checker<'src> {
     /// arguments the way a function's are.
     fn check_user_method(
         &mut self,
-        receiver: &str,
+        receiver_path: &[String],
         method: &str,
         args: &[Expr],
         span: Span,
     ) -> Option<Option<HirExpr>> {
-        let receiver_expr = Expr::Ident(vec![receiver.to_string()], span);
+        let receiver_expr = Expr::Ident(receiver_path.to_vec(), span);
         let Some(receiver_checked) = self.check_expr(&receiver_expr) else {
             return Some(None);
         };
@@ -9798,7 +10070,7 @@ impl<'src> Checker<'src> {
 
     fn check_string_method(
         &mut self,
-        receiver: &str,
+        receiver_path: &[String],
         method: &str,
         args: &[Expr],
         span: Span,
@@ -9830,7 +10102,7 @@ impl<'src> Checker<'src> {
             );
             return Some(None);
         }
-        let receiver_expr = || Expr::Ident(vec![receiver.to_string()], span);
+        let receiver_expr = || Expr::Ident(receiver_path.to_vec(), span);
         match method {
             "len" => {
                 let Some(receiver_checked) = self.check_expr(&receiver_expr()) else {
@@ -10097,15 +10369,16 @@ impl<'src> Checker<'src> {
     /// runtime call because it writes through the binding's header.
     fn check_array_method(
         &mut self,
-        receiver: &str,
+        receiver_path: &[String],
         method: &str,
         args: &[Expr],
         span: Span,
     ) -> Option<Option<HirExpr>> {
-        let receiver_expr = || Expr::Ident(vec![receiver.to_string()], span);
+        let receiver_expr = || Expr::Ident(receiver_path.to_vec(), span);
         let arity = match method {
-            "is_empty" | "first" | "last" | "clear" | "reverse" | "sort" => 0,
-            "get" | "remove" | "contains" | "index_of" | "extend" | "map" | "filter" => 1,
+            "is_empty" | "first" | "last" | "clear" | "reverse" | "sort" | "enumerate" | "rev" => 0,
+            "get" | "remove" | "contains" | "index_of" | "extend" | "map" | "filter" | "zip"
+            | "chain" | "take" | "skip" | "chunks" | "windows" => 1,
             "set" | "insert" | "slice" | "fold" => 2,
             _ => return None,
         };
@@ -10151,7 +10424,7 @@ impl<'src> Checker<'src> {
             }
             "last" => {
                 let Some((receiver_checked, receiver_ty)) =
-                    self.check_array_receiver(receiver, span)
+                    self.check_array_receiver(receiver_path, span)
                 else {
                     return Some(None);
                 };
@@ -10180,21 +10453,106 @@ impl<'src> Checker<'src> {
                     ty: option(&element, span),
                 }))
             }
-            "set" => Some(self.check_array_set(receiver, args, span)),
-            "insert" => Some(self.check_array_insert(receiver, args, span)),
-            "remove" => Some(self.check_array_remove(receiver, args, span)),
-            "clear" => Some(self.check_array_mutation(receiver, "slice_clear", span)),
-            "reverse" => Some(self.check_array_mutation(receiver, "slice_reverse", span)),
-            "sort" => Some(self.check_array_sort(receiver, span)),
-            "contains" => Some(self.check_array_contains(receiver, args, span, false)),
-            "index_of" => Some(self.check_array_contains(receiver, args, span, true)),
-            "extend" => Some(self.check_array_extend(receiver, args, span)),
-            "slice" => Some(self.check_array_slice(receiver, args, span)),
-            "map" => Some(self.check_array_map(receiver, args, span)),
-            "filter" => Some(self.check_array_filter(receiver, args, span)),
-            "fold" => Some(self.check_array_fold(receiver, args, span)),
+            "set" => Some(self.check_array_set(receiver_path, args, span)),
+            "insert" => Some(self.check_array_insert(receiver_path, args, span)),
+            "remove" => Some(self.check_array_remove(receiver_path, args, span)),
+            "clear" => Some(self.check_array_mutation(receiver_path, "slice_clear", span)),
+            "reverse" => Some(self.check_array_mutation(receiver_path, "slice_reverse", span)),
+            "sort" => Some(self.check_array_sort(receiver_path, span)),
+            "contains" => Some(self.check_array_contains(receiver_path, args, span, false)),
+            "index_of" => Some(self.check_array_contains(receiver_path, args, span, true)),
+            "extend" => Some(self.check_array_extend(receiver_path, args, span)),
+            "slice" => Some(self.check_array_slice(receiver_path, args, span)),
+            "map" => Some(self.check_array_map(receiver_path, args, span)),
+            "filter" => Some(self.check_array_filter(receiver_path, args, span)),
+            "fold" => Some(self.check_array_fold(receiver_path, args, span)),
+            // The cursor spellings on a raw slice resolve to the same
+            // `iter_adapters` constructors `Vec`'s methods use, so
+            // `xs.rev()` and `vec.rev()` answer the same cursor type.
+            "enumerate" => Some(self.check_slice_cursor(receiver_path, "enumerate_of", &[], span)),
+            "rev" => Some(self.check_slice_cursor(receiver_path, "rev_of", &[], span)),
+            "zip" => Some(self.check_slice_cursor(receiver_path, "zip_of", args, span)),
+            "chain" => Some(self.check_slice_cursor(receiver_path, "chain_of", args, span)),
+            "take" => Some(self.check_slice_cursor(receiver_path, "take_of", args, span)),
+            "skip" => Some(self.check_slice_cursor(receiver_path, "skip_of", args, span)),
+            "chunks" | "windows" => {
+                let func = if method == "chunks" {
+                    "chunks_of"
+                } else {
+                    "windows_of"
+                };
+                let len = Expr::MethodCall {
+                    receiver: Box::new(Expr::Ident(receiver_path.to_vec(), span)),
+                    method: "len".to_string(),
+                    args: Vec::new(),
+                    span,
+                };
+                let call = Expr::Call {
+                    callee: vec![func.to_string()],
+                    type_args: Vec::new(),
+                    args: vec![
+                        CallArg {
+                            name: None,
+                            value: len,
+                            span,
+                        },
+                        CallArg {
+                            name: None,
+                            value: args[0].clone(),
+                            span,
+                        },
+                    ],
+                    unsafe_call: false,
+                    span,
+                };
+                Some(self.check_expr(&call))
+            }
             _ => None,
         }
+    }
+
+    /// `xs.rev()` as a call: the receiver-first cursor constructor in
+    /// `iter_adapters` (`rev_of`, `zip_of`, ...), checked as the ordinary
+    /// call it spells so generic inference and visibility follow it.
+    fn check_slice_cursor(
+        &mut self,
+        receiver_path: &[String],
+        func: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Option<HirExpr> {
+        if !self.fns.contains_key(func) && !self.generics.contains_key(func) {
+            let method = func.strip_suffix("_of").unwrap_or(func);
+            self.error(
+                span,
+                format!(
+                    "`{method}` on a slice resolves to `{func}` from the `collections` \
+                     (or `iter_adapters`) module, which this program does not import"
+                ),
+            );
+            return None;
+        }
+        let mut call_args = Vec::with_capacity(args.len() + 1);
+        call_args.push(CallArg {
+            name: None,
+            value: Expr::Ident(receiver_path.to_vec(), span),
+            span,
+        });
+        for arg in args {
+            call_args.push(CallArg {
+                name: None,
+                value: arg.clone(),
+                span,
+            });
+        }
+        let call = Expr::Call {
+            callee: vec![func.to_string()],
+            type_args: Vec::new(),
+            args: call_args,
+            unsafe_call: false,
+            span,
+        };
+        self.check_expr(&call)
     }
 
     /// The method surface a fixed array and a view share.
@@ -10207,7 +10565,8 @@ impl<'src> Checker<'src> {
     /// the program needs to grow.
     fn check_fixed_array_method(
         &mut self,
-        receiver: &str,
+        receiver_checked: &HirExpr,
+        receiver_path: &[String],
         method: &str,
         args: &[Expr],
         span: Span,
@@ -10228,8 +10587,7 @@ impl<'src> Checker<'src> {
             );
             return Some(None);
         }
-        let receiver_expr =
-            || HirExpr::Ident(vec![receiver.to_string()], span, receiver_ty.clone());
+        let receiver_expr = || receiver_checked.clone();
         let len = match &receiver_ty.kind {
             TypeKind::FixedArray(_, length) => HirExpr::Literal(
                 Literal::I64(i64::try_from(*length).unwrap_or(i64::MAX)),
@@ -10256,7 +10614,7 @@ impl<'src> Checker<'src> {
             })),
             "get" => {
                 let index = Expr::Index {
-                    base: Box::new(Expr::Ident(vec![receiver.to_string()], span)),
+                    base: Box::new(Expr::Ident(receiver_path.to_vec(), span)),
                     index: Box::new(args[0].clone()),
                     span,
                 };
@@ -10264,7 +10622,7 @@ impl<'src> Checker<'src> {
             }
             "first" => {
                 let index = Expr::Index {
-                    base: Box::new(Expr::Ident(vec![receiver.to_string()], span)),
+                    base: Box::new(Expr::Ident(receiver_path.to_vec(), span)),
                     index: Box::new(Expr::Literal(Literal::I64(0), span)),
                     span,
                 };
@@ -10279,7 +10637,7 @@ impl<'src> Checker<'src> {
                     ty: prim(TypeKind::I64),
                     fault: None,
                 };
-                let base = self.check_expr(&Expr::Ident(vec![receiver.to_string()], span))?;
+                let base = self.check_expr(&Expr::Ident(receiver_path.to_vec(), span))?;
                 Some(Some(HirExpr::Index {
                     base: Box::new(base),
                     index: Box::new(index),
@@ -10305,8 +10663,13 @@ impl<'src> Checker<'src> {
     /// so the result is an array of the callback's return type. The element type
     /// may differ from the source's: `[]i64` maps to `[]string` as well as to
     /// `[]i64`.
-    fn check_array_map(&mut self, receiver: &str, args: &[Expr], span: Span) -> Option<HirExpr> {
-        let (receiver_checked, receiver_ty) = self.check_array_receiver(receiver, span)?;
+    fn check_array_map(
+        &mut self,
+        receiver_path: &[String],
+        args: &[Expr],
+        span: Span,
+    ) -> Option<HirExpr> {
+        let (receiver_checked, receiver_ty) = self.check_array_receiver(receiver_path, span)?;
         let TypeKind::Slice(element) = receiver_ty.kind else {
             return None;
         };
@@ -10349,8 +10712,13 @@ impl<'src> Checker<'src> {
     ///
     /// The callback takes one element and says whether it stays, so the
     /// result is an array of the source's own element type.
-    fn check_array_filter(&mut self, receiver: &str, args: &[Expr], span: Span) -> Option<HirExpr> {
-        let (receiver_checked, receiver_ty) = self.check_array_receiver(receiver, span)?;
+    fn check_array_filter(
+        &mut self,
+        receiver_path: &[String],
+        args: &[Expr],
+        span: Span,
+    ) -> Option<HirExpr> {
+        let (receiver_checked, receiver_ty) = self.check_array_receiver(receiver_path, span)?;
         let TypeKind::Slice(element) = receiver_ty.kind else {
             return None;
         };
@@ -10397,8 +10765,13 @@ impl<'src> Checker<'src> {
     ///
     /// The accumulator's type is the type of `init`, and the callback takes
     /// the accumulator and the element and returns the next accumulator.
-    fn check_array_fold(&mut self, receiver: &str, args: &[Expr], span: Span) -> Option<HirExpr> {
-        let (receiver_checked, receiver_ty) = self.check_array_receiver(receiver, span)?;
+    fn check_array_fold(
+        &mut self,
+        receiver_path: &[String],
+        args: &[Expr],
+        span: Span,
+    ) -> Option<HirExpr> {
+        let (receiver_checked, receiver_ty) = self.check_array_receiver(receiver_path, span)?;
         let TypeKind::Slice(element) = receiver_ty.kind else {
             return None;
         };
@@ -10984,16 +11357,14 @@ impl<'src> Checker<'src> {
                     span: lambda_span,
                 },
                 Some((exp_params, exp_ret)),
-            ) if params.len() == exp_params.len() => {
-                self.check_lambda(
-                    params,
-                    ret,
-                    Self::hir_capture_mode(*mode),
-                    body,
-                    *lambda_span,
-                    Some((exp_params, exp_ret)),
-                )?
-            }
+            ) if params.len() == exp_params.len() => self.check_lambda(
+                params,
+                ret,
+                Self::hir_capture_mode(*mode),
+                body,
+                *lambda_span,
+                Some((exp_params, exp_ret)),
+            )?,
             // A wrong arity is the higher-order method's own diagnostic: let
             // it check the lambda on its own and report the shape.
             _ => self.check_expr(expr)?,
@@ -11007,8 +11378,12 @@ impl<'src> Checker<'src> {
     }
 
     /// Resolve the receiver of an array method to its binding and slice type.
-    fn check_array_receiver(&mut self, receiver: &str, span: Span) -> Option<(HirExpr, Type)> {
-        let receiver_expr = Expr::Ident(vec![receiver.to_string()], span);
+    fn check_array_receiver(
+        &mut self,
+        receiver_path: &[String],
+        span: Span,
+    ) -> Option<(HirExpr, Type)> {
+        let receiver_expr = Expr::Ident(receiver_path.to_vec(), span);
         let checked = self.check_expr(&receiver_expr)?;
         let ty = expr_ty(&checked);
         if !matches!(ty.kind, TypeKind::Slice(_)) {
@@ -11030,8 +11405,13 @@ impl<'src> Checker<'src> {
     }
 
     /// `xs.insert(index, value) -> bool`.
-    fn check_array_insert(&mut self, receiver: &str, args: &[Expr], span: Span) -> Option<HirExpr> {
-        let (checked, ty) = self.check_array_receiver(receiver, span)?;
+    fn check_array_insert(
+        &mut self,
+        receiver_path: &[String],
+        args: &[Expr],
+        span: Span,
+    ) -> Option<HirExpr> {
+        let (checked, ty) = self.check_array_receiver(receiver_path, span)?;
         let element = Self::array_element(&ty)?;
         if !slice_element_is_operable(&element.kind) {
             self.error(expr_span(&checked), unsupported_element_message(&element));
@@ -11070,8 +11450,13 @@ impl<'src> Checker<'src> {
     }
 
     /// `xs.remove(index) -> Option[T]`.
-    fn check_array_remove(&mut self, receiver: &str, args: &[Expr], span: Span) -> Option<HirExpr> {
-        let (checked, ty) = self.check_array_receiver(receiver, span)?;
+    fn check_array_remove(
+        &mut self,
+        receiver_path: &[String],
+        args: &[Expr],
+        span: Span,
+    ) -> Option<HirExpr> {
+        let (checked, ty) = self.check_array_receiver(receiver_path, span)?;
         let element = Self::array_element(&ty)?;
         if !slice_element_is_operable(&element.kind) {
             self.error(expr_span(&checked), unsupported_element_message(&element));
@@ -11104,11 +11489,11 @@ impl<'src> Checker<'src> {
     /// `xs.clear()` and `xs.reverse()`: one receiver, no result.
     fn check_array_mutation(
         &mut self,
-        receiver: &str,
+        receiver_path: &[String],
         builtin: &str,
         span: Span,
     ) -> Option<HirExpr> {
-        let (checked, ty) = self.check_array_receiver(receiver, span)?;
+        let (checked, ty) = self.check_array_receiver(receiver_path, span)?;
         let element = Self::array_element(&ty)?;
         if !slice_element_is_operable(&element.kind) {
             self.error(expr_span(&checked), unsupported_element_message(&element));
@@ -11124,8 +11509,8 @@ impl<'src> Checker<'src> {
     }
 
     /// `xs.sort()`, limited to `[]i64` in this phase.
-    fn check_array_sort(&mut self, receiver: &str, span: Span) -> Option<HirExpr> {
-        let (checked, ty) = self.check_array_receiver(receiver, span)?;
+    fn check_array_sort(&mut self, receiver_path: &[String], span: Span) -> Option<HirExpr> {
+        let (checked, ty) = self.check_array_receiver(receiver_path, span)?;
         let element = Self::array_element(&ty)?;
         if !matches!(element.kind, TypeKind::I64) {
             self.error(
@@ -11150,12 +11535,12 @@ impl<'src> Checker<'src> {
     /// `None` when the element is absent.
     fn check_array_contains(
         &mut self,
-        receiver: &str,
+        receiver_path: &[String],
         args: &[Expr],
         span: Span,
         want_index: bool,
     ) -> Option<HirExpr> {
-        let (checked, ty) = self.check_array_receiver(receiver, span)?;
+        let (checked, ty) = self.check_array_receiver(receiver_path, span)?;
         let element = Self::array_element(&ty)?;
         if !has_equality(&element) {
             self.error(
@@ -11200,8 +11585,13 @@ impl<'src> Checker<'src> {
     /// literal or a call result is a temporary with the same ownership. A
     /// field or index projection is refused: freeing its backing array would
     /// leave the field holding a dangling header.
-    fn check_array_extend(&mut self, receiver: &str, args: &[Expr], span: Span) -> Option<HirExpr> {
-        let (checked, ty) = self.check_array_receiver(receiver, span)?;
+    fn check_array_extend(
+        &mut self,
+        receiver_path: &[String],
+        args: &[Expr],
+        span: Span,
+    ) -> Option<HirExpr> {
+        let (checked, ty) = self.check_array_receiver(receiver_path, span)?;
         let element = Self::array_element(&ty)?;
         if !slice_element_is_operable(&element.kind) {
             self.error(expr_span(&checked), unsupported_element_message(&element));
@@ -11227,7 +11617,7 @@ impl<'src> Checker<'src> {
         match other_expr {
             Expr::Ident(path, ident_span) if path.len() == 1 => {
                 let name = path.last().cloned().unwrap_or_default();
-                if name == receiver {
+                if receiver_path.len() == 1 && name == receiver_path[0] {
                     self.error(*ident_span, "an array cannot extend itself");
                     return None;
                 }
@@ -11254,8 +11644,13 @@ impl<'src> Checker<'src> {
     }
 
     /// `xs.slice(start, end) -> []T`, a fresh array over the clamped range.
-    fn check_array_slice(&mut self, receiver: &str, args: &[Expr], span: Span) -> Option<HirExpr> {
-        let (checked, ty) = self.check_array_receiver(receiver, span)?;
+    fn check_array_slice(
+        &mut self,
+        receiver_path: &[String],
+        args: &[Expr],
+        span: Span,
+    ) -> Option<HirExpr> {
+        let (checked, ty) = self.check_array_receiver(receiver_path, span)?;
         let element = Self::array_element(&ty)?;
         if !slice_element_is_operable(&element.kind) {
             self.error(expr_span(&checked), unsupported_element_message(&element));
@@ -11293,8 +11688,13 @@ impl<'src> Checker<'src> {
     /// `xs.set(index, value) -> bool`, where the receiver must be a plain
     /// binding because the runtime updates its header through the binding's
     /// slot.
-    fn check_array_set(&mut self, receiver: &str, args: &[Expr], span: Span) -> Option<HirExpr> {
-        let receiver_expr = Expr::Ident(vec![receiver.to_string()], span);
+    fn check_array_set(
+        &mut self,
+        receiver_path: &[String],
+        args: &[Expr],
+        span: Span,
+    ) -> Option<HirExpr> {
+        let receiver_expr = Expr::Ident(receiver_path.to_vec(), span);
         let checked = self.check_expr(&receiver_expr)?;
         let receiver_ty = expr_ty(&checked);
         let TypeKind::Slice(element) = &receiver_ty.kind else {
@@ -11607,7 +12007,15 @@ impl<'src> Checker<'src> {
             );
             return Some(None);
         };
-        if path.len() != 1 {
+        if path.len() != 1
+            && !matches!(
+                name,
+                "map_get" | "map_len" | "map_contains_key" | "map_keys" | "map_values"
+            )
+        {
+            // Reads copy the header and never write it back, so a field's map
+            // reads like a binding's. Insert, remove and free rewrite the
+            // header in its slot, which only a binding has.
             self.error(
                 *ident_span,
                 format!("`{name}` needs a map binding, not a field access"),
@@ -12747,13 +13155,16 @@ impl<'src> Checker<'src> {
                         }
                     }
                 }
-                // A method receiver has to be a local binding. The parser keeps
-                // a field receiver as a longer path (`s.items.push`), which is
-                // not a module path once its first segment resolves locally:
-                // report the missing binding instead of looking for a function
-                // named `push`. A non-local first segment is left alone, so
-                // `std.io.print(...)` is untouched.
+                // A field receiver (`s.items.push`) arrives as a longer path
+                // once its first segment resolves locally. It is a method
+                // call on the field's value, checked by the receiver's type;
+                // only a path the method layer does not claim keeps the
+                // missing-binding diagnostic. A non-local first segment is
+                // left alone, so `std.io.print(...)` is untouched.
                 if callee.len() > 2 && self.scope.resolve(&callee[0]).is_some() {
+                    if let Some(checked) = self.check_builtin_method(callee, &arg_vals, *span) {
+                        return checked;
+                    }
                     self.error(
                         *span,
                         "method calls need a local binding as the receiver: \
@@ -13550,6 +13961,28 @@ impl<'src> Checker<'src> {
                     }
                 }
                 let name = path.last().cloned().unwrap_or_default();
+                // A qualified literal (`row.Row { .. }`) must name the type
+                // in the module this file imported it from, exactly as a
+                // qualified type or call does; the bare name alone would
+                // happily construct another module's same-named struct.
+                if path.len() >= 2
+                    && (self.structs.contains_key(&name) || self.struct_schemes.contains_key(&name))
+                {
+                    let written = path.join(".");
+                    let declared_here = match self.canonical_type_name(&written) {
+                        Some(canonical) => canonical == name || canonical == written,
+                        None => false,
+                    };
+                    if !declared_here {
+                        let module = path[path.len() - 2].clone();
+                        self.error_code(
+                            *span,
+                            codes::UNKNOWN_NAME,
+                            format!("`{name}` is not declared in module `{module}`"),
+                        );
+                        return None;
+                    }
+                }
                 // A struct literal naming a generic type infers its type
                 // arguments from the written field values: `Pair { first:
                 // 1, second: 2 }` is `Pair[i64]`.
@@ -15446,11 +15879,7 @@ impl<'src> Checker<'src> {
 
     /// The emission order of a struct's fields, from the same table the layout
     /// walk and the backend's aggregate definition read.
-    fn struct_field_order(
-        &self,
-        fields: &[(String, Type)],
-        repr: Option<ReprKind>,
-    ) -> Vec<usize> {
+    fn struct_field_order(&self, fields: &[(String, Type)], repr: Option<ReprKind>) -> Vec<usize> {
         let decls = CheckerDecls {
             structs: &self.structs,
             enums: &self.enums,
