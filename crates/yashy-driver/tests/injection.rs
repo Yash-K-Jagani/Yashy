@@ -9,8 +9,8 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-fn workspace() -> std::path::PathBuf {
-    let dir = common::work_dir("injection-fixture");
+fn workspace(name: &str) -> std::path::PathBuf {
+    let dir = common::work_dir(name);
     common::write(
         &dir,
         "main.ya",
@@ -27,7 +27,7 @@ fn workspace() -> std::path::PathBuf {
 
 #[test]
 fn context_labels_instruction_like_source_text() {
-    let dir = workspace();
+    let dir = workspace("injection-context");
     let output = Command::new(common::yashyc())
         .args(["context", "--json", "--task", "fix the bug in main"])
         .current_dir(&dir)
@@ -46,7 +46,7 @@ fn context_labels_instruction_like_source_text() {
 
 #[test]
 fn a_tool_call_never_turns_content_into_a_verb_or_policy_change() {
-    let dir = workspace();
+    let dir = workspace("injection-policy");
     let before = fs::read_to_string(dir.join(".yashy/policy.toml")).unwrap();
     let mut child = Command::new(common::yashyc())
         .args(["mcp", "--root"])
