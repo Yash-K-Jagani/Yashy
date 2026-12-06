@@ -225,6 +225,7 @@ fn dispatch(args: &[String]) -> ExitCode {
             exit_code(EXIT_OK)
         }
         "build" => build(CommandKind::Build, rest),
+        "bridge" => bridge_cmd(rest),
         "run" => run(rest),
         "tasks" => tasks(rest),
         "check" => check(rest),
@@ -6270,6 +6271,195 @@ fn fix_cmd(args: &[String]) -> ExitCode {
             exit_code(EXIT_COMPILE_ERROR)
         }
     }
+}
+
+/// `yashyc bridge --host <host> [--out <dir>] [--library <name>] [--check] <file.ya>`
+///
+/// The bridge is rendered from the same checked HIR and public surface as the C
+/// header, so a signature the header promises is the signature a host declares.
+/// `--check` compares each generated file byte for byte and names the command
+/// that regenerates a drifted one.
+fn bridge_cmd(args: &[String]) -> ExitCode {
+    let mut host: Option<yashy_driver::bridge::Host> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut library: Option<String> = None;
+    let mut check = false;
+    let mut json = false;
+    let mut input: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--host" => {
+                if i + 1 < args.len() {
+                    match yashy_driver::bridge::Host::parse(&args[i + 1]) {
+                        Ok(parsed) => host = Some(parsed),
+                        Err(message) => return usage_error(&message),
+                    }
+                    i += 1;
+                } else {
+                    return usage_error("`--host` needs a language");
+                }
+            }
+            other if other.starts_with("--host=") => {
+                match yashy_driver::bridge::Host::parse(&other["--host=".len()..]) {
+                    Ok(parsed) => host = Some(parsed),
+                    Err(message) => return usage_error(&message),
+                }
+            }
+            "--out" => {
+                if i + 1 < args.len() {
+                    out = Some(PathBuf::from(&args[i + 1]));
+                    i += 1;
+                } else {
+                    return usage_error("`--out` needs a directory");
+                }
+            }
+            other if other.starts_with("--out=") => {
+                out = Some(PathBuf::from(&other["--out=".len()..]));
+            }
+            "--library" => {
+                if i + 1 < args.len() {
+                    library = Some(args[i + 1].clone());
+                    i += 1;
+                } else {
+                    return usage_error("`--library` needs a name");
+                }
+            }
+            other if other.starts_with("--library=") => {
+                library = Some(other["--library=".len()..].to_string());
+            }
+            "--check" => check = true,
+            "--json" => json = true,
+            other if other.starts_with('-') => {
+                return usage_error(&format!("unknown option `{other}` for `bridge`"));
+            }
+            other => {
+                if input.is_some() {
+                    return usage_error(&format!("unexpected extra argument `{other}`"));
+                }
+                input = Some(PathBuf::from(other));
+            }
+        }
+        i += 1;
+    }
+    let Some(host) = host else {
+        return usage_error("`bridge` needs `--host <host>`");
+    };
+    let Some(input) = input else {
+        return usage_error("`bridge` needs a source file");
+    };
+    let out = out.unwrap_or_else(|| {
+        PathBuf::from("target")
+            .join("yashy-bridge")
+            .join(host.name())
+    });
+    let options = yashy_driver::bridge::Options {
+        library: library.unwrap_or_else(|| "yashy".to_string()),
+    };
+
+    let source = match read_source_with(&input, EXIT_USAGE) {
+        Ok(source) => source,
+        Err(code) => return code,
+    };
+    let mut sources = SourceMap::new();
+    let hir = match yashy_driver::pipeline::load_and_check(&mut sources, &input, source, false, 0) {
+        Ok(hir) => hir,
+        Err(diagnostics) => return render(&sources, &diagnostics),
+    };
+    let root = input
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut public = std::collections::BTreeSet::new();
+    if let Ok(model) = yashy_driver::index::build_index(root) {
+        for symbol in &model.symbols {
+            if symbol.kind == "fn" && symbol.is_public() {
+                public.insert(symbol.name.clone());
+            }
+        }
+    }
+    let bridge = yashy_driver::bridge::generate(host, &hir, &public, &options);
+
+    let mut written = Vec::new();
+    let mut stale = Vec::new();
+    for file in &bridge.files {
+        let path = out.join(&file.path);
+        if check {
+            match fs::read_to_string(&path) {
+                Ok(existing) if existing == file.contents => {}
+                Ok(_) => stale.push(path),
+                Err(error) => {
+                    eprintln!("error: {}: {error}", path.display());
+                    return exit_code(EXIT_COMPILE_ERROR);
+                }
+            }
+        } else {
+            if let Some(parent) = path.parent() {
+                if let Err(error) = fs::create_dir_all(parent) {
+                    eprintln!("error: {}: {error}", parent.display());
+                    return exit_code(EXIT_COMPILE_ERROR);
+                }
+            }
+            if let Err(error) = fs::write(&path, &file.contents) {
+                eprintln!("error: {}: {error}", path.display());
+                return exit_code(EXIT_COMPILE_ERROR);
+            }
+            written.push(path);
+        }
+    }
+    if !stale.is_empty() {
+        for path in &stale {
+            eprintln!(
+                "error: {} is stale: regenerate it with `yashyc bridge --host {} --out {} {}`",
+                path.display(),
+                host.name(),
+                out.display(),
+                input.display()
+            );
+        }
+        return exit_code(EXIT_COMPILE_ERROR);
+    }
+    if json {
+        let mut report = Json::object();
+        report.set("schema_version", Json::number(1));
+        report.set("tool", Json::string("bridge"));
+        report.set("host", Json::string(host.name()));
+        report.set(
+            "files",
+            Json::array(
+                bridge
+                    .files
+                    .iter()
+                    .map(|file| Json::string(out.join(&file.path).to_string_lossy().to_string()))
+                    .collect(),
+            ),
+        );
+        report.set(
+            "unbridged",
+            Json::array(
+                bridge
+                    .unbridged
+                    .iter()
+                    .map(|name| Json::string(name.clone()))
+                    .collect(),
+            ),
+        );
+        println!("{}", report.render());
+    } else if check {
+        println!("bridge: {} files match the export list", bridge.files.len());
+    } else {
+        for path in &written {
+            println!("{}", path.display());
+        }
+        if !bridge.unbridged.is_empty() {
+            eprintln!(
+                "note: {} exported function(s) are not bridged: {}",
+                bridge.unbridged.len(),
+                bridge.unbridged.join(", ")
+            );
+        }
+    }
+    exit_code(EXIT_OK)
 }
 
 /// `yashyc check <file.ya> [--json]`.

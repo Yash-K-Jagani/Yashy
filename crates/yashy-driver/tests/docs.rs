@@ -305,6 +305,36 @@ const INBOUND: &[Bridge] = &[
         status: "partial",
         proof: "python_ctypes_loads_the_shared_library_and_calls_an_export",
     },
+    Bridge {
+        host: "Ruby (`Fiddle`)",
+        direction: "shared object",
+        types: "`int`, `bool`, `double`, raw pointer; a string is named unbridged",
+        ownership: "a pointer parameter or result is borrowed; ownership stays in Yashy",
+        threads: "the caller's thread enters the runtime directly",
+        asynchronous: "not exported",
+        status: "partial",
+        proof: "ruby_fiddle_calls_the_shared_library",
+    },
+    Bridge {
+        host: "Go (`cgo`)",
+        direction: "shared object; an import library is linked on Windows",
+        types: "`int`, `bool`, `double`, raw pointer; a string is named unbridged",
+        ownership: "a pointer parameter or result is borrowed; ownership stays in Yashy",
+        threads: "the caller's thread enters the runtime directly",
+        asynchronous: "not exported",
+        status: "partial",
+        proof: "go_cgo_calls_the_shared_library",
+    },
+    Bridge {
+        host: ".NET (`P/Invoke`)",
+        direction: "shared object",
+        types: "`int`, `bool`, `double`, raw pointer; a string is named unbridged",
+        ownership: "a pointer parameter or result is borrowed; ownership stays in Yashy",
+        threads: "the caller's thread enters the runtime directly",
+        asynchronous: "not exported",
+        status: "partial",
+        proof: "dotnet_pinvoke_calls_the_shared_library",
+    },
 ];
 
 /// The other direction: a Yashy program calling a C library.
@@ -348,7 +378,7 @@ fn interop_matrix() -> String {
          exist, so a host is never claimed on a build alone.\n\n\
          The contract is the C ABI. `yashyc build --emit=staticlib --header`\n\
          writes the archive and the declarations; `--emit=cdylib` writes a shared\n\
-         object. Strings cross by value as `yashy_str` (ABI version 2), and a\n\
+         object. Strings cross by value as `yashy_str` (ABI version 3), and a\n\
          short string keeps its bytes in the header. See [C, C++ and Python\n\
          callers](library.md).\n\n\
          ## Host languages calling a Yashy library\n\n",
@@ -371,9 +401,12 @@ fn interop_matrix() -> String {
          and the reason is the missing piece rather than a missing test.\n\n\
          - **Node (`ffi-napi`)**: the shared object loads, but the binding package\n\
            is not installed and no test exercises it.\n\
-         - **Java (JNI and Panama FFM)**, **.NET (P/Invoke)**, **Go (cgo)**,\n\
-           **Ruby**, **Swift**, **PHP**, **Lua**, **R**: no `yashyc bridge --host`\n\
-           generator and no host harness ship yet.\n\
+         - **Java (JNI and Panama FFM)**, **Swift**, **PHP**, **Lua**, **R**: no\n\
+           `yashyc bridge --host` generator and no host harness ship yet.\n\
+         - **A string, `Result`, callback or struct signature in a generated\n\
+           bridge**: the Ruby, Go and .NET bridges cover the scalar ABI\n\
+           (`int`, `bool`, `double`, raw pointer, `void`) and name every other\n\
+           export unbridged. The C header still exports strings by value.\n\
          - **WASM and cross targets**: the host has no wasm runtime or target SDK,\n\
            so `wasm32-unknown-unknown` and the cross matrix are not measured.\n\
          - **Bindgen**: a C header is read by hand; there is no generator, no\n\
@@ -396,6 +429,8 @@ fn interop_matrix_is_generated_from_the_bridges() {
     let tests = root().join("crates").join("yashy-driver").join("tests");
     let interop = std::fs::read_to_string(tests.join("library_interop.rs"))
         .expect("the interop tests must be readable");
+    let bridges = std::fs::read_to_string(tests.join("bridge.rs"))
+        .expect("the bridge tests must be readable");
     for bridge in INBOUND.iter().chain(OUTBOUND) {
         if bridge.proof.ends_with(".ya") {
             assert!(
@@ -405,7 +440,8 @@ fn interop_matrix_is_generated_from_the_bridges() {
             );
         } else {
             assert!(
-                interop.contains(&format!("fn {}(", bridge.proof)),
+                interop.contains(&format!("fn {}(", bridge.proof))
+                    || bridges.contains(&format!("fn {}(", bridge.proof)),
                 "the matrix names a test that does not exist: {}",
                 bridge.proof
             );

@@ -7,7 +7,7 @@ exist, so a host is never claimed on a build alone.
 
 The contract is the C ABI. `yashyc build --emit=staticlib --header`
 writes the archive and the declarations; `--emit=cdylib` writes a shared
-object. Strings cross by value as `yashy_str` (ABI version 2), and a
+object. Strings cross by value as `yashy_str` (ABI version 3), and a
 short string keeps its bytes in the header. See [C, C++ and Python
 callers](library.md).
 
@@ -18,6 +18,9 @@ callers](library.md).
 | C (`clang`) | static archive | `int`, `bool`, `double`, `string`, raw pointer | a string crosses by value; the caller releases an owned result with `yashy_str_release` | no thread-local is assumed | not exported | verified | `a_c_caller_links_the_static_library_through_the_generated_header` |
 | C++ (`clang++`) | static archive | the C row, through the header's `extern "C"` block | the C row | no thread-local is assumed | not exported | verified | `a_cpp_caller_gets_c_linkage_from_the_header_guard` |
 | Python 3 (`ctypes`) | shared object | `int`; a string needs the `yashy_str` structure and is not exercised | not exercised for a string | the caller's thread enters the runtime directly | not exported | partial | `python_ctypes_loads_the_shared_library_and_calls_an_export` |
+| Ruby (`Fiddle`) | shared object | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `ruby_fiddle_calls_the_shared_library` |
+| Go (`cgo`) | shared object; an import library is linked on Windows | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `go_cgo_calls_the_shared_library` |
+| .NET (`P/Invoke`) | shared object | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `dotnet_pinvoke_calls_the_shared_library` |
 
 ## Yashy calling a C library
 
@@ -44,9 +47,12 @@ and the reason is the missing piece rather than a missing test.
 
 - **Node (`ffi-napi`)**: the shared object loads, but the binding package
 is not installed and no test exercises it.
-- **Java (JNI and Panama FFM)**, **.NET (P/Invoke)**, **Go (cgo)**,
-**Ruby**, **Swift**, **PHP**, **Lua**, **R**: no `yashyc bridge --host`
-generator and no host harness ship yet.
+- **Java (JNI and Panama FFM)**, **Swift**, **PHP**, **Lua**, **R**: no
+`yashyc bridge --host` generator and no host harness ship yet.
+- **A string, `Result`, callback or struct signature in a generated
+bridge**: the Ruby, Go and .NET bridges cover the scalar ABI
+(`int`, `bool`, `double`, raw pointer, `void`) and name every other
+export unbridged. The C header still exports strings by value.
 - **WASM and cross targets**: the host has no wasm runtime or target SDK,
 so `wasm32-unknown-unknown` and the cross matrix are not measured.
 - **Bindgen**: a C header is read by hand; there is no generator, no

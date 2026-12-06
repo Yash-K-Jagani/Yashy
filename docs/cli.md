@@ -28,7 +28,7 @@ yashyc build lib.ya --emit=staticlib
 |---|---|
 | `-o <path>` | Output path. Default: the source's stem beside the source. |
 | `--emit=exe\|cdylib\|staticlib` | Executable (default), a shared library, or a static archive. A shared library links with `-shared` and position-independent objects; a static archive is `lib<stem>.a` (`lib<stem>.lib` on Windows) holding the generated objects and the runtime, so a C consumer links one file. A library target needs no `main`. |
-| `--header <path>` | Write a C header from the checked public functions. Functions without a C-compatible signature are named in a comment, never guessed at. The header carries `YASHY_ABI_VERSION` (currently 2), the full `yashy_str` layout including its inline buffer, `yashy_str_len`, `yashy_str_byte_at`, `yashy_str_release`, an `extern "C"` guard, and an ownership marker on every declaration: `YASHY_OWNED` for a result the caller releases, `YASHY_BORROWED` for one it must not free. Strings cross by value, matching the emitted `%yashy_str`. See [C and C++ callers](library.md). |
+| `--header <path>` | Write a C header from the checked public functions. Functions without a C-compatible signature are named in a comment, never guessed at. The header carries `YASHY_ABI_VERSION` (currently 3), the full `yashy_str` layout including its inline buffer, `yashy_str_len`, `yashy_str_byte_at`, `yashy_str_release`, an `extern "C"` guard, and an ownership marker on every declaration: `YASHY_OWNED` for a result the caller releases, `YASHY_BORROWED` for one it must not free. Strings cross by value, matching the emitted `%yashy_str`. See [C and C++ callers](library.md). |
 | `--check` | With `--header`, compare the rendered header with the file instead of writing it. Exits `1` and names the regeneration command when the checked-in header has drifted. |
 | `-O0` ... `-O3` | Optimization level passed to `clang`. Default `-O2`. |
 | `--release` | Compile out `debug_assert`; default optimization becomes `-O3` unless `-O` is given, and link with ThinLTO. |
@@ -48,6 +48,29 @@ yashyc build lib.ya --emit=staticlib
 | `--jobs <n>` | Threads the front end may parse on. `0` (default) uses one per core; `1` is serial. See [`--jobs`](#--jobs-n). |
 | `--target <triple>` | Build for this platform rather than the host. See [`cfg` and `--target`](#cfg-and---target). |
 | `--reproducible` | Build for bytes that depend only on the tree: a fixed timestamp, no absolute paths in the IR, and a reproducible link. See [Reproducible builds](#reproducible-builds). |
+
+## `yashyc bridge --host <host> <file.ya>`
+
+Generates a host-language bridge from the same checked export list as the C
+header. The hosts that ship are `ruby` (Fiddle), `go` (cgo) and `dotnet`
+(P/Invoke); each covers the scalar ABI (`int`, `bool`, `double`, raw pointer,
+`void`) and names every other export unbridged in a comment and on stderr. A
+`string` still crosses only through the C header, as a by-value `yashy_str`.
+See [the interop matrix](interop-matrix.md) and `examples/interop/`.
+
+```text
+yashyc bridge --host ruby lib.ya --out bridges/ruby
+yashyc bridge --host go lib.ya --library mathx
+yashyc bridge --host dotnet lib.ya --library libmathx --check
+```
+
+| Option | Meaning |
+|---|---|
+| `--host <host>` | `ruby`, `go` or `dotnet` (also `--host=<host>`). Required. |
+| `--out <dir>` | Output directory. Default: `target/yashy-bridge/<host>`. |
+| `--library <name>` | The binding name Go links with `-l<name>` and .NET passes to `DllImport`. Ruby loads a path at run time and ignores it. Default: `yashy`. |
+| `--check` | Compare each generated file with the export list without writing. Exits `1` and names the regeneration command when a checked-in bridge has drifted. |
+| `--json` | Report `host`, `files` and `unbridged` as one JSON object. |
 
 ## `yashyc run <file.ya>`
 

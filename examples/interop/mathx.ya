@@ -1,0 +1,11 @@
+pub fn twice(int n) -> int {
+    return n + n;
+}
+
+pub fn is_even(int n) -> bool {
+    return n % 2 == 0;
+}
+
+pub fn negate(bool b) -> bool {
+    return !b;
+}

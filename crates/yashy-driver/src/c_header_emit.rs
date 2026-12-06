@@ -23,6 +23,51 @@ pub struct Export {
     pub symbol: String,
     pub declaration: String,
     pub ownership: String,
+    /// The parameters in declaration order, typed for a host generator.
+    pub params: Vec<(String, CType)>,
+    /// The result type a host generator must declare.
+    pub ret: CType,
+}
+
+/// The C-representable types the header and the host bridges share.
+///
+/// The enum is the closed set [`c_param`] and [`c_return`] accept: adding a
+/// variant here is adding a type the ABI promises, so a host generator can
+/// switch on it exhaustively.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CType {
+    Int,
+    Bool,
+    Double,
+    Str,
+    Ptr,
+    Void,
+}
+
+/// The typed parameter for a type, or `None` when it has no C spelling.
+pub fn c_type_param(ty: &TypeKind) -> Option<CType> {
+    match ty {
+        TypeKind::I64 => Some(CType::Int),
+        TypeKind::Bool => Some(CType::Bool),
+        TypeKind::F64 => Some(CType::Double),
+        TypeKind::Str => Some(CType::Str),
+        TypeKind::Ptr(_) | TypeKind::CPtr(_) => Some(CType::Ptr),
+        TypeKind::Unit => Some(CType::Void),
+        _ => None,
+    }
+}
+
+/// The typed result for a type, or `None` when it has no C spelling.
+pub fn c_type_return(ty: &TypeKind) -> Option<CType> {
+    match ty {
+        TypeKind::I64 => Some(CType::Int),
+        TypeKind::Bool => Some(CType::Bool),
+        TypeKind::F64 => Some(CType::Double),
+        TypeKind::Str => Some(CType::Str),
+        TypeKind::Ptr(_) | TypeKind::CPtr(_) => Some(CType::Ptr),
+        TypeKind::Unit => Some(CType::Void),
+        _ => None,
+    }
 }
 
 /// Whether a type crosses a C boundary without a hidden layout promise.
@@ -33,7 +78,10 @@ pub struct Export {
 fn c_param(ty: &TypeKind) -> Option<(&'static str, &'static str)> {
     match ty {
         TypeKind::I64 => Some(("int64_t", "owned value")),
-        TypeKind::Bool => Some(("int", "0 or 1")),
+        // A `bool` is one byte in the emitted `i1`. Spelling it `int` in the
+        // header would let a caller read the 31 undefined bits above bit 0,
+        // so the declaration uses C's `bool` and `<stdbool.h>` is included.
+        TypeKind::Bool => Some(("bool", "0 or 1")),
         TypeKind::F64 => Some(("double", "owned value")),
         // A string crosses by value, matching the `%yashy_str` the backend
         // emits. The copy shares a heap string's count, so the callee must not
@@ -49,7 +97,9 @@ fn c_param(ty: &TypeKind) -> Option<(&'static str, &'static str)> {
 fn c_return(ty: &TypeKind) -> Option<(&'static str, &'static str, &'static str)> {
     match ty {
         TypeKind::I64 => Some(("int64_t", "", "owned value")),
-        TypeKind::Bool => Some(("int", "", "0 or 1")),
+        // The same one-byte spelling as a parameter: only bit 0 of the
+        // returned register is defined, so `int` would be a lie.
+        TypeKind::Bool => Some(("bool", "", "0 or 1")),
         TypeKind::F64 => Some(("double", "", "owned value")),
         TypeKind::Str => Some((
             "yashy_str",
@@ -81,11 +131,13 @@ pub fn exports(hir: &HirProgram, public: &BTreeSet<String>) -> (Vec<Export>, Vec
             continue;
         }
         match render(function) {
-            Some((declaration, ownership)) => out.push(Export {
+            Some((declaration, ownership, params, ret)) => out.push(Export {
                 yashy_name: function.name.clone(),
                 symbol: fn_symbol(&function.name),
                 declaration,
                 ownership,
+                params,
+                ret,
             }),
             None => excluded.push(function.name.clone()),
         }
@@ -95,11 +147,13 @@ pub fn exports(hir: &HirProgram, public: &BTreeSet<String>) -> (Vec<Export>, Vec
     (out, excluded)
 }
 
-fn render(function: &HirFn) -> Option<(String, String)> {
+fn render(function: &HirFn) -> Option<(String, String, Vec<(String, CType)>, CType)> {
     let mut params = Vec::new();
+    let mut typed = Vec::new();
     let mut notes: Vec<&'static str> = Vec::new();
     for param in &function.params {
         let (c, note) = c_param(&param.ty.kind)?;
+        let kind = c_type_param(&param.ty.kind)?;
         if note == "borrowed"
             && !notes.contains(&"borrowed parameters; the callee does not free them")
         {
@@ -110,8 +164,10 @@ fn render(function: &HirFn) -> Option<(String, String)> {
         } else {
             format!("{c} {}", param.name)
         });
+        typed.push((param.name.clone(), kind));
     }
     let (ret, marker, ret_note) = c_return(&function.ret.kind)?;
+    let ret_kind = c_type_return(&function.ret.kind)?;
     if !notes.contains(&ret_note) {
         notes.push(ret_note);
     }
@@ -128,7 +184,7 @@ fn render(function: &HirFn) -> Option<(String, String)> {
         fn_symbol(&function.name),
         params.join(", ")
     );
-    Some((declaration, notes.join("; ")))
+    Some((declaration, notes.join("; "), typed, ret_kind))
 }
 
 /// Render the header document.
@@ -138,14 +194,17 @@ pub fn header(hir: &HirProgram, public: &BTreeSet<String>) -> String {
         "/* Generated by `yashyc build --header`. Do not edit. */\n",
         "#ifndef YASHY_GENERATED_H\n",
         "#define YASHY_GENERATED_H\n",
-        "#include <stdint.h>\n\n",
+        "#include <stdint.h>\n",
+        "#include <stdbool.h>\n\n",
         "/* A C++ caller gets the C linkage the symbols were emitted with. */\n",
         "#ifdef __cplusplus\n",
         "extern \"C\" {\n",
         "#endif\n\n",
         "/* The ABI this header describes. A change to a declaration, a struct\n",
-        "   layout or an ownership rule is a new version. */\n",
-        "#define YASHY_ABI_VERSION 2\n\n",
+        "   layout or an ownership rule is a new version. Version 3 declares a\n",
+        "   `bool` as C `bool`; version 2 spelled it `int`, whose upper bits the\n",
+        "   emitted `i1` does not define. */\n",
+        "#define YASHY_ABI_VERSION 3\n\n",
         "/* A result the caller releases with `yashy_str_release`. */\n",
         "#define YASHY_OWNED\n",
         "/* A result the caller must not free. */\n",

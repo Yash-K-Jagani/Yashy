@@ -1,0 +1,385 @@
+//! Host bridges: the same export list, rendered for a host language.
+//!
+//! The bridge is generated from checked HIR, just like the C header. The
+//! harness builds a Yashy library once, then a real host program loads it and
+//! prints the answer. A host whose toolchain is absent is a reasoned skip, not
+//! a green: the row in `docs/interop-matrix.md` only becomes `verified` after
+//! this file has actually run it.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// Three scalar exports exercising both directions of `bool`. A string stays in
+/// the C header until a host generator is taught the by-value `yashy_str`
+/// layout.
+const LIBRARY: &str = "\
+pub fn twice(int n) -> int {
+    return n + n;
+}
+
+pub fn is_even(int n) -> bool {
+    return n % 2 == 0;
+}
+
+pub fn negate(bool b) -> bool {
+    return !b;
+}
+";
+
+fn workspace(name: &str) -> PathBuf {
+    let dir = common::work_dir(name);
+    common::write(&dir, "mathx.ya", LIBRARY);
+    dir
+}
+
+/// The shared-object name a plain `yashyc build --emit=cdylib` writes.
+fn library_name() -> String {
+    format!("libmathx{}", std::env::consts::DLL_SUFFIX)
+}
+
+fn build_shared(dir: &Path) -> PathBuf {
+    let name = library_name();
+    let output = Command::new(common::yashyc())
+        .args(["build", "mathx.ya", "--emit=cdylib", "-o", &name])
+        .current_dir(dir)
+        .output()
+        .expect("the CLI must run");
+    assert!(
+        output.status.success(),
+        "building the shared library failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let library = dir.join(&name);
+    assert!(library.is_file(), "{}", library.display());
+    library
+}
+
+fn generate(dir: &Path, host: &str, out: &str, library: Option<&str>, check: bool) -> Output {
+    let mut command = Command::new(common::yashyc());
+    command
+        .arg("bridge")
+        .arg("--host")
+        .arg(host)
+        .arg("--out")
+        .arg(out);
+    if let Some(library) = library {
+        command.arg("--library").arg(library);
+    }
+    if check {
+        command.arg("--check");
+    }
+    command.arg("mathx.ya").current_dir(dir);
+    command.output().expect("the CLI must run")
+}
+
+fn available(tool: &str) -> bool {
+    available_with(tool, "--version")
+}
+
+fn available_with(tool: &str, arg: &str) -> bool {
+    Command::new(tool)
+        .arg(arg)
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
+}
+
+#[test]
+fn the_generated_bridge_drifts_only_when_the_export_list_moves() {
+    let dir = workspace("bridge-drift");
+    let generated = generate(&dir, "ruby", "gen", Some(&library_name()), false);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let file = dir.join("gen").join("yashy_bridge.rb");
+    let text = fs::read_to_string(&file).expect("the Ruby bridge is written");
+    assert!(text.contains("yashy_fn_twice"), "{text}");
+    assert!(text.contains("yashy_fn_is_even"), "{text}");
+    assert!(text.contains("yashy_fn_negate"), "{text}");
+    assert!(text.contains("TYPE_LONG_LONG"), "{text}");
+    assert!(text.contains("TYPE_CHAR"), "{text}");
+
+    let clean = generate(&dir, "ruby", "gen", Some(&library_name()), true);
+    assert!(
+        clean.status.success(),
+        "an untouched bridge must check clean:\n{}",
+        String::from_utf8_lossy(&clean.stderr)
+    );
+
+    fs::write(&file, format!("{text}\n# hand edit\n")).expect("the bridge is editable");
+    let drifted = generate(&dir, "ruby", "gen", Some(&library_name()), true);
+    assert!(!drifted.status.success(), "a hand edit must fail --check");
+    let stderr = String::from_utf8_lossy(&drifted.stderr);
+    assert!(stderr.contains("is stale"), "{stderr}");
+    assert!(stderr.contains("yashyc bridge --host ruby"), "{stderr}");
+}
+
+#[test]
+fn checked_in_examples_match_the_generator() {
+    // The examples under `examples/interop/` are the bridges a reader copies,
+    // so they are held to the generator: `--check` must pass byte for byte.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (host, library) in [
+        ("ruby", None),
+        ("go", Some("mathx")),
+        ("dotnet", Some("libmathx")),
+    ] {
+        let mut command = Command::new(common::yashyc());
+        command
+            .arg("bridge")
+            .arg("--host")
+            .arg(host)
+            .arg("--out")
+            .arg(format!("examples/interop/{host}"));
+        if let Some(library) = library {
+            command.arg("--library").arg(library);
+        }
+        command
+            .arg("--check")
+            .arg("examples/interop/mathx.ya")
+            .current_dir(&root);
+        let output = command.output().expect("the CLI must run");
+        assert!(
+            output.status.success(),
+            "the {host} example bridge has drifted:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn ruby_fiddle_calls_the_shared_library() {
+    if !available("ruby") {
+        eprintln!("skipping: this host has no Ruby");
+        return;
+    }
+    let dir = workspace("bridge-ruby");
+    let library = build_shared(&dir);
+    let generated = generate(&dir, "ruby", "gen", Some(&library_name()), false);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    common::write(
+        &dir,
+        "call.rb",
+        "require_relative \"gen/yashy_bridge\"\n\
+         functions = YashyBridge.load(ARGV[0])\n\
+         puts functions.twice(21)\n\
+         puts functions.is_even(4)\n\
+         puts functions.negate(false)\n",
+    );
+    let output = Command::new("ruby")
+        .arg("call.rb")
+        .arg(&library)
+        .current_dir(&dir)
+        .output()
+        .expect("Ruby must run");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(stdout(&output), "42\n1\n1\n");
+}
+
+#[test]
+fn go_cgo_calls_the_shared_library() {
+    if !available_with("go", "version") {
+        eprintln!("skipping: this host has no Go toolchain");
+        return;
+    }
+    let dir = workspace("bridge-go");
+    let library = build_shared(&dir);
+    let generated = generate(&dir, "go", "gen", Some("mathx"), false);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    // The generated bridge links `-lmathx`. Unix finds the shared object beside
+    // it; Windows links an import library, which `prepare_go_library` builds
+    // from the same export list. A host without a C compiler cannot run cgo;
+    // that is a skip, not a failed bridge.
+    let Some(cc) = go_c_compiler() else {
+        eprintln!("skipping: Go is present but no C compiler is");
+        return;
+    };
+    if !prepare_go_library(&dir, &library, cc) {
+        eprintln!("skipping: Go is present but no Windows import-library tool is");
+        return;
+    }
+    common::write(&dir, "gen/go.mod", "module bridgeapp\n\ngo 1.21\n");
+    common::write(
+        &dir,
+        "gen/main.go",
+        "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(Twice(21))\n\tfmt.Println(IsEven(4))\n\tfmt.Println(Negate(false))\n}\n",
+    );
+    let mut go = Command::new("go");
+    go.arg("run")
+        .arg(".")
+        .current_dir(dir.join("gen"))
+        .env("CGO_ENABLED", "1")
+        .env("CC", cc);
+    if std::env::consts::OS != "windows" {
+        let gen = dir.join("gen");
+        let existing = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+        go.env(
+            "LD_LIBRARY_PATH",
+            if existing.is_empty() {
+                gen.to_string_lossy().into_owned()
+            } else {
+                format!("{}:{}", gen.to_string_lossy(), existing)
+            },
+        );
+    }
+    let output = go.output().expect("Go must run");
+    assert!(
+        output.status.success(),
+        "the Go caller must build and run:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(stdout(&output), "42\ntrue\ntrue\n");
+}
+
+#[test]
+fn dotnet_pinvoke_calls_the_shared_library() {
+    if !available("dotnet") {
+        eprintln!("skipping: this host has no .NET SDK");
+        return;
+    }
+    let dir = workspace("bridge-dotnet");
+    let library = build_shared(&dir);
+    let generated = generate(&dir, "dotnet", "gen", Some("libmathx"), false);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let version = Command::new("dotnet")
+        .arg("--version")
+        .output()
+        .expect("the SDK must report its version");
+    let major = String::from_utf8_lossy(&version.stdout)
+        .split('.')
+        .next()
+        .and_then(|part| part.parse::<u32>().ok())
+        .unwrap_or(8);
+    common::write(
+        &dir,
+        "gen/app.csproj",
+        &format!(
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <OutputType>Exe</OutputType>\n    <TargetFramework>net{major}.0</TargetFramework>\n    <AssemblyName>app</AssemblyName>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>enable</ImplicitUsings>\n  </PropertyGroup>\n</Project>\n"
+        ),
+    );
+    common::write(
+        &dir,
+        "gen/Program.cs",
+        "Console.WriteLine(YashyBridge.Twice(21));\nConsole.WriteLine(YashyBridge.IsEven(4));\nConsole.WriteLine(YashyBridge.Negate(false));\n",
+    );
+    let built = Command::new("dotnet")
+        .args(["build", "-c", "Release", "-o", "out", "--nologo"])
+        .current_dir(dir.join("gen"))
+        .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+        .env("DOTNET_NOLOGO", "1")
+        .output()
+        .expect("the SDK must build");
+    assert!(
+        built.status.success(),
+        "the .NET caller must build:\n{}\n{}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr)
+    );
+    // P/Invoke resolves the library beside the assembly, not in the working
+    // directory, so copy it where the runtime looks.
+    fs::copy(&library, dir.join("gen").join("out").join(library_name()))
+        .expect("the library copies beside the assembly");
+    let output = Command::new("dotnet")
+        .arg("out/app.dll")
+        .current_dir(dir.join("gen"))
+        .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+        .env("DOTNET_NOLOGO", "1")
+        .output()
+        .expect("the .NET caller must run");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(stdout(&output), "42\nTrue\nTrue\n");
+}
+
+/// The C compiler cgo may use, preferring the one this repository builds with.
+fn go_c_compiler() -> Option<&'static str> {
+    for candidate in ["clang", "gcc", "cc"] {
+        if available(candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Put the shared library where `-lmathx` finds it, and on Windows build the
+/// import library that name refers to.
+///
+/// Unix linkers resolve `-lmathx` to `libmathx.so` or `libmathx.dylib` in the
+/// generated directory. Windows linkers never link a DLL directly: GNU ld
+/// wants `libmathx.dll.a`, and an MSVC-targeting lld-link wants `mathx.lib`.
+/// Both are the same import-library file under the two names, produced by
+/// `dlltool` from a `.def` naming the exports this test's library publishes.
+/// Returns `false` only when Windows needs that tool and none is installed.
+fn prepare_go_library(dir: &Path, library: &Path, _cc: &str) -> bool {
+    let gen = dir.join("gen");
+    fs::copy(library, gen.join(library_name())).expect("the library copies");
+    if std::env::consts::OS != "windows" {
+        return true;
+    }
+    let tool = if available("llvm-dlltool") {
+        "llvm-dlltool"
+    } else if available("dlltool") {
+        "dlltool"
+    } else {
+        return false;
+    };
+    let machine = match std::env::consts::ARCH {
+        "x86_64" => "i386:x86-64",
+        "aarch64" => "arm64",
+        _ => return false,
+    };
+    let def = gen.join("mathx.def");
+    fs::write(
+        &def,
+        "LIBRARY libmathx\nEXPORTS\n    yashy_fn_is_even\n    yashy_fn_negate\n    yashy_fn_twice\n",
+    )
+    .expect("the .def is writable");
+    let import = gen.join("libmathx.dll.a");
+    let mut command = Command::new(tool);
+    if tool == "llvm-dlltool" {
+        command.args(["-m", machine]);
+    }
+    let output = command
+        .args(["-d"])
+        .arg(&def)
+        .args(["-l"])
+        .arg(&import)
+        .output()
+        .expect("dlltool must run");
+    assert!(
+        output.status.success(),
+        "building the import library failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::copy(&import, gen.join("mathx.lib")).expect("the import library copies");
+    true
+}

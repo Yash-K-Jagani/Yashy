@@ -54,7 +54,7 @@ fn a_header_is_generated_from_public_c_compatible_functions() {
     assert!(ok, "{output}");
     let header = fs::read_to_string(dir.join("out.h")).expect("the header is written");
     assert!(header.contains("YASHY_GENERATED_H"), "{header}");
-    assert!(header.contains("#define YASHY_ABI_VERSION 2"), "{header}");
+    assert!(header.contains("#define YASHY_ABI_VERSION 3"), "{header}");
     assert!(
         header.contains("#ifdef __cplusplus\nextern \"C\" {"),
         "a C++ caller gets C linkage: {header}"
