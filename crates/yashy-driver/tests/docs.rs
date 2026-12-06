@@ -492,8 +492,13 @@ fn interop_matrix() -> String {
            so `wasm32-unknown-unknown` and the cross matrix are not measured.\n\
          - **Embedding an interpreter**: a Yashy program cannot yet embed Lua,\n\
            Python or QuickJS through a capability-gated package.\n\
-         - **Portable SIMD**, **`dlopen`**, **the `-sys` package convention** and\n\
-           **the embedding matrix**: named in the Phase 12 plan, not shipped.\n",
+         - **Portable SIMD**, **the `-sys` package convention** and\n\
+           **the embedding matrix**: named in the Phase 12 plan, not shipped.\n\
+         \n\
+         A shared library can also be loaded at run time: `os.open` resolves a\n\
+         path, `Library.symbol` resolves one name, and both answer `Result`. The\n\
+         loader is capability-gated and, under the sandbox, confined to the read\n\
+         allowlist. See [FFI conformance](ffi.md).\n",
     );
     text
 }

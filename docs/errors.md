@@ -58,6 +58,8 @@ the declaration or import involved when that is not obvious.
 | [E0900](errors/E0900.md) | duplicate extern symbol |
 | [E0901](errors/E0901.md) | malformed extern declaration |
 | [E0902](errors/E0902.md) | misplaced variadic marker |
+| [E0903](errors/E0903.md) | aggregate across the C boundary |
+| [E0904](errors/E0904.md) | unsupported C ABI |
 | [E1000](errors/E1000.md) | leaked linear value |
 | [E1002](errors/E1002.md) | spread operand used after the literal |
 | [E1003](errors/E1003.md) | arena value escapes its block |

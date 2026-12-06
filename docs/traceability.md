@@ -300,6 +300,22 @@ Tests:
 - `crates/yashy-driver/tests/e2e.rs`
 - `crates/yashy-parser/tests/externs.rs`
 
+## `FFI-4`
+
+Codes: `E0903`
+
+Tests:
+
+- `crates/yashy-driver/tests/ffi_conformance.rs`
+
+## `FFI-5`
+
+Codes: `E0904`
+
+Tests:
+
+- `crates/yashy-driver/tests/ffi_conformance.rs`
+
 ## `FIELD-1`
 
 Codes: `E0200`

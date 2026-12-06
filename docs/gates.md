@@ -1218,8 +1218,8 @@ dropped:
   the measured program in `source`. Closing it needs the compiler to emit the
   instrumentation and the coverage-map records itself (tracking LLVM's coverage
   format version), and the two coverage tests then assert `.ya` files again.
-- Phase 12: WASM/cross targets, JS bridge, portable SIMD, `dlopen`,
-  the `-sys` convention and the embedding matrix. C++ through the C ABI, a C
+- Phase 12: WASM/cross targets, JS bridge, portable SIMD, the `-sys` convention
+  and the embedding matrix. C++ through the C ABI, a C
   caller and a Python `ctypes` caller now ship (2026-12-04,
   `--test library_interop`). The generated header is ABI version 3, crosses
   strings by value with the runtime's inline buffer and `yashy_str_len`/
@@ -1244,7 +1244,22 @@ dropped:
   `offsetof` against a compiled C probe and `--check` as the drift gate
   (2026-12-06, `--test bindgen`); a bitfield, union, macro, `static inline`
   function or function pointer is named in `// Skipped by bindgen:` rather than
-  guessed. The two hand-written C shims (`crypto`, `sqlite`) no
+  guessed. The C boundary is one conformance matrix (2026-12-06,
+  `--test ffi_conformance`): a C fixture and two callers — a Yashy program and a
+  C twin — agree byte for byte on every integer width and signedness, `bool`,
+  `char`, `repr(C)` enums in both directions, a struct by pointer, arrays as
+  pointer plus length, variadics, null as `Option[*const u8]` in both
+  directions, and `extern "C"`/`extern "system"`. Two shapes are refused with a
+  code rather than a crash: an aggregate by value (a struct, array,
+  non-pointer `Option`, `Result`, tuple or function value) is
+  [E0903](errors/E0903.md), because the emitter does not lower a target's
+  aggregate ABI, and the 32-bit `stdcall`/`fastcall`/`vectorcall` names are
+  [E0904](errors/E0904.md). A struct by value used to compile and crash; that
+  row is now the diagnostic's test, and `docs/ffi.md` renders the same matrix
+  (`--test ffi_conformance`, `UPDATE_GOLDEN=1`). `dlopen` ships as a capability
+  (2026-12-06): `os.open`, `Library.symbol` and `Library.close` wrap the
+  Win32/`posix` loader, require the `ffi` grant, are confined to the sandbox's
+  read allowlist, and answer `Result` rather than a sentinel. The two hand-written C shims (`crypto`, `sqlite`) no
   longer copy the string record: they hold an opaque `yashy_str`, so the
   runtime's layout including the inline buffer has one definition.
 - Phase 13: refactor operations all ship a tested subset (rename,

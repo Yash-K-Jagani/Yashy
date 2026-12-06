@@ -94,6 +94,10 @@ pub const DUPLICATE_EXTERN_SYMBOL: &str = "E0900";
 pub const MALFORMED_EXTERN: &str = "E0901";
 /// `...` is written where a variadic marker cannot appear.
 pub const VARIADIC_MISPLACED: &str = "E0902";
+/// A value with an aggregate layout crosses the C boundary by value.
+pub const AGGREGATE_ACROSS_C: &str = "E0903";
+/// An `extern` block names a calling convention this compiler cannot honour.
+pub const UNSUPPORTED_C_ABI: &str = "E0904";
 /// A linear value is never released.
 pub const LEAK: &str = "E1000";
 /// An arena-owned value crosses its block's boundary.
@@ -458,6 +462,18 @@ pub const CODES: &[Code] = &[
         title: "misplaced variadic marker",
         summary: "`...` is written on a Yashy `fn`, in a function type, or somewhere other than the end of an `extern` declaration's parameters.",
         page: include_str!("../../../docs/errors/E0902.md"),
+    },
+    Code {
+        id: AGGREGATE_ACROSS_C,
+        title: "aggregate across the C boundary",
+        summary: "A struct, array, `Option` or `Result` is passed to or returned from C by value, which is not the C ABI.",
+        page: include_str!("../../../docs/errors/E0903.md"),
+    },
+    Code {
+        id: UNSUPPORTED_C_ABI,
+        title: "unsupported C ABI",
+        summary: "An `extern` block names a calling convention that no target this compiler builds for provides.",
+        page: include_str!("../../../docs/errors/E0904.md"),
     },
     Code {
         id: LEAK,
@@ -1041,6 +1057,8 @@ pub fn rule_for(id: &str) -> &'static str {
         DUPLICATE_EXTERN_SYMBOL => "FFI-1",
         MALFORMED_EXTERN => "FFI-2",
         VARIADIC_MISPLACED => "FFI-3",
+        AGGREGATE_ACROSS_C => "FFI-4",
+        UNSUPPORTED_C_ABI => "FFI-5",
         CONTRACT => "CONTRACT-1",
         GRAPHEME_OOB => "RUNTIME-1",
         OVERFLOW => "RUNTIME-2",

@@ -1682,6 +1682,86 @@ impl<'src> Checker<'src> {
             .push((self.file, TypeError::new(span, message).with_code(code)));
     }
 
+    /// Whether `ty` is a shape C passes in a register by value.
+    ///
+    /// The C calling convention a target picks for an aggregate is the target's
+    /// business, and the emitter does not lower that choice: a struct travels in
+    /// one or two registers on some targets and behind a hidden pointer on
+    /// others, and the same declaration would have to mean both. So the one
+    /// shape the boundary accepts is a scalar — an integer, a float, `bool`, a
+    /// `char`, a pointer, a `string`, or a fieldless `repr(C)` enum. Everything
+    /// else is `E0903`, with the pointer form as the fix.
+    fn check_c_carrier(&mut self, ty: &Type, position: &str) {
+        let (code, message) = match &ty.kind {
+            TypeKind::Struct(name) => {
+                let repr_c = self.structs.get(name).is_some_and(|s| s.repr_c);
+                let why = if repr_c {
+                    "C passes a struct in registers or behind a hidden pointer depending on the target, and this compiler does not lower that choice yet"
+                } else {
+                    "it is not `repr(C)`, so it has no C layout"
+                };
+                (
+                    codes::AGGREGATE_ACROSS_C,
+                    format!(
+                        "`{name}` crosses the C boundary {position} by value, but {why}; pass `*const {name}` or `*mut {name}` instead"
+                    ),
+                )
+            }
+            TypeKind::FixedArray(elem, count) => (
+                codes::AGGREGATE_ACROSS_C,
+                format!(
+                    "`[{elem}; {count}]` crosses the C boundary {position} by value, but a C array parameter is a pointer; pass `*const {elem}` and a length instead"
+                ),
+            ),
+            TypeKind::Option(inner)
+                if !matches!(inner.kind, TypeKind::Ptr(_) | TypeKind::CPtr(_)) =>
+            {
+                (
+                    codes::AGGREGATE_ACROSS_C,
+                    format!(
+                        "`{ty}` crosses the C boundary {position} by value, but an `Option` crosses as a pointer; only `Option[*const T]` and `Option[*mut T]` are allowed"
+                    ),
+                )
+            }
+            TypeKind::Result(..) => (
+                codes::AGGREGATE_ACROSS_C,
+                format!(
+                    "`{ty}` crosses the C boundary {position} by value, but a `Result` is a tagged aggregate; return a pointer and an out-parameter instead"
+                ),
+            ),
+            TypeKind::Func(..) => (
+                codes::AGGREGATE_ACROSS_C,
+                format!(
+                    "a function value crosses the C boundary {position} by value, but a Yashy function is a closure (a code pointer and an environment), not a C function pointer; a callback has no C spelling yet"
+                ),
+            ),
+            TypeKind::Enum(name) => {
+                if self.enums.get(name).is_some_and(|e| e.repr_c) {
+                    return;
+                }
+                (
+                    codes::AGGREGATE_ACROSS_C,
+                    format!(
+                        "`{name}` crosses the C boundary {position} by value, but it is not `repr(C)`, so it has no C `int` shape; declare the enum `repr(C)`"
+                    ),
+                )
+            }
+            TypeKind::Slice(..)
+            | TypeKind::Map(..)
+            | TypeKind::Mutex
+            | TypeKind::Channel(..)
+            | TypeKind::Task(..)
+            | TypeKind::Tuple(..) => (
+                codes::AGGREGATE_ACROSS_C,
+                format!(
+                    "`{ty}` is a Yashy aggregate and has no C representation; it cannot cross the boundary {position}"
+                ),
+            ),
+            _ => return,
+        };
+        self.error_code(ty.span, code, message);
+    }
+
     /// Record an `extern` declaration's linker symbol.
     ///
     /// The symbol is `link_name`'s value when the declaration wrote one and the
@@ -4229,7 +4309,23 @@ impl<'src> Checker<'src> {
                 );
                 self.record_origin(name, public);
             }
-            Item::Extern { decls, .. } => {
+            Item::Extern { abi, decls, span, .. } => {
+                if let Some(abi) = abi {
+                    // Every target this compiler builds for is 64-bit. The
+                    // 32-bit x86 conventions (`stdcall`, `fastcall`) do not
+                    // exist there, and `vectorcall` is a different ABI the
+                    // emitter does not produce. Accepting the word and emitting
+                    // the default would be a promise the program cannot keep.
+                    if abi != "C" && abi != "system" {
+                        self.error_code(
+                            *span,
+                            codes::UNSUPPORTED_C_ABI,
+                            format!(
+                                "`extern \"{abi}\"` is not a calling convention this compiler can honour: every target it builds for is 64-bit, where only \"C\" (and its alias \"system\") is implemented"
+                            ),
+                        );
+                    }
+                }
                 for decl in decls {
                     let param_tys: Vec<Type> = decl
                         .params
@@ -4240,6 +4336,12 @@ impl<'src> Checker<'src> {
                         Some(ty) => self.resolve_or_report_in(ty, decl.span, true, true),
                         None => prim(TypeKind::Unit),
                     };
+                    for ty in &param_tys {
+                        self.check_c_carrier(ty, "as a parameter");
+                    }
+                    if !matches!(ret_ty.kind, TypeKind::Unit) {
+                        self.check_c_carrier(&ret_ty, "as the return value");
+                    }
                     let sig = FnSig {
                         params: param_tys.clone(),
                         param_names: decl.params.iter().map(|p| p.name.clone()).collect(),

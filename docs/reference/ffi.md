@@ -88,6 +88,28 @@ is `Some(address)`, and `free(None)` is a no-op because libc accepts null.
 
 Corpus: [null_ffi.ya](../../crates/yashy-driver/tests/programs/null_ffi.ya).
 
+## A signature carries scalars, not aggregates
+
+**FFI-4.** An `extern` parameter and return type is a value the C calling
+convention passes in a register: the C integers (`i8`, `u16`, `u32`, `usize`,
+…), `int`, `float`, `bool`, `char`, a pointer, a `string`, or a fieldless
+`repr(C)` enum. A `repr(C)` enum is a C `int`; the call passes its tag.
+
+A struct, a fixed array, a non-pointer `Option`, a `Result`, a tuple or a
+function value has no single ABI spelling across x86-64 SysV, Windows x64 and
+AArch64, and the emitter does not lower that choice. Each is
+[E0903](../errors/E0903.md), and the diagnostic names the pointer form:
+`*const T`/`*mut T` for a struct, `*const T` and a length for an array,
+`Option[*const T]`/`Option[*mut T]` for a nullable pointer.
+
+**FFI-5.** The ABI string is `"C"` or `"system"`, its alias on every supported
+platform. `"stdcall"`, `"fastcall"` and `"vectorcall"` name conventions that do
+not exist on the 64-bit targets this compiler builds for, and are
+[E0904](../errors/E0904.md) rather than a link error.
+
+Corpus: [ffi_conformance.rs](../../crates/yashy-driver/tests/ffi_conformance.rs),
+[null_ffi.ya](../../crates/yashy-driver/tests/programs/null_ffi.ya).
+
 ## `repr(C)` fixes the layout
 
 **TYPE-7.** `repr(C)` is a clause on a `struct`, an `object` or a fieldless

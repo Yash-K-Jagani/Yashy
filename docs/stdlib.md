@@ -2148,6 +2148,18 @@ enum Platform
 
 The host operating system.
 
+### `Library.close`
+
+```yashy
+fn close(Library self) -> int
+```
+
+### `Library.symbol`
+
+```yashy
+fn symbol(Library self, string name) -> Result[int, string]
+```
+
 ### `arch`
 
 ```yashy
@@ -2155,6 +2167,15 @@ fn arch() -> Arch
 ```
 
 The CPU architecture this executable is running on.
+
+### `open`
+
+```yashy
+fn open(string path) -> Result[Library, string]
+```
+
+Load a shared library by path. A missing file, a denied capability or a
+path outside the sandbox allowlist is an `Err` carrying the loader's reason.
 
 ### `pid`
 
@@ -2171,6 +2192,20 @@ fn platform() -> Platform
 ```
 
 The operating system this executable is running on.
+
+### `Library`
+
+```yashy
+struct Library
+```
+
+An open shared library.
+
+`symbol` resolves one name in it; `close` unloads it. The handle is opaque:
+Yashy has no cast from a data pointer to a function pointer, so a resolved
+address is passed back to the C boundary rather than called from Yashy.
+Loading requires the `ffi` capability, and a sandboxed program may name
+only a library inside its read allowlist.
 
 ## `par_iter`
 

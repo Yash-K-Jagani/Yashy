@@ -64,5 +64,10 @@ strings by value.
 so `wasm32-unknown-unknown` and the cross matrix are not measured.
 - **Embedding an interpreter**: a Yashy program cannot yet embed Lua,
 Python or QuickJS through a capability-gated package.
-- **Portable SIMD**, **`dlopen`**, **the `-sys` package convention** and
+- **Portable SIMD**, **the `-sys` package convention** and
 **the embedding matrix**: named in the Phase 12 plan, not shipped.
+
+A shared library can also be loaded at run time: `os.open` resolves a
+path, `Library.symbol` resolves one name, and both answer `Result`. The
+loader is capability-gated and, under the sandbox, confined to the read
+allowlist. See [FFI conformance](ffi.md).

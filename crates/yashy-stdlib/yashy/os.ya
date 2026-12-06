@@ -64,3 +64,48 @@ pub fn arch() -> Arch {
 pub fn pid() -> int {
     return yashy_pid();
 }
+
+extern "C" {
+    unsafe fn yashy_dlopen(* const u8 path) -> int;
+    unsafe fn yashy_dlsym(int handle, * const u8 name) -> int;
+    unsafe fn yashy_dlclose(int handle) -> int;
+    unsafe fn yashy_dl_error() -> string;
+}
+
+/// An open shared library.
+///
+/// `symbol` resolves one name in it; `close` unloads it. The handle is opaque:
+/// Yashy has no cast from a data pointer to a function pointer, so a resolved
+/// address is passed back to the C boundary rather than called from Yashy.
+/// Loading requires the `ffi` capability, and a sandboxed program may name
+/// only a library inside its read allowlist.
+pub struct Library {
+    handle: int,
+}
+
+impl Library {
+    /// Resolve `name` in this library. A missing symbol is an `Err` naming it,
+    /// never an address the checker cannot see.
+    pub fn symbol(self, string name) -> Result[int, string] {
+        const found = yashy_dlsym(self.handle, name);
+        if found != 0 {
+            return Ok(found);
+        }
+        return Err(yashy_dl_error());
+    }
+
+    /// Unload the library. Answers `0` on success and `-1` on failure.
+    pub fn close(self) -> int {
+        return yashy_dlclose(self.handle);
+    }
+}
+
+/// Load a shared library by path. A missing file, a denied capability or a
+/// path outside the sandbox allowlist is an `Err` carrying the loader's reason.
+pub fn open(string path) -> Result[Library, string] {
+    const found = yashy_dlopen(path);
+    if found != 0 {
+        return Ok(Library { handle: found });
+    }
+    return Err(yashy_dl_error());
+}

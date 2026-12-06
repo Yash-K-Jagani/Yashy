@@ -139,6 +139,13 @@ licenses the C spellings `u8`, `i32` and friends inside the item; outside it,
 the language's own `int`, `float`, `bool` and `char` are the names a program
 uses.
 
+A `repr(C)` struct crosses the boundary by pointer (`*const Point` or
+`*mut Point`). Whether C passes a struct in registers or behind a hidden
+pointer differs between targets, and this compiler does not lower that choice,
+so a struct written by value in an `extern` signature is `E0903`. The ABI
+string is `"C"` or its alias `"system"`; the 32-bit `"stdcall"` and
+`"fastcall"` names, and `"vectorcall"`, are `E0904`.
+
 `sizeof`, `alignof` and `offsetof` are compile-time queries. They fold to `int`
 literals in the typed tree, so no runtime call is emitted. The C half of the
 differential test prints the same five numbers:
@@ -174,6 +181,8 @@ asking a plain struct for a field offset is `E0108`.
 | `E0900` | Two declarations share a symbol but disagree about its signature, or a declaration collides with a Yashy function of the same name. |
 | `E0901` | An `extern` declaration is malformed: an empty `link_name`, or a clause on something that is not a declaration. |
 | `E0902` | `...` is not the last parameter, or appears on a Yashy `fn` or a function type. |
+| `E0903` | A struct, array, non-pointer `Option`, `Result`, tuple or function value crosses the C boundary by value. |
+| `E0904` | The ABI string is not `"C"` or `"system"`. |
 | `E0106` | `repr(C)` is on an item that cannot have one, or a `repr(C)` enum has a payload. |
 | `E0107` | `sizeof` or `alignof` names a type the checker does not know. |
 | `E0108` | `offsetof` names a struct that is not `repr(C)`, or a field it does not have. |

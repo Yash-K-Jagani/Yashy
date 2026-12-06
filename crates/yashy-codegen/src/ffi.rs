@@ -40,6 +40,12 @@ pub(crate) fn c_type(ty: &TypeKind) -> String {
     if matches!(ty, TypeKind::Str) {
         return "i8*".to_string();
     }
+    // A `repr(C)` enum is a C `enum`, which is an `int`; the checker admits
+    // only a fieldless `repr(C)` enum here. Its Yashy value is the `{ i32 }`
+    // aggregate the module defines, so the call site passes the tag alone.
+    if matches!(ty, TypeKind::Enum(_)) {
+        return "i32".to_string();
+    }
     repr_type(ty)
 }
 
@@ -119,6 +125,15 @@ pub fn gen_ffi_call(
                 "{pointer} = select i1 {not_none}, i8* {payload}, i8* null"
             ));
             operands.push(format!("i8* {pointer}"));
+        } else if matches!(arg.ty, TypeKind::Enum(_)) {
+            // A `repr(C)` enum is the `{ i32 }` aggregate; C takes the tag.
+            let tag = ctx.tmp();
+            ctx.push(format!(
+                "{tag} = extractvalue {} {}, 0",
+                repr_type(&arg.ty),
+                arg.value
+            ));
+            operands.push(format!("i32 {tag}"));
         } else {
             // Everything else -- integers, floats, raw pointers -- is already
             // the machine value C wants.
@@ -187,6 +202,16 @@ pub fn gen_ffi_call(
         return option;
     }
 
+    if !result.is_empty() && matches!(decl.ret.kind, TypeKind::Enum(_)) {
+        // C answered with the tag; rebuild the `{ i32 }` aggregate the caller
+        // holds.
+        let tagged = ctx.tmp();
+        ctx.push(format!(
+            "{tagged} = insertvalue {} undef, i32 {result}, 0",
+            repr_type(&decl.ret.kind)
+        ));
+        return tagged;
+    }
     result
 }
 

@@ -122,6 +122,163 @@ long long yashy_pid(void) {
 #endif
 }
 
+/* ---- Dynamic loading (phase 12, Task 7) ----------------------------------
+ *
+ * `dlopen` is a capability, not an escape hatch. Before the loader is asked
+ * for a library the runtime checks the manifest's `ffi` grant, and while a
+ * sandbox is active the path must sit inside the read allowlist the launcher
+ * resolved. A refusal is a null handle with the reason in `yashy_dl_error`,
+ * which the Yashy wrapper turns into an `Err`; it never aborts the process.
+ */
+
+static char yashy_dl_last_error[512];
+
+static void yashy_dl_set_error(const char *message) {
+    if (message == NULL) {
+        message = "unknown loader error";
+    }
+    size_t length = strlen(message);
+    if (length >= sizeof yashy_dl_last_error) {
+        length = sizeof yashy_dl_last_error - 1;
+    }
+    memcpy(yashy_dl_last_error, message, length);
+    yashy_dl_last_error[length] = '\0';
+}
+
+/** The reason the last load or symbol lookup failed, as an owned string. */
+yashy_str *yashy_dl_error(void) {
+    return yashy_str_from_bytes((const uint8_t *)yashy_dl_last_error,
+                                (long long)strlen(yashy_dl_last_error));
+}
+
+/* Canonicalise the way the launcher's allowlist was canonicalised: Windows
+ * `GetFullPathNameA`, POSIX `realpath`. */
+static int yashy_dl_canonical(const char *path, char *out, size_t out_size) {
+#if defined(_WIN32)
+    DWORD got = GetFullPathNameA(path, (DWORD)out_size, out, NULL);
+    return got != 0 && (size_t)got < out_size;
+#else
+    return realpath(path, out) != NULL;
+#endif
+}
+
+/* Is `canonical` inside one of the `;`-separated roots in `list`? */
+static int yashy_dl_listed(const char *list, const char *canonical) {
+    if (list == NULL || list[0] == '\0') {
+        return 0;
+    }
+    const char *cursor = list;
+    while (*cursor != '\0') {
+        const char *separator = strchr(cursor, ';');
+        size_t root_length =
+            separator != NULL ? (size_t)(separator - cursor) : strlen(cursor);
+        if (root_length > 0 && strncmp(canonical, cursor, root_length) == 0) {
+            char next = canonical[root_length];
+            if (next == '\0' || next == '/' || next == '\\') {
+                return 1;
+            }
+        }
+        if (separator == NULL) {
+            break;
+        }
+        cursor = separator + 1;
+    }
+    return 0;
+}
+
+static int yashy_dl_permitted(const char *path) {
+    if (!yashy_capability_has("ffi")) {
+        yashy_dl_set_error("capability denied: ffi");
+        return 0;
+    }
+    const char *sandbox = getenv("YASHY_SANDBOX");
+    if (sandbox == NULL || sandbox[0] != '1') {
+        return 1;
+    }
+    char canonical[4096];
+    if (!yashy_dl_canonical(path, canonical, sizeof canonical)) {
+        yashy_dl_set_error("the library path does not resolve");
+        return 0;
+    }
+    if (!yashy_dl_listed(getenv("YASHY_SANDBOX_READ"), canonical)) {
+        yashy_dl_set_error("path outside the sandbox allowlist");
+        return 0;
+    }
+    return 1;
+}
+
+/** Load a shared library by path. 0 on failure; see `yashy_dl_error`. */
+long long yashy_dlopen(const char *path) {
+    if (path == NULL || path[0] == '\0') {
+        yashy_dl_set_error("empty library path");
+        return 0;
+    }
+    if (!yashy_dl_permitted(path)) {
+        return 0;
+    }
+    yashy_dl_last_error[0] = '\0';
+#if defined(_WIN32)
+    HMODULE handle = LoadLibraryA(path);
+    if (handle == NULL) {
+        char message[256];
+        snprintf(message, sizeof message,
+                 "LoadLibrary failed with error %lu",
+                 (unsigned long)GetLastError());
+        yashy_dl_set_error(message);
+    }
+    return (long long)(intptr_t)handle;
+#else
+    void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (handle == NULL) {
+        const char *reason = dlerror();
+        yashy_dl_set_error(reason != NULL ? reason : "dlopen failed");
+        return 0;
+    }
+    return (long long)(intptr_t)handle;
+#endif
+}
+
+/** Resolve one symbol in a loaded library. 0 on failure. */
+long long yashy_dlsym(long long handle, const char *name) {
+    if (handle == 0) {
+        yashy_dl_set_error("no library handle");
+        return 0;
+    }
+    if (name == NULL || name[0] == '\0') {
+        yashy_dl_set_error("empty symbol name");
+        return 0;
+    }
+#if defined(_WIN32)
+    void *symbol = (void *)GetProcAddress((HMODULE)(intptr_t)handle, name);
+    if (symbol == NULL) {
+        char message[256];
+        snprintf(message, sizeof message, "symbol `%s` not found", name);
+        yashy_dl_set_error(message);
+    }
+    return (long long)(intptr_t)symbol;
+#else
+    dlerror();
+    void *symbol = dlsym((void *)(intptr_t)handle, name);
+    if (symbol == NULL) {
+        const char *reason = dlerror();
+        yashy_dl_set_error(reason != NULL ? reason : "symbol not found");
+    }
+    return (long long)(intptr_t)symbol;
+#endif
+}
+
+/** Unload a library. `0` on success, `-1` on failure; 0 is a no-op. */
+int yashy_dlclose(long long handle) {
+    if (handle == 0) {
+        return 0;
+    }
+#if defined(_WIN32)
+    return FreeLibrary((HMODULE)(intptr_t)handle) ? 0 : -1;
+#else
+    return dlclose((void *)(intptr_t)handle) == 0 ? 0 : -1;
+#endif
+}
+
 /** Nanoseconds since the Unix epoch, from the wall clock. */
 long long yashy_now_unix_ns(void) {
     /* `--deterministic` fixes the nanosecond clock as well as `now()`; the

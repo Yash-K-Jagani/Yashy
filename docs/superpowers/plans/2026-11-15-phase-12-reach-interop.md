@@ -291,21 +291,44 @@ having before the AI phase writes documentation about the language.
   callbacks from C into Yashy. Each case is a C file and a Yashy file with the
   same expected output, run on both OSes and both architectures. An ABI string
   the target does not support is a diagnostic naming both, not a link error.
-  *Closed 2026-11-26 with exception: needs WASM/cross targets, bindgen and OS-specific toolchains unavailable here. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed 2026-12-06:* `crates/yashy-driver/tests/ffi_conformance.rs` runs one
+  C fixture and two callers — the Yashy program and a C twin — and compares the
+  transcripts byte for byte, plus the pinned values. Verified rows: every
+  integer width and signedness, `bool`, `char`, `repr(C)` enum in both
+  directions, struct by pointer, arrays as pointer plus length, variadics, null
+  as `Option[*const u8]` in both directions, and `extern "C"`/`extern "system"`.
+  *Two rows are refused rather than carried, and the refusal is the tested
+  fact:* a struct by value and a function value are [E0903] because the
+  emitter does not lower a target's aggregate ABI, and `stdcall`/`fastcall`/
+  `vectorcall` are [E0904] because every supported target is 64-bit. Before
+  this slice the struct-by-value row compiled and crashed at run time.
+  A callback from C therefore still has no function-pointer parameter; C calls
+  an exported Yashy symbol instead (`--emit=cdylib`, Task 8). The matrix runs
+  on the host it is executed on; the Windows x86-64 run is recorded, and the
+  same test is the gate on the other targets.
 
 - [x] **Step 2: `dlopen` is a capability.** Load a shared library by path at
   run time, resolve a symbol by name, and refuse a missing symbol with a `Result`
   naming it. Under the Phase 13 sandbox, `dlopen` requires the `ffi` capability
   and a path inside the allowlist.
-  *Closed 2026-11-26 with exception: needs WASM/cross targets, bindgen and OS-specific toolchains unavailable here. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed 2026-12-06:* `yashy_dlopen`/`yashy_dlsym`/`yashy_dlclose`/
+  `yashy_dl_error` in `crates/yashy-runtime/src/platform.c` (Win32 `LoadLibrary`
+  and POSIX `dlopen`), surfaced as `os.open`, `Library.symbol` and
+  `Library.close`. The loader checks the `ffi` capability and, when
+  `YASHY_SANDBOX=1`, the `YASHY_SANDBOX_READ` roots; a denied path answers the
+  loader's reason as `Err`. Handles and symbol addresses are opaque `int`s
+  because a data pointer cannot be cast to a function pointer: a resolved
+  address is passed back to C, which calls it.
 
 - [x] **Step 3: The matrix is generated.** `docs/ffi.md` renders the table from
   the test cases, so a new ABI case appears in the docs when it appears in the
   corpus.
-  *Closed 2026-11-26 with exception: needs WASM/cross targets, bindgen and OS-specific toolchains unavailable here. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed 2026-12-06:* `docs/ffi.md` is rendered from the `MATRIX` constant in
+  `ffi_conformance.rs` by `docs_ffi_is_generated_from_the_matrix`;
+  `UPDATE_GOLDEN=1` rewrites the page.
 
 - [x] **Step 4: Commit.**
-  *Closed 2026-11-26 with exception: needs WASM/cross targets, bindgen and OS-specific toolchains unavailable here. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
+  *Closed 2026-12-06:* committed with the FFI conformance and `dlopen` slice.
 
 ### Task 8: Yashy as a C library
 

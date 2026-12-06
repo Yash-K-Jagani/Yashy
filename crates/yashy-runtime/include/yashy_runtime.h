@@ -617,6 +617,14 @@ void yashy_slice_free(yashy_slice *slice);
 long long yashy_monotonic_ns(void);
 int yashy_platform_id(void);
 int yashy_arch_id(void);
+/* Dynamic loading (phase 12, Task 7). The loader is reachable only with the
+ * `ffi` capability, and a sandboxed program may name only a library inside its
+ * read allowlist. A handle and a symbol are opaque integers; 0 means failure
+ * and `yashy_dl_error` is the owned reason. */
+long long yashy_dlopen(const char *path);
+long long yashy_dlsym(long long handle, const char *name);
+int yashy_dlclose(long long handle);
+yashy_str *yashy_dl_error(void);
 long long yashy_pid(void);
 long long yashy_now_unix_ns(void);
 long long yashy_random_i64(void);

@@ -37,6 +37,8 @@ Every catalog code names one rule. Rules enforced by construction — properties
 | `FFI-1` | [E0900](errors/E0900.md) | duplicate extern symbol |
 | `FFI-2` | [E0901](errors/E0901.md) | malformed extern declaration |
 | `FFI-3` | [E0902](errors/E0902.md) | misplaced variadic marker |
+| `FFI-4` | [E0903](errors/E0903.md) | aggregate across the C boundary |
+| `FFI-5` | [E0904](errors/E0904.md) | unsupported C ABI |
 | `FIELD-1` | [E0200](errors/E0200.md) | unknown field |
 | `FIELD-2` | [E0201](errors/E0201.md) | missing field |
 | `FIELD-3` | [E0202](errors/E0202.md) | duplicate field |
