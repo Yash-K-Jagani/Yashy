@@ -1,7 +1,12 @@
 // The db interface: one value model, typed rows, a fake driver and a bounded
 // pool. No real database is involved, so the test runs on every host.
 
-import db;
+import conn;
+import error;
+import pool;
+import row;
+import tx;
+import value;
 
 // A fake driver holds a small in-memory table. It implements the `Driver`
 // requirement with receiver methods, so dispatch is static.

@@ -2,7 +2,7 @@
 
 import migrate;
 
-import db;
+import pool;
 
 fn main() {
     const first = migrate.migration("0001_init", "CREATE TABLE item (id INTEGER PRIMARY KEY);");
@@ -57,7 +57,7 @@ fn main() {
     }
     assert(migrate.count(ledger) == 3);
 
-    let p = db.bounded(10);
+    let p = pool.bounded(10);
     p.acquire();
     p.acquire();
     assert(p.snapshot() == "open=2 idle=0 max=10");

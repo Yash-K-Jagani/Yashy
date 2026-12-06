@@ -209,6 +209,20 @@ long long yashy_sqlite_column_int(long long stmt_id, int column) {
     return sqlite3_column_int64(yashy_stmts[stmt_id], column);
 }
 
+double yashy_sqlite_column_double(long long stmt_id, int column) {
+    if (stmt_id <= 0 || stmt_id >= YASHY_SQLITE_MAX_STMT || yashy_stmts[stmt_id] == NULL) return 0.0;
+    return sqlite3_column_double(yashy_stmts[stmt_id], column);
+}
+
+yashy_str *yashy_sqlite_column_name(long long stmt_id, int column) {
+    if (stmt_id <= 0 || stmt_id >= YASHY_SQLITE_MAX_STMT || yashy_stmts[stmt_id] == NULL) {
+        return yashy_sqlite_string("", 0);
+    }
+    const char *name = sqlite3_column_name(yashy_stmts[stmt_id], column);
+    if (name == NULL) return yashy_sqlite_string("", 0);
+    return yashy_sqlite_string(name, -1);
+}
+
 void yashy_sqlite_finalize(long long stmt_id) {
     if (stmt_id <= 0 || stmt_id >= YASHY_SQLITE_MAX_STMT) return;
     if (yashy_stmts[stmt_id] != NULL) sqlite3_finalize(yashy_stmts[stmt_id]);

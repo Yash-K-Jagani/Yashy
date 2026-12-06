@@ -1,0 +1,143 @@
+// The `db.row` module: a result row as parallel arrays. The caller owns
+// every array and releases them with `free_row` exactly once; a driver
+// builds rows through `make_row` so the fields stay private here.
+
+import error;
+import value;
+
+/// A row kept as parallel arrays. The caller owns every array and must call
+/// `free_row` once. Only the array matching a column's tag is meaningful.
+pub struct Row {
+    names: []string,
+    kinds: []int,
+    numbers: []int,
+    reals: []float,
+    texts: []string,
+    flags: []bool,
+}
+
+fn element_int([]int values, int index) -> int {
+    const entry = values[index];
+    return switch entry {
+        case Some(number) {
+            number
+        }
+        default {
+            0
+        }
+    };
+}
+
+fn element_float([]float values, int index) -> float {
+    const entry = values[index];
+    return switch entry {
+        case Some(number) {
+            number
+        }
+        default {
+            0.0
+        }
+    };
+}
+
+fn element_text([]string values, int index) -> string {
+    const entry = values[index];
+    return switch entry {
+        case Some(value) {
+            value
+        }
+        default {
+            ""
+        }
+    };
+}
+
+fn element_bool([]bool values, int index) -> bool {
+    const entry = values[index];
+    return switch entry {
+        case Some(flag) {
+            flag
+        }
+        default {
+            false
+        }
+    };
+}
+
+fn column_slot([]string names, string wanted) -> int {
+    let index = 0;
+    while index < names.len() {
+        const found = element_text(names, index);
+        if found == wanted {
+            return index;
+        }
+        index = index + 1;
+    }
+    return -1;
+}
+
+/// Look up a column. A missing column is an error naming it; a null cell
+/// answers `Ok(None)`; every other cell answers `Ok(Some(value))`.
+pub fn get(Row row, string name) -> Result[Option[Value], DbError] {
+    const names = row.names;
+    const at = column_slot(names, name);
+    if at < 0 {
+        return Err(missing_column(name));
+    }
+    const tag = element_int(row.kinds, at);
+    if tag == 0 {
+        const Option[Value] absent = None;
+        return Ok(absent);
+    }
+    let Value cell = null();
+    if tag == 1 {
+        cell = int_value(element_int(row.numbers, at));
+    } else if tag == 2 {
+        cell = float_value(element_float(row.reals, at));
+    } else if tag == 3 {
+        cell = text(element_text(row.texts, at));
+    } else if tag == 4 {
+        cell = bytes(element_text(row.texts, at));
+    } else {
+        cell = bool_value(element_bool(row.flags, at));
+    }
+    return Ok(Some(cell));
+}
+
+/// The number of columns.
+pub fn column_count(Row row) -> int {
+    const names = row.names;
+    return names.len();
+}
+
+/// Release every array the row owns. Call exactly once per returned row.
+pub fn free_row(Row row) {
+    const names = row.names;
+    const kinds = row.kinds;
+    const numbers = row.numbers;
+    const reals = row.reals;
+    const texts = row.texts;
+    const flags = row.flags;
+    names.free();
+    kinds.free();
+    numbers.free();
+    reals.free();
+    texts.free();
+    flags.free();
+}
+
+/// Build a row from parallel arrays. The caller owns the arrays and must call
+/// `free_row` once; a driver uses this constructor so `Row` fields stay private.
+pub fn make_row(
+[]string names,
+[]int kinds,
+[]int numbers,
+[]float reals,
+[]string texts,
+[]bool flags,
+) -> Row {
+    return Row {
+        names: names, kinds: kinds, numbers: numbers,
+        reals: reals, texts: texts, flags: flags
+    };
+}

@@ -1,0 +1,117 @@
+// The `db.value` module: one typed cell. Only the slot named by `kind` is
+// active; the others hold a safe zero. Null becomes `Option` in `row.get`,
+// never a sentinel.
+
+/// A typed database value. Only the slot named by `kind` is active; the
+/// others hold a safe zero. `Null` becomes `Option` in `get`, never a sentinel.
+pub struct Value {
+    kind: int,
+    number: int,
+    real: float,
+    text: string,
+    flag: bool,
+}
+
+pub fn null() -> Value {
+    return Value {
+        kind: 0, number: 0, real: 0.0, text: "", flag: false
+    };
+}
+
+pub fn int_value(int number) -> Value {
+    return Value {
+        kind: 1, number: number, real: 0.0, text: "", flag: false
+    };
+}
+
+pub fn float_value(float real) -> Value {
+    return Value {
+        kind: 2, number: 0, real: real, text: "", flag: false
+    };
+}
+
+pub fn text(string value) -> Value {
+    return Value {
+        kind: 3, number: 0, real: 0.0, text: value, flag: false
+    };
+}
+
+/// A byte-string value, distinct from text.
+pub fn bytes(string value) -> Value {
+    return Value {
+        kind: 4, number: 0, real: 0.0, text: value, flag: false
+    };
+}
+
+pub fn bool_value(bool flag) -> Value {
+    return Value {
+        kind: 5, number: 0, real: 0.0, text: "", flag: flag
+    };
+}
+
+pub fn is_null(Value value) -> bool {
+    return value.kind == 0;
+}
+
+pub fn as_int(Value value) -> Result[int, string] {
+    if value.kind != 1 {
+        return Err("expected int");
+    }
+    return Ok(value.number);
+}
+
+pub fn as_float(Value value) -> Result[float, string] {
+    if value.kind != 2 {
+        return Err("expected float");
+    }
+    return Ok(value.real);
+}
+
+pub fn as_text(Value value) -> Result[string, string] {
+    if value.kind != 3 {
+        return Err("expected text");
+    }
+    return Ok(value.text);
+}
+
+pub fn as_bytes(Value value) -> Result[string, string] {
+    if value.kind != 4 {
+        return Err("expected bytes");
+    }
+    return Ok(value.text);
+}
+
+pub fn as_bool(Value value) -> Result[bool, string] {
+    if value.kind != 5 {
+        return Err("expected bool");
+    }
+    return Ok(value.flag);
+}
+
+/// A stable tag name: `null`, `int`, `float`, `text`, `bytes`, `bool`.
+pub fn value_name(Value value) -> string {
+    const kind = value.kind;
+    return switch kind {
+        case 0 {
+            "null"
+        }
+        case 1 {
+            "int"
+        }
+        case 2 {
+            "float"
+        }
+        case 3 {
+            "text"
+        }
+        case 4 {
+            "bytes"
+        }
+        case 5 {
+            "bool"
+        }
+        default {
+            "unknown"
+        }
+    };
+}

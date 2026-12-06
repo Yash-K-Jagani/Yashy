@@ -1,0 +1,57 @@
+// The `db.pool` module: a bounded pool of connection ids. Exhaustion is a
+// typed `Busy` error, not a hang; `snapshot` renders the counts for logs.
+
+import error;
+
+/// A bounded pool of connection ids. Exhaustion is a typed error, not a hang.
+pub struct Pool {
+    max: int,
+    open: int,
+    idle: int,
+    next: int,
+}
+
+pub fn bounded(int max) -> Pool {
+    return Pool {
+        max: max, open: 0, idle: 0, next: 0
+    };
+}
+
+impl Pool {
+    /// Acquire a connection id, or `Busy` when the pool is exhausted.
+    pub fn acquire(self: *mut Pool) -> Result[int, DbError] {
+        if self[0].open >= self[0].max {
+            return Err(busy("pool exhausted"));
+        }
+        self[0].next = self[0].next + 1;
+        self[0].open = self[0].open + 1;
+        return Ok(self[0].next);
+    }
+
+    /// Return a connection to the idle set.
+    pub fn release(self: *mut Pool) {
+        if self[0].open > 0 {
+            self[0].open = self[0].open - 1;
+            self[0].idle = self[0].idle + 1;
+        }
+    }
+
+    /// Close every idle connection; live ones are the caller's responsibility.
+    pub fn drain(self: *mut Pool) -> int {
+        const count = self[0].idle;
+        self[0].idle = 0;
+        return count;
+    }
+
+    /// A stable `open=N idle=N max=N` snapshot, suitable for logs.
+    pub fn snapshot(self) -> string {
+        return "open=" + str_from_i64(self.open) + " idle=" + str_from_i64(self.idle)
+        + " max=" + str_from_i64(self.max);
+    }
+
+    /// The same counts as a stable JSON object, for `--json` callers.
+    pub fn snapshot_json(self) -> string {
+        return "{\"open\":" + str_from_i64(self.open) + ",\"idle\":"
+        + str_from_i64(self.idle) + ",\"max\":" + str_from_i64(self.max) + "}";
+    }
+}

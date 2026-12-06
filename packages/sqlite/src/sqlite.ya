@@ -4,6 +4,13 @@
 // Yashy strings and the SQLite C API; the SQL engine itself is the vendored,
 // pinned sqlite3.c. A program never sees a raw pointer: it gets an integer
 // handle and strings, and every failure is a status plus a message.
+//
+// `column_value` and `row` map a stepped row into the shared `db.value` /
+// `db.row` model, so a driver-neutral caller reads SQLite results through
+// the same types every other driver answers with.
+
+import row;
+import value;
 
 extern "C" link "../native/yashy_sqlite_shim.c" {
     unsafe fn c_open(string path) -> int link_name "yashy_sqlite_open";
@@ -18,6 +25,8 @@ extern "C" link "../native/yashy_sqlite_shim.c" {
     unsafe fn c_column_type(int stmt, int column) -> int link_name "yashy_sqlite_column_type";
     unsafe fn c_column_text(int stmt, int column) -> string link_name "yashy_sqlite_column_text";
     unsafe fn c_column_int(int stmt, int column) -> int link_name "yashy_sqlite_column_int";
+    unsafe fn c_column_double(int stmt, int column) -> float link_name "yashy_sqlite_column_double";
+    unsafe fn c_column_name(int stmt, int column) -> string link_name "yashy_sqlite_column_name";
     unsafe fn c_finalize(int stmt) link_name "yashy_sqlite_finalize";
     unsafe fn c_error_message() -> string link_name "yashy_sqlite_error_message";
     unsafe fn c_busy_timeout(int db, int millis) link_name "yashy_sqlite_busy_timeout";
@@ -135,6 +144,81 @@ pub fn column_text(Statement statement, int column) -> string {
 /// One column as an integer.
 pub fn column_int(Statement statement, int column) -> int {
     return c_column_int(statement.id, column);
+}
+
+/// One column as a float.
+pub fn column_double(Statement statement, int column) -> float {
+    return c_column_double(statement.id, column);
+}
+
+/// The declared name of one result column.
+pub fn column_name(Statement statement, int column) -> string {
+    return c_column_name(statement.id, column);
+}
+
+/// One column as a shared `db.value.Value`: the SQLite tag maps onto the
+/// value kinds (1 int, 2 float, 3 text, 4 bytes, 5 null). A blob's bytes
+/// ride in the text slot, as `db.value.bytes` marks them.
+pub fn column_value(Statement statement, int column) -> value.Value {
+    const tag = column_type(statement, column);
+    if tag == 1 {
+        return value.int_value(column_int(statement, column));
+    }
+    if tag == 2 {
+        return value.float_value(column_double(statement, column));
+    }
+    if tag == 3 {
+        return value.text(column_text(statement, column));
+    }
+    if tag == 4 {
+        return value.bytes(column_text(statement, column));
+    }
+    return value.null();
+}
+
+/// The current row as a shared `db.row.Row`, built from the column names
+/// and tags. The caller owns the row's arrays: release it with
+/// `db.row.free_row` exactly once. SQLite has no bool column, so the flag
+/// slots stay false, as the row model requires for unmatched slots.
+pub fn row(Statement statement) -> row.Row {
+    let []string names = []string {};
+    let []int kinds = []int {};
+    let []int numbers = []int {};
+    let []float reals = []float {};
+    let []string texts = []string {};
+    let []bool flags = []bool {};
+    let index = 0;
+    while index < columns(statement) {
+        names.push(column_name(statement, index));
+        const tag = column_type(statement, index);
+        if tag == 1 {
+            kinds.push(1);
+            numbers.push(column_int(statement, index));
+            reals.push(0.0);
+            texts.push("");
+            flags.push(false);
+        } else if tag == 2 {
+            kinds.push(2);
+            numbers.push(0);
+            reals.push(column_double(statement, index));
+            texts.push("");
+            flags.push(false);
+        } else if tag == 3 || tag == 4 {
+            kinds.push(tag);
+            numbers.push(0);
+            reals.push(0.0);
+            texts.push(column_text(statement, index));
+            flags.push(false);
+        } else {
+            kinds.push(0);
+            numbers.push(0);
+            reals.push(0.0);
+            texts.push("");
+            flags.push(false);
+        }
+        index = index + 1;
+    }
+    return row.make_row(names, kinds, numbers, reals, texts, flags);
 }
 
 /// Finalize a statement, releasing its prepared state.

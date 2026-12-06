@@ -1,0 +1,54 @@
+// The `db.tx` module: a transaction id with savepoint depth. The state
+// transitions are methods on the value; the driver owns the real
+// BEGIN/COMMIT statements.
+
+/// A transaction id and savepoint depth.
+pub struct Transaction {
+    id: int,
+    depth: int,
+    open: bool,
+}
+
+pub fn begin(int id) -> Transaction {
+    return Transaction {
+        id: id, depth: 0, open: true
+    };
+}
+
+impl Transaction {
+    /// The current savepoint depth.
+    pub fn depth(self) -> int {
+        return self.depth;
+    }
+
+    /// Whether the transaction is open.
+    pub fn tx_open(self) -> bool {
+        return self.open;
+    }
+
+    /// Create a savepoint and return its id.
+    pub fn savepoint(self: *mut Transaction) -> int {
+        self[0].depth = self[0].depth + 1;
+        return self[0].depth;
+    }
+
+    /// Roll back to a savepoint, discarding everything after it.
+    pub fn rollback_to(self: *mut Transaction, int target) -> int {
+        if target < 1 || target > self[0].depth {
+            return self[0].depth;
+        }
+        self[0].depth = target - 1;
+        return self[0].depth;
+    }
+
+    /// Commit, closing the transaction.
+    pub fn commit(self: *mut Transaction) {
+        self[0].open = false;
+    }
+
+    /// Roll back the whole transaction, closing it.
+    pub fn rollback(self: *mut Transaction) {
+        self[0].open = false;
+        self[0].depth = 0;
+    }
+}

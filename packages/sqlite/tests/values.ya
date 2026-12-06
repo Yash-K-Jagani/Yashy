@@ -1,0 +1,60 @@
+// SQLite rows mapped into the shared db value/row model: every SQLite tag
+// lands in the matching `db.value` kind and slot.
+
+import sqlite;
+import error;
+import row;
+import value;
+
+fn kind_of(Result[Option[value.Value], error.DbError] answer) -> string {
+    return switch answer {
+        case Ok(cell) {
+            switch cell {
+                case Some(entry) {
+                    value.value_name(entry)
+                }
+                case None {
+                    "null"
+                }
+            }
+        }
+        case Err(_) {
+            "error"
+        }
+    };
+}
+
+fn main() {
+    const opened = sqlite.open(":memory:");
+    let int db = 0;
+    if let Ok(handle) = opened {
+        db = handle;
+    } else {
+        panic("sqlite: could not open the in-memory database");
+    }
+    assert(sqlite.exec(db, "CREATE TABLE t (n INTEGER, r REAL, s TEXT, b BLOB, z TEXT)").matches (Ok(_)));
+    assert(sqlite.exec(db, "INSERT INTO t VALUES (7, 2.5, 'tea', x'0102', NULL)").matches (Ok(_)));
+
+    const prepared = sqlite.prepare(db, "SELECT n, r, s, b, z FROM t");
+    if let Ok(stmt) = prepared {
+        assert(sqlite.step(stmt) matches Ok(true));
+        assert(sqlite.column_name(stmt, 0) == "n");
+        assert(sqlite.column_name(stmt, 4) == "z");
+        const one = sqlite.column_value(stmt, 0);
+        assert(value.value_name(one) == "int");
+        const current = sqlite.row(stmt);
+        assert(row.column_count(current) == 5);
+        assert(kind_of(row.get(current, "n")) == "int");
+        assert(kind_of(row.get(current, "r")) == "float");
+        assert(kind_of(row.get(current, "s")) == "text");
+        assert(kind_of(row.get(current, "b")) == "bytes");
+        assert(kind_of(row.get(current, "z")) == "null");
+        assert(kind_of(row.get(current, "missing")) == "error");
+        row.free_row(current);
+        sqlite.finalize(stmt);
+    } else {
+        panic("sqlite: could not prepare the select");
+    }
+    sqlite.close(db);
+    print("sqlite-values-ok");
+}

@@ -1,0 +1,133 @@
+// The `db.error` module: the stable failure codes and the `DbError` every
+// driver answers with. Failures are values — a typed code plus a detail —
+// never exceptions and never sentinels.
+
+/// The stable cause of a database failure.
+pub enum DbCode {
+    ConnectFailed,
+    QueryFailed,
+    Constraint,
+    Busy,
+    Closed,
+    MissingColumn,
+    TypeMismatch,
+    NullForNonNull,
+    Arity,
+}
+
+/// A database failure: a stable code and a detail naming a column, an
+/// expected type or a driver message.
+pub struct DbError {
+    code: DbCode,
+    detail: string,
+}
+
+/// A connection failure.
+pub fn connect_failed(string detail) -> DbError {
+    return DbError {
+        code: DbCode.ConnectFailed, detail: detail
+    };
+}
+
+/// A query failure.
+pub fn query_failed(string detail) -> DbError {
+    return DbError {
+        code: DbCode.QueryFailed, detail: detail
+    };
+}
+
+/// A constraint violation; `detail` names the constraint.
+pub fn constraint(string detail) -> DbError {
+    return DbError {
+        code: DbCode.Constraint, detail: detail
+    };
+}
+
+/// A busy database that respected its timeout.
+pub fn busy(string detail) -> DbError {
+    return DbError {
+        code: DbCode.Busy, detail: detail
+    };
+}
+
+/// Use of a closed connection.
+pub fn closed() -> DbError {
+    return DbError {
+        code: DbCode.Closed, detail: "connection is closed"
+    };
+}
+
+/// A missing column; `detail` is the column name.
+pub fn missing_column(string name) -> DbError {
+    return DbError {
+        code: DbCode.MissingColumn, detail: name
+    };
+}
+
+/// A type mismatch; `detail` is `column: expected`.
+pub fn type_mismatch(string detail) -> DbError {
+    return DbError {
+        code: DbCode.TypeMismatch, detail: detail
+    };
+}
+
+/// A null where a non-null value was requested.
+pub fn null_for_non_null(string name) -> DbError {
+    return DbError {
+        code: DbCode.NullForNonNull, detail: name
+    };
+}
+
+/// A parameter-count mismatch.
+pub fn arity() -> DbError {
+    return DbError {
+        code: DbCode.Arity, detail: "parameter count mismatch"
+    };
+}
+
+/// The stable code, for a `switch` in a caller.
+pub fn error_code(DbError error) -> DbCode {
+    return error.code;
+}
+
+/// The detail, for logs and diagnostics.
+pub fn detail(DbError error) -> string {
+    return error.detail;
+}
+
+fn code_name(DbCode code) -> string {
+    return switch code {
+        case DbCode.ConnectFailed {
+            "connect failed"
+        }
+        case DbCode.QueryFailed {
+            "query failed"
+        }
+        case DbCode.Constraint {
+            "constraint violation"
+        }
+        case DbCode.Busy {
+            "database busy"
+        }
+        case DbCode.Closed {
+            "connection closed"
+        }
+        case DbCode.MissingColumn {
+            "missing column"
+        }
+        case DbCode.TypeMismatch {
+            "type mismatch"
+        }
+        case DbCode.NullForNonNull {
+            "null for non-null"
+        }
+        case DbCode.Arity {
+            "arity mismatch"
+        }
+    };
+}
+
+/// The human rendering: a stable phrase and the detail.
+pub fn describe(DbError error) -> string {
+    return code_name(error.code) + ": " + error.detail;
+}

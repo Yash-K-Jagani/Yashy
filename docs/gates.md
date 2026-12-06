@@ -354,18 +354,19 @@ half. Every row has a date, owner and closing condition; none blocks the phase.
 
 ### Phase 7 — data persistence (the 2.0 plan)
 
-**Dated exception (2026-11-24): one-module `db` interface.** The plan asks for
-six modules (`conn`, `row`, `value`, `error`, `pool`, `tx`). The language
-reasons recorded then — a qualified type name such as `row.Row` inside a
-generic argument did not resolve, and a method could not be called on a field
-access (`row.names.len()`) — **closed 2026-12-06**: both spellings resolve
-through the importing file's module aliases (pinned by
+**Dated exception (2026-11-24): one-module `db` interface — closed
+2026-12-06.** The plan asks for six modules (`conn`, `row`, `value`, `error`,
+`pool`, `tx`). The language reasons recorded then — a qualified type name
+such as `row.Row` inside a generic argument did not resolve, and a method
+could not be called on a field access (`row.names.len()`) — closed the same
+day (see the language slice above: both spellings resolve through the
+importing file's module aliases, pinned by
 `crates/yashy-driver/tests/modules.rs::a_qualified_type_name_resolves_across_modules`
-and `crates/yashy-driver/tests/programs/field_receivers.ya`), with field
-privacy still enforced (`E0801`). What remains is the mechanical split of
-`packages/db/src/db.ya` into the six modules, then sqlite mapping its column
-tags into the shared `db.Value` (the SQLite row below). Owner: language owner
-with the db maintainer.
+and `crates/yashy-driver/tests/programs/field_receivers.ya`, with field
+privacy still enforced, `E0801`). The split then landed mechanically:
+`packages/db/src/{error,value,row,conn,tx,pool}.ya` replace the one
+`db.ya`, and the interface, migration and SQLite suites pass against the
+six modules (`--test db_interface`, `--test db_codes`, `--test sqlite`).
 
 | Gate | Command | Passes when |
 |---|---|---|
@@ -418,7 +419,7 @@ and the in-memory CRUD matrix is green. Four rows remain owned:
 | File-backed and busy-timeout fixture | the harness uses `:memory:`; contention needs a second process holding a lock | db package maintainer | a file fixture opens two handles and the second respects the busy timeout |
 | Per-connection statement cache | each `prepare` compiles a fresh statement; no cache keyed by SQL exists | db package maintainer | the connection owns a bounded SQL→statement cache and a test reuses one prepared statement with different bindings |
 | WAL mode opt-in | no pragma API is exposed | db package maintainer | a documented `journal_mode` option selects WAL and a test verifies the mode |
-| Shared `db.Value` results | the qualified-type gap closed 2026-12-06 (see the one-module row above); what remains is sqlite mapping its column tags into `db.Value`, which follows the six-module split | language owner with the db maintainer | the split lands, then sqlite maps its column tags into `db.Value` |
+| Shared `db.Value` results | **closed 2026-12-06.** sqlite maps its column tags into `db.value.Value` (`column_value`) and builds the shared `db.row.Row` (`row`), with `column_name`/`column_double` shim entries; `packages/sqlite/tests/values.ya` pins int/float/text/blob/null through `--test sqlite` | — | — |
 
 **Dated exception (2026-11-24): PostgreSQL and MySQL (Task 3).** Neither host
 has libpq or MariaDB development headers, and the `link` convention cannot

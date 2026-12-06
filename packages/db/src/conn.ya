@@ -1,0 +1,39 @@
+// The `db.conn` module: the `Driver` requirement set every database
+// implements (static dispatch, no vtable) and the driver-neutral
+// `Connection` handle.
+
+import error;
+import row;
+
+/// The requirement every driver implements.
+pub trait Driver {
+    /// Run a parameterised query. The row's arrays are owned by the caller.
+    fn query(self: *mut Self, string sql, []string params) -> Result[Row, DbError];
+    /// Run a statement, returning the affected row count.
+    fn execute(self: *mut Self, string sql, []string params) -> Result[int, DbError];
+}
+
+/// A driver-neutral connection handle: integers only, no library handle.
+pub struct Connection {
+    handle: int,
+    driver: int,
+    open: bool,
+}
+
+pub fn connection(int handle, int driver) -> Connection {
+    return Connection {
+        handle: handle, driver: driver, open: true
+    };
+}
+
+impl Connection {
+    /// Whether the connection is still open.
+    pub fn is_open(self) -> bool {
+        return self.open;
+    }
+
+    /// Close the connection.
+    pub fn close(self: *mut Connection) {
+        self[0].open = false;
+    }
+}
