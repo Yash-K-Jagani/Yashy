@@ -405,11 +405,14 @@ string reasons. Owner: language owner with the db maintainer. Closes when a
 derive generates calls into the codec and a typed error names the field that
 failed.
 
-**Dated exceptions (2026-11-24): Redis.** The loopback client is green. Three
-rows remain owned: a multi-command pipeline request, a committed RESP fuzz
-corpus, and the full RESP3 type set (`Verbatim`, `BigNumber`, `Map`, `Set`,
-attributes and pushes are not decoded; simple/bulk/integer/null/array are).
-Owner: db package maintainer. Closes when each named row has a pinned program.
+**Dated exceptions (2026-11-24): Redis — closed 2026-12-06.** The loopback
+client is green, and the three rows owned then have landed: a multi-command
+pipeline (`client.pipeline` sends every command before reading, pinned in
+`packages/redis/tests/client_test.ya` against the fixture), the full RESP3
+type set (`(`, `,`, `#`, `!`, `=`, `%`, `~`, `>` decode beside RESP2, with
+canned pins in the same program), and a committed fuzz corpus
+(`packages/redis/tests/corpus/`, 24 files, verdicts pinned by
+`--test redis`'s `resp_corpus_verdicts_match_the_parser`).
 
 **Dated exceptions (2026-11-24): SQLite.** The vendored amalgamation is pinned
 and the in-memory CRUD matrix is green. Four rows remain owned:

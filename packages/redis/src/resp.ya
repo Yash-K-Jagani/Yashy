@@ -5,6 +5,12 @@
 // linear value the accessor must release, but a string is refcounted and owned
 // by the struct, so no accessor can leak one. A malformed reply is a typed
 // error with a reason, never a panic or an infinite read.
+//
+// The full RESP3 type set decodes: simple, error, integer and bulk strings
+// (RESP2), null, boolean (`#`), double (`,`), big number (`(`), blob strings
+// (`=` verbatim, `!` blob error), arrays, maps (`%`), sets (`~`) and pushes
+// (`>`). Map keys and values join into the same separator string in wire
+// order, so `item(reply, 2*i)` is a key and `item(reply, 2*i+1)` its value.
 
 import string;
 
@@ -31,6 +37,38 @@ pub fn nil_tag() -> int {
 
 pub fn array_tag() -> int {
     return 6;
+}
+
+pub fn big_number_tag() -> int {
+    return 7;
+}
+
+pub fn double_tag() -> int {
+    return 8;
+}
+
+pub fn boolean_tag() -> int {
+    return 9;
+}
+
+pub fn blob_error_tag() -> int {
+    return 10;
+}
+
+pub fn verbatim_tag() -> int {
+    return 11;
+}
+
+pub fn map_tag() -> int {
+    return 12;
+}
+
+pub fn set_tag() -> int {
+    return 13;
+}
+
+pub fn push_tag() -> int {
+    return 14;
 }
 
 /// The separator between array elements (ASCII unit separator).
@@ -77,6 +115,20 @@ pub fn text(Reply reply) -> string {
 
 pub fn number(Reply reply) -> int {
     return reply.number;
+}
+
+/// The float value of a double reply. An unparseable text answers 0.0; the
+/// parser already refused malformed doubles, so this is only a guard.
+pub fn double_value(Reply reply) -> float {
+    const parsed = reply.text.parse_f64();
+    return switch parsed {
+        case Some(value) {
+            value
+        }
+        default {
+            0.0
+        }
+    };
 }
 
 pub fn item_count(Reply reply) -> int {
@@ -142,6 +194,64 @@ fn digits(string text) -> int {
             -1
         }
     };
+}
+
+fn incomplete() -> Parsed {
+    return Parsed {
+        reply: Reply {
+            kind: 0, text: "", number: 0
+        }
+        ,
+        consumed: 0, complete: false, error: ""
+    };
+}
+
+/// One sized payload (`$`, `!`, `=`) beginning at `after`: `size` bytes
+/// plus the trailing CRLF, or incomplete when the bytes have not arrived.
+fn sized_reply(string text, int after, int size, int tag) -> Parsed {
+    if size < 0 {
+        return failure("bad bulk length");
+    }
+    if size > 10485760 {
+        return failure("bulk too large");
+    }
+    if text.len() < after + size + 2 {
+        return incomplete();
+    }
+    return Parsed {
+        reply: Reply {
+            kind: tag, text: text.slice(after, after + size), number: size
+        }
+        ,
+        consumed: after + size + 2, complete: true, error: ""
+    };
+}
+
+/// `parsed` with its reply retagged and renumbered (maps, sets, pushes
+/// reuse the array walker but answer their own kind).
+fn retagged(Parsed parsed, int tag, int number) -> Parsed {
+    return Parsed {
+        reply: Reply {
+            kind: tag, text: parsed.reply.text, number: number
+        }
+        ,
+        consumed: parsed.consumed, complete: parsed.complete, error: parsed.error
+    };
+}
+
+fn all_digits(string text, int from) -> bool {
+    let index = from;
+    if index >= text.len() {
+        return false;
+    }
+    while index < text.len() {
+        const byte = text.byte_at(index).to_int();
+        if byte < 48 || byte > 57 {
+            return false;
+        }
+        index = index + 1;
+    }
+    return true;
 }
 
 /// Encode one command as a RESP array of bulk strings.
@@ -266,6 +376,128 @@ pub fn parse(string text) -> Parsed {
             return failure("array too large");
         }
         return parse_array(text, after, count);
+    }
+    if lead == '(' {
+        // Big number: an arbitrary-precision decimal integer kept as text,
+        // because it need not fit the host int.
+        const negative = head.starts_with("-");
+        if !all_digits(head, switch negative {
+            case true {
+                1
+            }
+            default {
+                0
+            }
+        }) {
+            return failure("bad big number");
+        }
+        return Parsed {
+            reply: Reply {
+                kind: 7, text: head, number: 0
+            }
+            ,
+            consumed: after, complete: true, error: ""
+        };
+    }
+    if lead == ',' {
+        const parsed_double = head.parse_f64();
+        return switch parsed_double {
+            case Some(_) {
+                Parsed {
+                    reply: Reply {
+                        kind: 8, text: head, number: 0
+                    }
+                    ,
+                    consumed: after, complete: true, error: ""
+                }
+            }
+            default {
+                failure("bad double")
+            }
+        };
+    }
+    if lead == '#' {
+        if head == "t" {
+            return Parsed {
+                reply: Reply {
+                    kind: 9, text: "", number: 1
+                }
+                ,
+                consumed: after, complete: true, error: ""
+            };
+        }
+        if head == "f" {
+            return Parsed {
+                reply: Reply {
+                    kind: 9, text: "", number: 0
+                }
+                ,
+                consumed: after, complete: true, error: ""
+            };
+        }
+        return failure("bad boolean");
+    }
+    if lead == '!' {
+        const size = digits(head);
+        if size < 0 {
+            return failure("bad blob error length");
+        }
+        return sized_reply(text, after, size, 10);
+    }
+    if lead == '=' {
+        const size = digits(head);
+        if size < 4 {
+            return failure("bad verbatim length");
+        }
+        if size > 10485760 {
+            return failure("bulk too large");
+        }
+        if text.len() < after + size + 2 {
+            return incomplete();
+        }
+        if text.byte_at(after + 3).to_int() != 58 {
+            return failure("bad verbatim format");
+        }
+        return Parsed {
+            reply: Reply {
+                kind: 11, text: text.slice(after + 4, after + size), number: size - 4
+            }
+            ,
+            consumed: after + size + 2, complete: true, error: ""
+        };
+    }
+    if lead == '%' || lead == '~' || lead == '>' {
+        const count = digits(head);
+        if count < 0 {
+            return failure("bad aggregate length");
+        }
+        if count > 4096 {
+            return failure("aggregate too large");
+        }
+        const tag = switch lead {
+            case '%' {
+                12
+            }
+            case '~' {
+                13
+            }
+            default {
+                14
+            }
+        };
+        const elements = switch lead {
+            case '%' {
+                count * 2
+            }
+            default {
+                count
+            }
+        };
+        const walked = parse_array(text, after, elements);
+        if !walked.complete {
+            return walked;
+        }
+        return retagged(walked, tag, count);
     }
     return failure("unknown reply prefix");
 }

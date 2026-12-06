@@ -39,6 +39,46 @@ fn main() {
     assert(bad_reason.len() > 0);
     resp.free_reply(bad.reply);
 
+    // The RESP3 type set: big numbers stay text (they need not fit an int),
+    // doubles parse to floats, and the aggregate kinds keep their own tags
+    // over the shared array walker.
+    const big = resp.parse("(123456789012345678901234567890\r\n");
+    assert(big.complete && resp.kind(big.reply) == resp.big_number_tag());
+    assert(resp.text(big.reply) == "123456789012345678901234567890");
+    resp.free_reply(big.reply);
+    const bad_big = resp.parse("(12x\r\n");
+    assert(bad_big.error.len() > 0);
+    resp.free_reply(bad_big.reply);
+    const dbl = resp.parse(",3.5\r\n");
+    assert(resp.kind(dbl.reply) == resp.double_tag());
+    assert(resp.double_value(dbl.reply) == 3.5);
+    resp.free_reply(dbl.reply);
+    const boolean = resp.parse("#t\r\n");
+    assert(resp.kind(boolean.reply) == resp.boolean_tag());
+    assert(resp.number(boolean.reply) == 1);
+    resp.free_reply(boolean.reply);
+    const blob_error = resp.parse("!5\r\nboom!\r\n");
+    assert(resp.kind(blob_error.reply) == resp.blob_error_tag());
+    assert(resp.text(blob_error.reply) == "boom!");
+    resp.free_reply(blob_error.reply);
+    const verbatim = resp.parse("=16\r\ntxt:Hello World!\r\n");
+    assert(resp.kind(verbatim.reply) == resp.verbatim_tag());
+    assert(resp.text(verbatim.reply) == "Hello World!");
+    resp.free_reply(verbatim.reply);
+    const map = resp.parse("%1\r\n$1\r\na\r\n$1\r\nb\r\n");
+    assert(resp.kind(map.reply) == resp.map_tag());
+    assert(resp.number(map.reply) == 1);
+    assert(resp.item(map.reply, 0) == "a" && resp.item(map.reply, 1) == "b");
+    resp.free_reply(map.reply);
+    const set_reply = resp.parse("~2\r\n$1\r\nx\r\n$1\r\ny\r\n");
+    assert(resp.kind(set_reply.reply) == resp.set_tag());
+    assert(resp.item(set_reply.reply, 1) == "y");
+    resp.free_reply(set_reply.reply);
+    const push = resp.parse(">2\r\n$7\r\nmessage\r\n$5\r\nhello\r\n");
+    assert(resp.kind(push.reply) == resp.push_tag());
+    assert(resp.item(push.reply, 1) == "hello");
+    resp.free_reply(push.reply);
+
     const arguments = args();
     const port = switch arguments[0] {
         case Some(value) {
@@ -129,6 +169,31 @@ fn main() {
         }
     }
     );
+
+    // Pipeline: three commands on the wire before any reply is read.
+    // (An array of arrays is not a slice element type, so each command
+    // arrives already encoded by `resp.command`.)
+    let pipeline_commands = []string {
+        resp.command([]string { "SET", "pipe", "1" }),
+        resp.command([]string { "INCR", "pipe" }),
+        resp.command([]string { "GET", "pipe" }),
+    };
+    const pipelined = redis.pipeline(session, pipeline_commands);
+    assert(switch pipelined {
+        case Ok(replies) {
+            redis.reply_count(replies) == 3
+        }
+        case Err(_) {
+            false
+        }
+    }
+    );
+    if let Ok(replies) = pipelined {
+        assert(redis.reply_text(replies, 0) == "OK");
+        assert(redis.reply_number(replies, 1) == 2);
+        assert(redis.reply_text(replies, 2) == "2");
+        redis.free_replies(replies);
+    }
 
     let parts = []string {
         "MULTI"

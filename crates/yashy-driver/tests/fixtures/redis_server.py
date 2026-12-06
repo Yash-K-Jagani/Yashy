@@ -63,6 +63,10 @@ def handle(conn, round_no):
             reply = b':1\r\n' if parts[1] in store else b':0\r\n'
         elif cmd == 'PING':
             reply = b'+PONG\r\n'
+        elif cmd == 'INCR':
+            value = int(store.get(parts[1], '0')) + 1
+            store[parts[1]] = str(value)
+            reply = b':' + str(value).encode() + b'\r\n'
         elif cmd == 'MULTI':
             reply = b'+OK\r\n'
         elif cmd == 'EXEC':

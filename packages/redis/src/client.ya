@@ -90,6 +90,140 @@ pub fn run(Client client, []string parts) -> Result[Reply, string] {
     return Err("redis: unreachable");
 }
 
+/// The replies of one pipeline, as parallel arrays: an array of `Reply`
+/// values is not a slice element type this language supports, so the
+/// kinds, texts and numbers travel in the three slices a reply already
+/// reduces to. Index `i` across the three is reply `i`.
+pub struct PipelineReplies {
+    kinds: []int,
+    texts: []string,
+    numbers: []int,
+}
+
+/// How many replies a pipeline collected.
+pub fn reply_count(PipelineReplies replies) -> int {
+    return replies.kinds.len();
+}
+
+/// The reply kind tag (see `resp`'s `*_tag` functions) at `index`.
+pub fn reply_kind(PipelineReplies replies, int index) -> int {
+    const entry = replies.kinds[index];
+    return switch entry {
+        case Some(value) {
+            value
+        }
+        default {
+            0
+        }
+    };
+}
+
+/// The reply text at `index`, or empty when out of range.
+pub fn reply_text(PipelineReplies replies, int index) -> string {
+    const entry = replies.texts[index];
+    return switch entry {
+        case Some(value) {
+            value
+        }
+        default {
+            ""
+        }
+    };
+}
+
+/// The reply number at `index`, or zero when out of range.
+pub fn reply_number(PipelineReplies replies, int index) -> int {
+    const entry = replies.numbers[index];
+    return switch entry {
+        case Some(value) {
+            value
+        }
+        default {
+            0
+        }
+    };
+}
+
+/// Release every slice a pipeline collected.
+pub fn free_replies(PipelineReplies replies) {
+    const kinds = replies.kinds;
+    const texts = replies.texts;
+    const numbers = replies.numbers;
+    kinds.free();
+    texts.free();
+    numbers.free();
+}
+
+/// Send every command first, then read one reply per command, in order.
+/// Each element of `encoded` is one command already encoded with
+/// `resp.command` (an array of arrays is not a slice element type this
+/// language supports, so the encoding happens at the call site). The
+/// read buffer is local to the call, so replies that arrive split or
+/// batched in single packets both assemble correctly.
+pub fn pipeline(Client client, []string encoded) -> Result[PipelineReplies, string] {
+    let want = encoded.len();
+    let wire = "";
+    for command in encoded {
+        wire = wire + command;
+    }
+    encoded.free();
+    if !send_all(client.peer, wire) {
+        return Err("redis: write failed");
+    }
+    let []int kinds = []int {};
+    let []string texts = []string {};
+    let []int numbers = []int {};
+    let buffer = "";
+    while kinds.len() < want {
+        const pending = buffer;
+        const parsed = resp.parse(pending);
+        const why = parsed.error;
+        if parsed.complete && why.len() == 0 {
+            kinds.push(resp.kind(parsed.reply));
+            texts.push(resp.text(parsed.reply));
+            numbers.push(resp.number(parsed.reply));
+            resp.free_reply(parsed.reply);
+            buffer = pending.slice(parsed.consumed, pending.len());
+            continue;
+        }
+        resp.free_reply(parsed.reply);
+        if why.len() > 0 {
+            let partial = PipelineReplies {
+                kinds: kinds, texts: texts, numbers: numbers
+            };
+            free_replies(partial);
+            return Err("redis: " + why);
+        }
+        const chunk = net.net_read(client.peer);
+        const text = switch chunk {
+            case Ok(value) {
+                switch value {
+                    case Some(data) {
+                        data
+                    }
+                    case None {
+                        ""
+                    }
+                }
+            }
+            case Err(_) {
+                ""
+            }
+        };
+        if text.len() == 0 {
+            let partial = PipelineReplies {
+                kinds: kinds, texts: texts, numbers: numbers
+            };
+            free_replies(partial);
+            return Err("redis: connection closed");
+        }
+        buffer = buffer + text;
+    }
+    return Ok(PipelineReplies {
+        kinds: kinds, texts: texts, numbers: numbers
+    });
+}
+
 fn as_text_reply(Reply reply) -> Option[string] {
     if resp.kind(reply) == resp.nil_tag() {
         resp.free_reply(reply);
