@@ -77,6 +77,14 @@ lua examples/interop/lua/call.lua
 On Windows the output is `yashy_bridge.dll` and Lua's import library joins
 the link. Run the script from the directory holding both libraries.
 
+## Node (`node:ffi`)
+
+Uses Node's built-in FFI (no package to install):
+
+```text
+node examples/interop/node/call.cjs examples/interop/libmathx.dll
+```
+
 Regenerate any bridge with:
 
 ```text
@@ -85,4 +93,5 @@ yashyc bridge --host go     --library mathx    --out examples/interop/go     exa
 yashyc bridge --host dotnet --library libmathx --out examples/interop/dotnet examples/interop/mathx.ya
 yashyc bridge --host java   --library yashybridgejni --out examples/interop/java examples/interop/mathx.ya
 yashyc bridge --host lua    --out examples/interop/lua examples/interop/mathx.ya
+yashyc bridge --host node   --out examples/interop/node examples/interop/mathx.ya
 ```

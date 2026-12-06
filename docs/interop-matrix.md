@@ -23,6 +23,7 @@ callers](library.md).
 | .NET (`P/Invoke`) | shared object | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `dotnet_pinvoke_calls_the_shared_library` |
 | Java (`JNI`) | shared object, through a generated C stub | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `java_jni_calls_the_shared_library` |
 | Lua (C module) | shared object, through a generated C module | `int`, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `lua_module_calls_the_shared_library` |
+| Node (`node:ffi`) | shared object, through the built-in FFI | `int` as BigInt, `bool`, `double`, raw pointer; a string is named unbridged | a pointer parameter or result is borrowed; ownership stays in Yashy | the caller's thread enters the runtime directly | not exported | partial | `node_ffi_calls_the_shared_library` |
 
 ## Yashy calling a C library
 
@@ -47,13 +48,12 @@ succeeds on it.
 These are not claimed. Each is a bridge this checkout does not generate,
 and the reason is the missing piece rather than a missing test.
 
-- **Node (`ffi-napi`)**: the shared object loads, but the binding package
-is not installed and no test exercises it.
 - **Swift**, **PHP**, **R** and Java's Panama FFM API: no
 `yashyc bridge --host` generator and no host harness ship yet
-(Java ships JNI and Lua a C module, above).
+(Java ships JNI, Lua a C module and Node the built-in `node:ffi`,
+above; the `ffi-napi` package route is not generated).
 - **A string, `Result`, callback or struct signature in a generated
-bridge**: the Ruby, Go, .NET, Java and Lua bridges cover the scalar ABI
+bridge**: the Ruby, Go, .NET, Java, Lua and Node bridges cover the scalar ABI
 (`int`, `bool`, `double`, raw pointer, `void`) and name every other
 export unbridged. The C header still exports strings by value.
 - **WASM and cross targets**: the host has no wasm runtime or target SDK,

@@ -134,6 +134,7 @@ fn checked_in_examples_match_the_generator() {
         ("dotnet", Some("libmathx")),
         ("java", Some("yashybridgejni")),
         ("lua", None),
+        ("node", None),
     ] {
         let mut command = Command::new(common::yashyc());
         command
@@ -621,6 +622,50 @@ fn lua_module_calls_the_shared_library() {
         .current_dir(&gen)
         .output()
         .expect("Lua must run");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(stdout(&output), "42\ntrue\ntrue\n");
+}
+
+#[test]
+fn node_ffi_calls_the_shared_library() {
+    let probed = Command::new("node")
+        .args(["-e", "require('node:ffi')"])
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    if !probed {
+        eprintln!("skipping: this host has no Node with the built-in node:ffi");
+        return;
+    }
+    let dir = workspace("bridge-node");
+    let library = build_shared(&dir);
+    let generated = generate(&dir, "node", "gen", None, false);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    common::write(
+        &dir,
+        "gen/call.cjs",
+        "const { load } = require('./yashy_bridge.js');\n\
+         const functions = load(process.argv[2]);\n\
+         console.log(String(functions.twice(21)));\n\
+         console.log(functions.isEven(4));\n\
+         console.log(functions.negate(false));\n\
+         functions.close();\n",
+    );
+    let output = Command::new("node")
+        .arg("gen/call.cjs")
+        .arg(&library)
+        .current_dir(&dir)
+        .output()
+        .expect("Node must run");
     assert!(
         output.status.success(),
         "{}\n{}",
