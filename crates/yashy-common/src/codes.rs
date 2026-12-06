@@ -973,12 +973,25 @@ pub fn docs_url(id: &str) -> String {
     format!("https://yashy.dev/errors/{id}")
 }
 
-/// The stable rule ids a code enforces, for the traceability matrix.
+/// Rules enforced by construction, each with the test file that proves it.
 ///
-/// A rule can exist in the design before a diagnostic enforces it. This list
-/// names those rules so the matrix can report them as orphans instead of
-/// silently dropping them: a rule with no code is a rule nobody can check.
-pub const PLANNED_RULES: &[&str] = &["ALIAS-4", "DET-2", "DET-3", "DET-5"];
+/// A rule in this table names a property of the language or the runtime
+/// rather than a mistake a program can make, so no diagnostic code can fire
+/// for it: there is no syntax for a violating program. Each entry names the
+/// proof test (a workspace-relative path) that pins the property, and
+/// `yashyc trace` reports a property rule whose proof is missing or does
+/// not name the rule as an orphan, exactly as it reports a code without a
+/// test. A code that can never fire is not enforcement; a proved property
+/// is.
+pub const PROPERTY_RULES: &[(&str, &str)] = &[
+    ("ALIAS-4", "crates/yashy-codegen/tests/attributes.rs"),
+    ("DET-2", "crates/yashy-driver/tests/deterministic.rs"),
+    (
+        "DET-3",
+        "crates/yashy-driver/tests/programs/stdlib/ordered_map.ya",
+    ),
+    ("DET-5", "crates/yashy-driver/tests/layout.rs"),
+];
 
 /// The stable rule id a code enforces.
 ///

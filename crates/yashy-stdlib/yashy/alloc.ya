@@ -72,10 +72,13 @@ pub struct GlobalAllocator {
 }
 
 impl Allocator for GlobalAllocator {
-    fn alloc(self: *mut Self, int count) -> *mut int {
+    /// Hand out `count` zeroed `int` slots through the global path. The
+    /// caller owns the result.
+    pub fn alloc(self: *mut Self, int count) -> *mut int {
         return alloc_zeroed(count);
     }
-    fn free(self: *mut Self, *mut int pointer) {
+    /// Release a block this allocator handed out. Tolerates a null pointer.
+    pub fn free(self: *mut Self, *mut int pointer) {
         pointer.free();
     }
 }

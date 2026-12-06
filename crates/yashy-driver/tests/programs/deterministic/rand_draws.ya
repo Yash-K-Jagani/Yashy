@@ -1,0 +1,9 @@
+import rand;
+
+fn main() {
+    print("deterministic: ${rand.deterministic()}");
+    print(rand.u64());
+    print(rand.u64());
+    print(rand.range(0, 1000));
+    print(rand.range(0, 1000));
+}

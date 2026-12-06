@@ -257,8 +257,12 @@ A pure computation is a function of its arguments. The determinism rules are:
    a clock or an entropy source (`now`, `time`, `rand`). E1302 reports it.
 2. **DET-2 — Seeds are explicit.** A seeded generator takes its seed as an
    argument; no global mutable seed is hidden behind a call.
-3. **DET-3 — Order is insertion order.** Maps and sets iterate in insertion
-   order; removing and re-inserting moves a key to the end.
+3. **DET-3 — Order is insertion order where promised.** The
+   insertion-ordered collections (`ordered_map`, `collections.Map`/`Set`)
+   iterate in insertion order; removing and re-inserting moves a key to
+   the end. The built-in hash `map` promises no iteration order: its table
+   order is deterministic for a given insertion history (fixed FNV-1a
+   hashing, no per-process seed) but unspecified.
 4. **DET-4 — Output is byte-stable.** The same program, inputs and target
    produce the same bytes, including diagnostics, docs and generated pages.
 5. **DET-5 — Layout is a compiler fact.** Sizes, alignments and offsets come
@@ -268,9 +272,15 @@ The enforced alias rules are ALIAS-1 (`E1005`), ALIAS-2 (`E1406`: a C pointer
 may only be dereferenced inside `unsafe`), ALIAS-3 (`E1403`) and ALIAS-5
 (`E1404`). A pointer-valued `Option` crosses the C boundary as one nullable
 pointer: `None` is null and `Some(p)` is p; the tagged aggregate is a Yashy
-implementation detail, not an ABI shape. ALIAS-4, DET-2, DET-3 and DET-5
-remain obligations on later phases and are reported as unenforced rules by
-`yashyc trace --fail-orphans`.
+implementation detail, not an ABI shape. ALIAS-4, DET-2, DET-3 and DET-5 are
+enforced by construction rather than by a diagnostic: safe code cannot
+express their violations, so each names a proof test in
+`codes::PROPERTY_RULES` (ALIAS-4: codegen's attributes corpus, where a safe
+call manufactures no `noalias` promise; DET-2: the deterministic-mode suite,
+where the seed is an explicit process input and no stdlib call reseeds;
+DET-3: the `ordered_map` program; DET-5: the three-way layout agreement),
+and `yashyc trace --fail-orphans` reports a property rule whose proof is
+missing or does not name it.
 
 DET-1 and DET-4 have enforcing diagnostics (`E1302` and `E1405`: a safe
 `alloc` is zeroed and `alloc_uninit` needs `unsafe`).

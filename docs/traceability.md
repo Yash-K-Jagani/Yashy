@@ -27,6 +27,15 @@ Tests:
 
 - `crates/yashy-sema/tests/slices.rs`
 
+## `ALIAS-4`
+
+Codes: none (enforced by construction)
+
+Tests:
+
+- `crates/yashy-codegen/tests/attributes.rs`
+- `crates/yashy-driver/tests/alias_corpus.rs`
+
 ## `ALIAS-5`
 
 Codes: `E1404`
@@ -205,6 +214,22 @@ Tests:
 
 - `crates/yashy-verify/tests/effects.rs`
 
+## `DET-2`
+
+Codes: none (enforced by construction)
+
+Tests:
+
+- `crates/yashy-driver/tests/deterministic.rs`
+
+## `DET-3`
+
+Codes: none (enforced by construction)
+
+Tests:
+
+- `crates/yashy-driver/tests/programs/stdlib/ordered_map.ya`
+
 ## `DET-4`
 
 Codes: `E1405`
@@ -212,6 +237,16 @@ Codes: `E1405`
 Tests:
 
 - `crates/yashy-sema/tests/unsafe_alloc.rs`
+
+## `DET-5`
+
+Codes: none (enforced by construction)
+
+Tests:
+
+- `crates/yashy-driver/tests/layout.rs`
+- `crates/yashy-codegen/tests/attributes.rs`
+- `crates/yashy-driver/tests/opt_report.rs`
 
 ## `DOC-1`
 

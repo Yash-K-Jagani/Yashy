@@ -121,6 +121,27 @@ fn typed_collections() {
     const pq4 = unwrap_text(pq.pop(text_len));
     print("pq ${pq1} ${pq2} ${pq3} ${pq4} ${pq.len()}");
     pq.free();
+
+    // The fresh constructors answer the same structs the literals build.
+    let made_vec = vec_new[int]();
+    made_vec.push(1);
+    print("made vec ${made_vec.len()}");
+    made_vec.free();
+
+    let made_set = set_new[string]();
+    made_set.insert("x");
+    print("made set ${made_set.len()}");
+    made_set.free();
+
+    let made_deque = deque_new[int]();
+    made_deque.push_back(1);
+    print("made deque ${made_deque.len()}");
+    made_deque.free();
+
+    let made_pq = pq_new[string]();
+    made_pq.push("a", text_len);
+    print("made pq ${made_pq.len()}");
+    made_pq.free();
 }
 
 fn main() {

@@ -34,6 +34,13 @@ fn main() {
     print("global ${g[0]}");
     global_free(g);
 
+    // The allocator value itself, dispatched the same way.
+    let ga = global_alloc_value();
+    const gained = ga.alloc(2);
+    gained[0] = 5;
+    print("global-value ${gained[0]}");
+    ga.free(gained);
+
     let recorder = LocalRecorder { allocs: 0, frees: 0 };
     const block = recorder.alloc(4);
     block[0] = 9;

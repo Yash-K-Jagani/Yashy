@@ -47,17 +47,21 @@ fn every_catalog_code_names_a_rule() {
 }
 
 #[test]
-fn planned_rules_without_a_code_are_named() {
+fn property_rules_are_named_with_their_proofs() {
     let text = yashy_driver::trace::rules_markdown();
-    assert!(text.contains("## Rules without a code"));
+    assert!(text.contains("## Rules enforced by construction"));
     let section = text
-        .split("## Rules without a code")
+        .split("## Rules enforced by construction")
         .nth(1)
         .unwrap_or_default();
-    for rule in yashy_common::codes::PLANNED_RULES {
+    for (rule, proof) in yashy_common::codes::PROPERTY_RULES {
         assert!(
             section.contains(&format!("`{rule}`")),
-            "{rule} is a planned rule with no code, so it must be named"
+            "{rule} is enforced by construction, so it must be named"
+        );
+        assert!(
+            section.contains(&format!("`{proof}`")),
+            "{rule} must name its proof test {proof}"
         );
     }
 }

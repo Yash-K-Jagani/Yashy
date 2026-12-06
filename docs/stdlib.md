@@ -26,6 +26,18 @@ fresh owned string.
 
 ## `alloc`
 
+### `GlobalAllocator.Allocator.alloc`
+
+```yashy
+fn alloc(*mut GlobalAllocator self, int count) -> *mut int
+```
+
+### `GlobalAllocator.Allocator.free`
+
+```yashy
+fn free(*mut GlobalAllocator self, *mut int pointer) -> void
+```
+
 ### `alloc_one`
 
 ```yashy

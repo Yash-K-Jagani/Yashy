@@ -51,6 +51,7 @@ format|2m|FORMAT
 reproducible|5m|REPRO
 sandbox|5m|cargo test -p yashy-driver --test sandbox_escape
 never-panics|5m|cargo test -p yashy-driver --test never_panics
+trace|2m|TRACE
 book|10m|BOOK'
 
 run_gate() {
@@ -106,6 +107,13 @@ while IFS='|' read -r name budget command; do
                 command="echo 'no yashyc binary; run cargo build --release -p yashy-driver'"
             else
                 command="sh scripts/repro-check.sh"
+            fi
+            ;;
+        TRACE)
+            if [ -z "$yashyc" ]; then
+                command="echo 'no yashyc binary; run cargo build --release -p yashy-driver'"
+            else
+                command="'$yashyc' trace --fail-orphans ."
             fi
             ;;
         BOOK)

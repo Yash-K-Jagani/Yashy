@@ -14,6 +14,7 @@ fn show_name(TomlDoc doc, int index) {
 fn report(TomlDoc doc) {
     print(toml.emit_toml(doc));
     print(toml.count_toml(doc));
+    print("rows ${toml.kind_of_toml(doc, 0)} ${toml.section_of_toml(doc, 1)}=${toml.key_of_toml(doc, 1)}");
     const Option[int] name = toml.get_toml(doc, "owner", "name");
     switch name {
         case Some(index) { show_name(doc, index) }

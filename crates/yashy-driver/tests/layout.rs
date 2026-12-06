@@ -1,5 +1,9 @@
 //! The compiler must have one layout table, not three.
 //!
+//! DET-5 — layout is a compiler fact: sizes, alignments and offsets come
+//! from one layout table shared by the checker, the verifier and the
+//! backend, never from a second walk that can drift.
+//!
 //! `sizeof`/`alignof`/`offsetof` are folded by the checker from the HIR layout
 //! walk, and `yashyc inspect --layout` renders the same walk through
 //! `HirDecls`. This test reads both answers for the same source and fails if

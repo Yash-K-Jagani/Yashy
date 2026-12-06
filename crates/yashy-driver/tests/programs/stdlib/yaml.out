@@ -6,6 +6,8 @@ items:
   - beta
 
 6
+row0 1 0 name
+row4 3 1 ''
 Yashy
 invalid YAML at byte 0
 invalid YAML at byte 0

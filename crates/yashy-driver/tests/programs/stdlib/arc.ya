@@ -28,6 +28,12 @@ fn main() {
     thread_join(h2);
     thread_join(h3);
 
+    let weak = arc.downgrade_arc(shared);
+    print("weak ${arc.weak_count_arc(shared)}");
+    print("upgrade ${show(arc.upgrade_arc_weak(weak))}");
+    arc.release_arc_weak(weak);
+    print("weak-after ${arc.weak_count_arc(shared)}");
+
     arc.release_arc(shared);
     print("final ${arc.strong_arc(shared)}");
     done.free();

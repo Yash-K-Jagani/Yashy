@@ -5,3 +5,4 @@ char e
 bytes 2
 round trip ok
 invalid rejected: true
+raw 2 A

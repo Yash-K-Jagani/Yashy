@@ -22,3 +22,7 @@ lookups true 9 3
 entry a=9!
 entry c=3
 pq a bb aa cc 0
+made vec 1
+made set 1
+made deque 1
+made pq 1

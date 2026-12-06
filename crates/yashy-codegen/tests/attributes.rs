@@ -363,6 +363,37 @@ fn an_escaping_pointer_gets_no_noalias_note() {
     );
 }
 
+// ALIAS-4 — no aliasing assumption crosses a safe call. Safe Yashy has no
+// references, so there is no exclusivity for a caller to assert and a callee
+// to misread: every attribute on a definition is proved from that body's own
+// facts (ALIAS-1), never assumed at the call site. A callee whose parameter
+// escapes by returning it therefore gets no `noalias` even when a real caller
+// hands it the caller's one allocation across a safe call.
+#[test]
+fn alias_4_no_aliasing_assumption_crosses_a_safe_call() {
+    let source = "\
+fn give(*mut int p) -> *mut int {
+    return p;
+}
+fn main() {
+    let buf = alloc(1);
+    let out = give(buf);
+    out.free();
+}
+";
+    let (ir, _) = lower(source);
+    let line = signature(&ir, &yashy_codegen::ir::fn_symbol("give"));
+    assert!(
+        !line.contains("noalias"),
+        "ALIAS-4: a safe call must not manufacture a noalias promise: {line}"
+    );
+    let found = reasons(source);
+    assert!(
+        !found.iter().any(|reason| reason.starts_with("noalias:")),
+        "ALIAS-4: no noalias fact may be reported for the escaping callee: {found:?}"
+    );
+}
+
 #[test]
 fn without_facts_no_attribute_note_is_emitted() {
     let mut sources = SourceMap::new();

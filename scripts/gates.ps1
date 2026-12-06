@@ -48,6 +48,10 @@ function Get-GateCommand([string]$name) {
         }
         'sandbox' { return @('cargo', 'test', '-p', 'yashy-driver', '--test', 'sandbox_escape') }
         'never-panics' { return @('cargo', 'test', '-p', 'yashy-driver', '--test', 'never_panics') }
+        'trace' {
+            if (-not $compiler) { return @('cmd', '/c', 'echo no yashyc binary') }
+            return @($compiler, 'trace', '--fail-orphans', '.')
+        }
         'book' {
             if (-not $compiler) { return @('cmd', '/c', 'echo no yashyc binary') }
             return @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/book-gate.ps1')
@@ -64,6 +68,7 @@ $gates = @(
     @{ Name = 'reproducible'; Budget = '5m' },
     @{ Name = 'sandbox'; Budget = '5m' },
     @{ Name = 'never-panics'; Budget = '5m' },
+    @{ Name = 'trace'; Budget = '2m' },
     @{ Name = 'book'; Budget = '10m' }
 )
 

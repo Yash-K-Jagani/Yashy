@@ -7,6 +7,7 @@ name = "Ada"
 tags = ["a", "b"]
 
 6
+rows 1 =count
 "Ada"
 invalid TOML at byte 0
 invalid TOML at byte 0

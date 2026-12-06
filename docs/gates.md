@@ -25,6 +25,7 @@ their own run evidence.
 | reproducible | `scripts/repro-check.sh` / `scripts/repro-check.ps1` | 5m | compiler |
 | sandbox | `cargo test -p yashy-driver --test sandbox_escape` | 5m | compiler |
 | never-panics | `cargo test -p yashy-driver --test never_panics` | 5m | compiler |
+| trace | `yashyc trace --fail-orphans .` | 2m | compiler |
 | book | `scripts/book-gate.ps1` / `scripts/book-reference.sh` + diff | 10m | docs |
 
 The compiler the gates drive is the release build when it is present,
@@ -746,10 +747,19 @@ claimed green here.
   tutorial tests pass on Linux; CI runs the same harness on Windows. Closes
   when a green Windows run is recorded beside the Linux one.
 
-- **Orphan-free traceability matrix** — owner: compiler/core. The generator,
-  `--fail-orphans` and the committed page are tested; ten ALIAS/DET rules still
-  have no diagnostic. Closes when every rule in the matrix has a code and a
-  test so `--fail-orphans` can be a required CI job.
+- **Orphan-free traceability matrix** — **closed 2026-12-06.** ALIAS-4, DET-2,
+  DET-3 and DET-5 name properties safe code cannot violate, so they are
+  enforced by construction instead of by a diagnostic that could never fire:
+  `codes::PROPERTY_RULES` registers each with the test that proves it
+  (codegen's attributes corpus for ALIAS-4, the deterministic-mode suite for
+  DET-2, the `ordered_map` program for DET-3, the three-way layout test for
+  DET-5), the matrix carries them as rows with no codes, and
+  `yashyc trace --fail-orphans` fails while any proof is missing. Closing the
+  gate also closed its stdlib class: the 26 public functions no program
+  named now run in their modules' stdlib programs (and `alloc`'s
+  `GlobalAllocator` impl methods are `pub`, as documented, so the value is
+  usable outside its module). `--fail-orphans` exits 0 and is a required CI
+  step (`Trace` in `ci.yml`) and a `trace` gate in `scripts/gates.*`.
 
 - **CI coverage/SARIF fixture with LLVM** — owner: compiler/core. The local
   `ci_template` test checks the template stages and prints `SKIP` for the SARIF

@@ -10,6 +10,9 @@ fn main() {
     print(observability.level_text(Level.Warn));
     observability.emit(capture, observability.level_text(Level.Info), "done");
     observability.trace(capture, "t1", "s1", "", "parse", 42);
+    print(observability.trace_json("t1", "s1", "", "parse", 42));
     observability.metric(capture, "requests", "counter", "3", "route=/health");
+    print(observability.metric_json("requests", "counter", "3", "route=/health"));
     observability.emit_stderr("info", "default sink");
+    observability.stderr_sink("sink line");
 }

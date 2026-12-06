@@ -14,6 +14,8 @@ fn show_key(YamlDoc doc, int index) {
 fn report(YamlDoc doc) {
     print(yaml.emit_yaml(doc));
     print(yaml.count_yaml(doc));
+    print("row0 ${yaml.kind_of_yaml(doc, 0)} ${yaml.indent_of_yaml(doc, 0)} ${yaml.key_of_yaml(doc, 0)}");
+    print("row4 ${yaml.kind_of_yaml(doc, 4)} ${yaml.indent_of_yaml(doc, 4)} '${yaml.key_of_yaml(doc, 4)}'");
     const Option[int] name = yaml.get_yaml(doc, "name");
     switch name {
         case Some(index) { show_key(doc, index) }

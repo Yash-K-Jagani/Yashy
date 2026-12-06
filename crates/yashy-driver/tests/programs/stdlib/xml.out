@@ -5,6 +5,8 @@
 </root>
 
 4
+root root
+depths 0 1 names root first
 two & three
 a < b > c
 invalid XML at byte 9

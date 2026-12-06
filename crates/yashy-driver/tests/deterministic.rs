@@ -1,5 +1,10 @@
 //! Deterministic mode: a concurrent program produces identical stdout and a
 //! normalized event trace across two runs with the same fixed seed.
+//!
+//! DET-2 — seeds are explicit. The only seed a program can be run under is
+//! the process input `YASHY_DETERMINISTIC_SEED`; the stdlib exposes no call
+//! that sets or reseeds a hidden generator, so a fixed seed fixes every draw
+//! and a different explicit seed is a different run, never a mutated one.
 
 mod common;
 
@@ -105,6 +110,60 @@ fn one_and_four_workers_produce_the_same_output() {
         outputs[0].contains("999000\n1000"),
         "the ordered map must sum and keep every element:\n{}",
         outputs[0]
+    );
+}
+
+#[test]
+fn det_2_an_explicit_seed_fixes_every_draw() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = work_dir("rand-draws");
+    let binary = dir.join(format!("randdraws{}", std::env::consts::EXE_SUFFIX));
+    let build = Command::new(common::yashyc())
+        .arg("build")
+        .arg(root.join("crates/yashy-driver/tests/programs/deterministic/rand_draws.ya"))
+        .arg("-o")
+        .arg(&binary)
+        .env("YASHY_PATH", root.join("crates/yashy-stdlib/yashy"))
+        .current_dir(&root)
+        .output()
+        .expect("the compiler must run");
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let run_with_seed = |seed: &str| {
+        let run = Command::new(&binary)
+            .env("YASHY_DETERMINISTIC", "1")
+            .env("YASHY_DETERMINISTIC_SEED", seed)
+            .output()
+            .expect("the program must run");
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        String::from_utf8_lossy(&run.stdout).into_owned()
+    };
+
+    let first = run_with_seed("42");
+    let second = run_with_seed("42");
+    assert_eq!(first, second, "the same explicit seed must fix every draw");
+    assert!(
+        first.starts_with("deterministic: true"),
+        "the program must be able to see that the seed is in force:\n{first}"
+    );
+    let other = run_with_seed("43");
+    assert_ne!(first, other, "a different explicit seed is a different run");
+
+    // DET-2's other half: there is no seed-setting call for a program to hide
+    // a global behind. The stdlib surface is draws and a mode query only.
+    let rand_source = fs::read_to_string(root.join("crates/yashy-stdlib/yashy/rand.ya"))
+        .expect("the rand module must be readable");
+    assert!(
+        !rand_source.contains("pub fn seed") && !rand_source.contains("pub fn reseed"),
+        "rand must not offer a program-visible seed mutator"
     );
 }
 

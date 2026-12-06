@@ -2369,7 +2369,7 @@ fn trace_cmd(args: &[String]) -> ExitCode {
         }
         if !unenforced_rules.is_empty() {
             eprintln!(
-                "error: {} rule(s) have no enforcing code: {}",
+                "error: {} rule(s) have no enforcing code or proof: {}",
                 unenforced_rules.len(),
                 unenforced_rules.join(", ")
             );

@@ -1,5 +1,6 @@
 {"name":"yashy","tags":["fast","safe"],"n":42,"ok":true,"nil":null}
 8
+parent root=-1 tags=0
 5
 fast
 : container 6

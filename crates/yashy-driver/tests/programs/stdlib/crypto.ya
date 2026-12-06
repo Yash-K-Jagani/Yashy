@@ -24,6 +24,10 @@ fn main() {
     print("sha1 ${show(crypto.sha1_hex("abc")) == "a9993e364706816aba3e25717850c26c9cd0d89d"}");
     const rfc4231_key = "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b";
     print("hmac ${show(crypto.hmac_sha512_hex(rfc4231_key, "Hi There")) == "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"}");
+    // HKDF-SHA512 (RFC 5869 inputs, independently computed extract+expand):
+    // IKM is twenty-two 0x0b bytes, salt and info the RFC's byte strings.
+    print("hkdf ${show(crypto.hkdf_sha512_hex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", "000102030405060708090a0b0c", "f0f1f2f3f4f5f6f7f8f9", 42)) == "832390086cda71fb47625bb5ceb168e4c8e26a1a16ed34d9fc7fe92c1481579338da362cb8d9f925d7cb"}");
+    print("hkdf-range ${show(crypto.hkdf_sha512_hex("00", "00", "00", 0)) == "ERR:requested length out of range"}");
 
     // Argon2id: the answer is cross-checked against an independent
     // implementation (Go x/crypto) for the same parameters.

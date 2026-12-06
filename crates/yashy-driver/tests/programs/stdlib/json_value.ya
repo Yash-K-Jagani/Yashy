@@ -24,6 +24,11 @@ fn report(JsonDoc doc) {
     print(json_value.emit_doc(doc));
     print(json_value.count(doc));
     const Option[int] tags = json_value.get_doc(doc, 0, "tags");
+    const int tags_index = switch tags {
+        case Some(index) { index }
+        case None { -1 }
+    };
+    print("parent root=${json_value.parent_doc(doc, 0)} tags=${json_value.parent_doc(doc, tags_index)}");
     switch tags {
         case Some(index) { report_tags(doc, index) }
         case None { print("no tags") }

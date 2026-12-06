@@ -96,6 +96,21 @@ jobs:
       - name: Tooling tests
         run: cargo test -p yashy-fmt -p yashy-lsp
 
+      # The traceability gate: every rule has an enforcing code or a named
+      # proof test, every code has a test, and every public stdlib function
+      # has a program. `cargo test` above builds the very binary this step
+      # runs (`CARGO_BIN_EXE_yashyc` is the same file tests drive).
+      - name: Trace (Unix)
+        if: runner.os != 'Windows'
+        run: ./target/debug/yashyc trace --fail-orphans .
+
+      - name: Trace (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & ./target/debug/yashyc.exe trace --fail-orphans .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   # Build the artifact the release will ship, install it into a temp prefix,
   # and drive the first-CLI path. The installer tests already cover the
   # failure cases; this job is the clean-install acceptance run on both hosts.

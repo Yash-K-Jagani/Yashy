@@ -1,9 +1,11 @@
 //! The alias corpus: one positive and one negative case for every ALIAS rule
-//! that has an enforcing diagnostic, plus an explicit record of the rule that
-//! does not. The cases are checked in-process, so no linked binary is needed.
+//! that has an enforcing diagnostic, plus the property rule ALIAS-4, which
+//! safe code cannot violate because there is no reference syntax to violate
+//! it with. The cases are checked in-process, so no linked binary is needed.
 //!
-//! A rule with no code is not silently dropped: it is named as an orphan, so
-//! `yashyc trace --fail-orphans` and this test agree about what is enforced.
+//! A property rule is not silently dropped either: the registry names its
+//! proof test, so `yashyc trace --fail-orphans` and this test agree about
+//! what is enforced.
 
 use yashy_common::{codes, Diagnostic, SourceMap};
 use yashy_lexer::Lexer;
@@ -73,19 +75,29 @@ fn alias_3_views_of_temporaries_are_refused_and_bindings_are_accepted() {
         .expect("a named binding is a proved source");
 }
 
-// ALIAS-4 is written in the architecture doc but has no diagnostic yet. The
-// corpus says so rather than inventing a case that nothing enforces.
+// ALIAS-4 is enforced by construction, not by a diagnostic: safe Yashy has
+// no references, so no program can write the violating case. The corpus
+// therefore pins the registry side — no code may claim ALIAS-4, and the
+// named proof (codegen's attributes corpus, which shows a safe call cannot
+// manufacture a `noalias` promise) must exist and name the rule.
 #[test]
-fn alias_4_is_recorded_as_unenforced() {
-    assert!(
-        codes::PLANNED_RULES.contains(&"ALIAS-4"),
-        "a rule without a code must be named as a planned rule"
-    );
+fn alias_4_is_enforced_by_construction_with_a_named_proof() {
     assert!(
         !codes::CODES
             .iter()
             .any(|code| codes::rule_for(code.id) == "ALIAS-4"),
         "ALIAS-4 must not claim an enforcing diagnostic it does not have"
+    );
+    let (rule, proof) = codes::PROPERTY_RULES
+        .iter()
+        .find(|(rule, _)| *rule == "ALIAS-4")
+        .expect("ALIAS-4 must be registered as a property rule");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = std::fs::read_to_string(root.join(proof))
+        .unwrap_or_else(|error| panic!("ALIAS-4 proof {proof} must be readable: {error}"));
+    assert!(
+        text.contains(rule),
+        "the ALIAS-4 proof {proof} must name the rule it proves"
     );
 }
 

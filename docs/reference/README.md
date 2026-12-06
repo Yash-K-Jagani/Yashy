@@ -22,10 +22,12 @@ same facts.
 - [Typestate](typestate.md) — the state a mutex, channel, socket or pointer is
   in, and which operations each state allows.
 
-A rule that has no diagnostic yet is listed as unenforced on the relevant page
-and reported by `yashyc trace --fail-orphans`. The reference never claims a rule
-is checked when it is only written down. The [traceability matrix](../traceability.md)
-is the generated index from rule to code to test.
+A rule that has no diagnostic is listed as enforced by construction on the
+relevant page, with the test that proves it, and reported by
+`yashyc trace --fail-orphans` while that proof is missing. The reference never
+claims a rule is checked when it is only written down. The
+[traceability matrix](../traceability.md) is the generated index from rule to
+code (or proof) to test.
 
 - [Surface grammar](grammar.md) - the lexical structure, reserved words,
   operators and precedence, items, statements, expressions, patterns and types,

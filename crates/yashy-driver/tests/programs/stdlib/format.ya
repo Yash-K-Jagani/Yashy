@@ -25,6 +25,8 @@ fn main() {
 
     print(format.fixed(1.5, 2));
     print(format.pad_right("x", 3, "-"));
+    print("[${format.pad_left("7", 3, "0")}]");
+    print("[${format.pad_center("7", 4, "0")}]");
 
     // A spec known only at run time answers Result instead of a compile error.
     let []string args = []string {};

@@ -20,13 +20,25 @@ pub struct RuleRow {
     pub tests: Vec<String>,
 }
 
+/// One rule enforced by construction rather than by a diagnostic code: the
+/// rule id and the workspace-relative path of the test that proves it.
+#[derive(Clone, Debug)]
+pub struct PropertyRule {
+    pub rule: String,
+    pub proof: String,
+}
+
 /// The whole matrix: the rows plus the codes no test file mentions.
 #[derive(Clone, Debug)]
 pub struct Matrix {
     pub rows: Vec<RuleRow>,
     pub orphan_codes: Vec<String>,
-    /// Rules the design names but no catalog code yet enforces.
+    /// Property rules whose named proof test is missing or does not name
+    /// the rule. (The field keeps its schema-v1 name; a rule here has
+    /// neither an enforcing code nor a proof.)
     pub orphan_rules_without_code: Vec<String>,
+    /// Rules enforced by construction, with their proof tests.
+    pub property_rules: Vec<PropertyRule>,
     /// Public stdlib functions no program under `tests/programs` mentions.
     pub orphan_stdlib_functions: Vec<String>,
     /// Conformance cases whose rule id no diagnostic code enforces.
@@ -110,17 +122,55 @@ pub fn matrix(root: &Path) -> Result<Matrix, String> {
         .iter()
         .map(|entry| codes::rule_for(entry.id))
         .collect();
-    let orphan_rules_without_code = codes::PLANNED_RULES
-        .iter()
-        .filter(|rule| !enforced.contains(**rule))
-        .map(|rule| rule.to_string())
-        .collect();
+    // Property rules are enforced by construction and proved by the test
+    // the registry names. A proof that is missing, or that never names its
+    // rule, is an orphan exactly like a code no test mentions.
+    let mut property_rules = Vec::new();
+    let mut orphan_rules_without_code = Vec::new();
+    for (rule, proof) in codes::PROPERTY_RULES {
+        property_rules.push(PropertyRule {
+            rule: rule.to_string(),
+            proof: proof.to_string(),
+        });
+        if enforced.contains(rule) {
+            continue;
+        }
+        let proof_text = std::fs::read_to_string(root.join(proof)).unwrap_or_default();
+        let proven = proof_text.contains(rule);
+        if !proven {
+            orphan_rules_without_code.push(rule.to_string());
+        }
+        let mut tests = Vec::new();
+        if proven {
+            tests.push(proof.to_string());
+        }
+        for (path, text) in &contents {
+            if text.contains(rule) {
+                let relative = path.strip_prefix(root).unwrap_or(path);
+                let relative = relative.to_string_lossy().replace('\\', "/");
+                if !tests.contains(&relative) {
+                    tests.push(relative);
+                }
+            }
+        }
+        rows.push(RuleRow {
+            rule: rule.to_string(),
+            codes: Vec::new(),
+            tests,
+        });
+    }
+    rows.sort_by(|a, b| a.rule.cmp(&b.rule));
+    let mut conformance_enforced = enforced.clone();
+    for (rule, _) in codes::PROPERTY_RULES {
+        conformance_enforced.insert(rule);
+    }
     let orphan_stdlib_functions = stdlib_without_program(root)?;
-    let orphan_conformance_cases = conformance_without_rule(root, &enforced)?;
+    let orphan_conformance_cases = conformance_without_rule(root, &conformance_enforced)?;
     Ok(Matrix {
         rows,
         orphan_codes,
         orphan_rules_without_code,
+        property_rules,
         orphan_stdlib_functions,
         orphan_conformance_cases,
     })
@@ -235,13 +285,18 @@ pub fn to_markdown(rows: &[RuleRow]) -> String {
     out.push_str("Edit the registry, never this page. `UPDATE_GOLDEN=1` regenerates it.\n\n");
     for row in rows {
         out.push_str(&format!("## `{}`\n\n", row.rule));
-        let codes = row
-            .codes
-            .iter()
-            .map(|code| format!("`{code}`"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        out.push_str(&format!("Codes: {codes}\n\nTests:\n\n"));
+        if row.codes.is_empty() {
+            out.push_str("Codes: none (enforced by construction)\n\n");
+        } else {
+            let codes = row
+                .codes
+                .iter()
+                .map(|code| format!("`{code}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push_str(&format!("Codes: {codes}\n\n"));
+        }
+        out.push_str("Tests:\n\n");
         if row.tests.is_empty() {
             out.push_str("- none\n");
         } else {
@@ -273,7 +328,7 @@ pub fn rules_markdown() -> String {
     out.push_str(
         "Generated from `codes::rule_for` and the error catalog. Edit the registry, never this page; `UPDATE_GOLDEN=1` regenerates it.\n\n",
     );
-    out.push_str("Every catalog code names one rule. Rules the design names without a code yet are listed at the end.\n\n");
+    out.push_str("Every catalog code names one rule. Rules enforced by construction — properties no program can violate, so no diagnostic exists for them — are listed at the end with the test that proves each one.\n\n");
     out.push_str("| Rule | Code | Meaning |\n|---|---|---|\n");
     for (rule, entries) in by_rule {
         for (id, title) in entries {
@@ -283,20 +338,12 @@ pub fn rules_markdown() -> String {
             ));
         }
     }
-    out.push_str("\n## Rules without a code\n\n");
-    let enforced: std::collections::BTreeSet<&str> = codes::CODES
-        .iter()
-        .map(|code| codes::rule_for(code.id))
-        .collect();
-    let orphaned = codes::PLANNED_RULES
-        .iter()
-        .filter(|rule| !enforced.contains(**rule))
-        .collect::<Vec<_>>();
-    if orphaned.is_empty() {
+    out.push_str("\n## Rules enforced by construction\n\n");
+    if codes::PROPERTY_RULES.is_empty() {
         out.push_str("- none\n");
     } else {
-        for rule in orphaned {
-            out.push_str(&format!("- `{rule}`\n"));
+        for (rule, proof) in codes::PROPERTY_RULES {
+            out.push_str(&format!("- `{rule}` — proof: `{proof}`\n"));
         }
     }
     out
@@ -374,6 +421,17 @@ pub fn to_json(matrix: &Matrix) -> Json {
                 .collect(),
         ),
     );
+    let property_entries: Vec<Json> = matrix
+        .property_rules
+        .iter()
+        .map(|property| {
+            let mut object = Json::object();
+            object.set("rule", Json::string(&property.rule));
+            object.set("proof", Json::string(&property.proof));
+            object
+        })
+        .collect();
+    report.set("property_rules", Json::array(property_entries));
     report
 }
 
@@ -611,12 +669,29 @@ mod tests {
         let codes_in_rows: usize = rows.rows.iter().map(|row| row.codes.len()).sum();
         assert_eq!(codes_in_rows, codes::CODES.len());
         assert!(to_json(&rows).render().contains("orphan_codes"));
-        assert!(rows
-            .orphan_rules_without_code
-            .contains(&"ALIAS-4".to_string()));
-        assert!(rows
-            .orphan_rules_without_code
-            .contains(&"DET-2".to_string()));
+        assert!(
+            rows.orphan_rules_without_code.is_empty(),
+            "every property rule must carry its proof: {:?}",
+            rows.orphan_rules_without_code
+        );
+        for (rule, proof) in codes::PROPERTY_RULES {
+            let row = rows
+                .rows
+                .iter()
+                .find(|row| row.rule == *rule)
+                .unwrap_or_else(|| panic!("no matrix row for property rule {rule}"));
+            assert!(
+                row.codes.is_empty(),
+                "{rule} is enforced by construction, so it has no code: {:?}",
+                row.codes
+            );
+            assert!(
+                row.tests.iter().any(|test| test == proof),
+                "{rule} must name its proof {proof}: {:?}",
+                row.tests
+            );
+        }
+        assert!(to_json(&rows).render().contains("property_rules"));
         assert!(rows
             .orphan_stdlib_functions
             .iter()

@@ -2,7 +2,7 @@
 
 Generated from `codes::rule_for` and the error catalog. Edit the registry, never this page; `UPDATE_GOLDEN=1` regenerates it.
 
-Every catalog code names one rule. Rules the design names without a code yet are listed at the end.
+Every catalog code names one rule. Rules enforced by construction — properties no program can violate, so no diagnostic exists for them — are listed at the end with the test that proves each one.
 
 | Rule | Code | Meaning |
 |---|---|---|
@@ -119,9 +119,9 @@ Every catalog code names one rule. Rules the design names without a code yet are
 | `VIS-1` | [E0801](errors/E0801.md) | private item used from another module |
 | `VIS-2` | [E0802](errors/E0802.md) | import cycle |
 
-## Rules without a code
+## Rules enforced by construction
 
-- `ALIAS-4`
-- `DET-2`
-- `DET-3`
-- `DET-5`
+- `ALIAS-4` — proof: `crates/yashy-codegen/tests/attributes.rs`
+- `DET-2` — proof: `crates/yashy-driver/tests/deterministic.rs`
+- `DET-3` — proof: `crates/yashy-driver/tests/programs/stdlib/ordered_map.ya`
+- `DET-5` — proof: `crates/yashy-driver/tests/layout.rs`

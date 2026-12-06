@@ -3,6 +3,8 @@ sha3 true
 sha1-empty true
 sha1 true
 hmac true
+hkdf true
+hkdf-range true
 argon2id true
 argon2id-range true
 gzip-corrupt true

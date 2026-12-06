@@ -3,6 +3,8 @@ import xml;
 fn show(XmlDoc doc) {
     print(xml.emit_xml(doc));
     print(xml.count_xml(doc));
+    print("root ${xml.root_name(doc)}");
+    print("depths ${xml.depth_of_xml(doc, 0)} ${xml.depth_of_xml(doc, 1)} names ${xml.name_of_xml(doc, 0)} ${xml.name_of_xml(doc, 1)}");
     const Option[int] found = xml.find_xml(doc, "second");
     switch found {
         case Some(index) { show_text(doc, index) }

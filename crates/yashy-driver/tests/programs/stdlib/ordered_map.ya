@@ -1,3 +1,8 @@
+// DET-3 — order is insertion order where the collection promises it: keys
+// come back in first-insertion order, an overwrite keeps its position, and
+// removing then re-inserting a key moves it to the end (the touch below).
+// The built-in hash `map` promises no iteration order; `ordered_map` is the
+// insertion-ordered half of the pair.
 import ordered_map;
 
 fn unwrap(Option[string] value) -> string {

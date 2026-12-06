@@ -25,4 +25,7 @@ fn main() {
         case Err(_) { true }
     };
     print("invalid rejected: ${rejected}");
+    // Raw bytes cross with no UTF-8 validation: 255 rides along unchecked.
+    const raw = string.from_raw_bytes([]char { (255).to_char(), (65).to_char() });
+    print("raw ${raw.len()} ${raw.slice(1, 2)}");
 }
