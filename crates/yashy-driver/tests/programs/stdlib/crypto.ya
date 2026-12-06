@@ -23,6 +23,11 @@ fn main() {
     const rfc4231_key = "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b";
     print("hmac ${show(crypto.hmac_sha512_hex(rfc4231_key, "Hi There")) == "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"}");
 
+    // Argon2id: the answer is cross-checked against an independent
+    // implementation (Go x/crypto) for the same parameters.
+    print("argon2id ${show(crypto.argon2id_hex("correct horse battery staple", "00112233445566778899aabbccddeeff", 3, 2, 64, 32)) == "c04e5607578f4fd4d5df8983a581a58baba97499fde78d0d34adf0f90843581d"}");
+    print("argon2id-range ${show(crypto.argon2id_hex("pw", "00", 0, 1, 64, 32)) == "ERR:requested length out of range"}");
+
     // RFC 8032 test vector 1: empty message, published key and signature.
     const seed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
     const pair = show(crypto.ed25519_key_pair_hex(seed));

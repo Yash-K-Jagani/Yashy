@@ -24,6 +24,7 @@ extern "C" link "../../../packages/crypto/native/yashy_crypto_shim.c" {
     unsafe fn c_sha3_256_hex(string message) -> string link_name "yashy_crypto_sha3_256_hex";
     unsafe fn c_hmac_sha512_hex(string key, string message) -> string link_name "yashy_crypto_hmac_sha512_hex";
     unsafe fn c_hkdf_sha512_hex(string ikm, string salt, string info, int length) -> string link_name "yashy_crypto_hkdf_sha512_hex";
+    unsafe fn c_argon2id_hex(string password, string salt, int iterations, int lanes, int memory_kib, int hash_len) -> string link_name "yashy_crypto_argon2id_hex";
     unsafe fn c_ed25519_key_pair_hex(string seed) -> string link_name "yashy_crypto_ed25519_key_pair_hex";
     unsafe fn c_ed25519_sign_hex(string secret, string message) -> string link_name "yashy_crypto_ed25519_sign_hex";
     unsafe fn c_ed25519_check_hex(string signature, string public_key, string message) -> int link_name "yashy_crypto_ed25519_check_hex";
@@ -124,6 +125,18 @@ pub fn hkdf_sha512_hex(string ikm, string salt, string info, int length) -> Resu
         return Err(CryptoError.OutOfRange);
     }
     return answer(c_hkdf_sha512_hex(ikm, salt, info, length));
+}
+
+/// Argon2id (RFC 9106) over the password bytes with a hex salt, as
+/// lowercase hex. `memory_kib` is the memory cost in KiB (at least 8 per
+/// lane), `iterations` the pass count, `lanes` the parallelism, and
+/// `hash_bytes` the tag length (4 to 64). This is the password-hashing
+/// KDF: a fresh salt per password, never a fast digest.
+pub fn argon2id_hex(string password, string salt, int iterations, int lanes, int memory_kib, int hash_bytes) -> Result[string, CryptoError] {
+    if iterations < 1 || lanes < 1 || memory_kib < lanes * 8 || hash_bytes < 4 || hash_bytes > 64 {
+        return Err(CryptoError.OutOfRange);
+    }
+    return answer(c_argon2id_hex(password, salt, iterations, lanes, memory_kib, hash_bytes));
 }
 
 /// Derive a 128-character secret and a 64-character public key from a 32-byte

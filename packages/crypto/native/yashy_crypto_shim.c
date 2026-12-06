@@ -171,6 +171,55 @@ yashy_str *yashy_crypto_hkdf_sha512_hex(const yashy_str *ikm, const yashy_str *s
     return result;
 }
 
+/* Argon2id (RFC 9106) over the password bytes with a hex-decoded salt.
+ * Parameters are validated before any allocation: lanes and passes are
+ * bounded, memory is at least 8 KiB per lane and at most 1 GiB, and the
+ * tag length follows the RFC floor of 4 bytes (64 recommended max here).
+ * The work area is freed (and the decoded salt wiped) on every path. */
+yashy_str *yashy_crypto_argon2id_hex(const yashy_str *password, const yashy_str *salt_hex,
+                                     long long iterations, long long lanes,
+                                     long long memory_kib, long long hash_len) {
+    if (iterations < 1 || iterations > 1000000 || lanes < 1 || lanes > 1024 ||
+        memory_kib < 8 * lanes || memory_kib > 1048576 ||
+        hash_len < 4 || hash_len > 64) {
+        return NULL;
+    }
+    size_t salt_size = 0;
+    uint8_t *salt = yashy_hex_alloc(salt_hex, &salt_size);
+    if (salt == NULL) return NULL;
+    uint8_t *hash = (uint8_t *)malloc((size_t)hash_len);
+    void *work = malloc((size_t)memory_kib * 1024);
+    if (hash == NULL || work == NULL) {
+        free(hash);
+        free(work);
+        crypto_wipe(salt, salt_size);
+        free(salt);
+        return NULL;
+    }
+    long long pass_len = password == NULL ? 0 : yashy_str_len(password);
+    const uint8_t *pass = pass_len > 0 ? (const uint8_t *)yashy_str_ptr(password)
+                                       : (const uint8_t *)"";
+    crypto_argon2_config config;
+    config.algorithm = CRYPTO_ARGON2_ID;
+    config.nb_blocks = (uint32_t)memory_kib;
+    config.nb_passes = (uint32_t)iterations;
+    config.nb_lanes = (uint32_t)lanes;
+    crypto_argon2_inputs inputs;
+    inputs.pass = pass;
+    inputs.salt = salt;
+    inputs.pass_size = (uint32_t)pass_len;
+    inputs.salt_size = (uint32_t)salt_size;
+    crypto_argon2(hash, (uint32_t)hash_len, work, config, inputs,
+                  crypto_argon2_no_extras);
+    yashy_str *result = yashy_hex_string(hash, (size_t)hash_len);
+    crypto_wipe(salt, salt_size);
+    free(salt);
+    crypto_wipe(hash, (size_t)hash_len);
+    free(hash);
+    free(work);
+    return result;
+}
+
 /* ---- Compression (miniz) ------------------------------------------------- */
 
 /* miniz.c is compiled from its own upstream source; these are its public

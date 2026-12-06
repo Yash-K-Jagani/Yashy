@@ -1,6 +1,8 @@
 sha512 true
 sha3 true
 hmac true
+argon2id true
+argon2id-range true
 ed-pub true
 ed-sign true
 ed-verify true

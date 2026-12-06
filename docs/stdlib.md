@@ -742,6 +742,18 @@ fn aead_unlock_hex(string key, string nonce, string ad, string combined) -> Resu
 Decrypt a ChaCha20-Poly1305 value. A changed tag answers
 `AuthenticationFailed`; the plaintext is never returned on that path.
 
+### `argon2id_hex`
+
+```yashy
+fn argon2id_hex(string password, string salt, int iterations, int lanes, int memory_kib, int hash_bytes) -> Result[string, CryptoError]
+```
+
+Argon2id (RFC 9106) over the password bytes with a hex salt, as
+lowercase hex. `memory_kib` is the memory cost in KiB (at least 8 per
+lane), `iterations` the pass count, `lanes` the parallelism, and
+`hash_bytes` the tag length (4 to 64). This is the password-hashing
+KDF: a fresh salt per password, never a fast digest.
+
 ### `compress_gzip_hex`
 
 ```yashy

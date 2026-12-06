@@ -644,11 +644,15 @@ Phase 8 closes with the following rows as post-release follow-ups. Each has an
 owner and the condition that closes it; none blocks the phase, and none is
 claimed green here.
 
-- **Argon2id password KDF** — owner: compiler/core. The pinned primitives ship
-  SHA-512 but no memory-hard KDF. `packages/auth/src/password.ya` hashes with a
-  CSPRNG salt and a sha512 digest; the digest is documented as a commitment,
-  not a password KDF. Closes when an Argon2id primitive lands in the pinned
-  crypto package and `password.hash` is switched to it with the same test.
+- **Argon2id password KDF** — **closed 2026-12-06.** Monocypher 4.0.3 (already
+  vendored and pinned) ships `crypto_argon2`; the shim exposes it as
+  `yashy_crypto_argon2id_hex` and the stdlib as `crypto.argon2id_hex`
+  (RFC 9106, validated ranges, hex salt). The known-answer pin in
+  `crates/yashy-driver/tests/programs/stdlib/crypto.ya` is cross-checked
+  against Go x/crypto for the same parameters. `packages/auth`'s
+  `password.hash` now stores Argon2id digests (2 passes, 1 lane, 19 MiB,
+  16-byte salt, 32-byte tag); SHA-512-era digests (128 hex chars) still
+  verify through the legacy path, recognised by length.
 - **JWT and API-key verification** — **closed 2026-11-25.** `packages/auth/src/jwt.ya`
   verifies HS512, `alg`, `exp`, `nbf` and `aud` and rejects `alg: none` and a
   swapped key; `apikey.ya` stores only a digest and compares in constant time.
