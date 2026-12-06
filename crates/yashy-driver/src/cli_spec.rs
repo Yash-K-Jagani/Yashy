@@ -48,7 +48,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "bridge",
         summary: "generate a host-language bridge for a Yashy library",
-        usage: "yashyc bridge --host ruby|go|dotnet|java|lua|node <file.ya> [--out <dir>] [--library <name>] [--check] [--json]",
+        usage: "yashyc bridge --host ruby|go|dotnet|java|lua|node|php <file.ya> [--out <dir>] [--library <name>] [--check] [--json]",
         flags: &["--host", "--out", "--library", "--check", "--json"],
         takes_path: true,
     },

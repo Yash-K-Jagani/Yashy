@@ -365,6 +365,16 @@ const INBOUND: &[Bridge] = &[
         status: "partial",
         proof: "node_ffi_calls_the_shared_library",
     },
+    Bridge {
+        host: "PHP (`FFI`)",
+        direction: "shared object, through ext-ffi",
+        types: "`int`, `bool`, `double`, raw pointer; a string is named unbridged",
+        ownership: "a pointer parameter or result is borrowed; ownership stays in Yashy",
+        threads: "the caller's thread enters the runtime directly",
+        asynchronous: "not exported",
+        status: "partial",
+        proof: "php_ffi_calls_the_shared_library",
+    },
 ];
 
 /// The other direction: a Yashy program calling a C library.
@@ -429,12 +439,12 @@ fn interop_matrix() -> String {
          ## Named exceptions\n\n\
          These are not claimed. Each is a bridge this checkout does not generate,\n\
          and the reason is the missing piece rather than a missing test.\n\n\
-         - **Swift**, **PHP**, **R** and Java's Panama FFM API: no\n\
+         - **Swift**, **R** and Java's Panama FFM API: no\n\
            `yashyc bridge --host` generator and no host harness ship yet\n\
-           (Java ships JNI, Lua a C module and Node the built-in `node:ffi`,\n\
-           above; the `ffi-napi` package route is not generated).\n\
+           (Java ships JNI, Lua a C module, Node the built-in `node:ffi` and\n\
+           PHP ext-ffi, above; the `ffi-napi` package route is not generated).\n\
          - **A string, `Result`, callback or struct signature in a generated\n\
-           bridge**: the Ruby, Go, .NET, Java, Lua and Node bridges cover the scalar ABI\n\
+           bridge**: the Ruby, Go, .NET, Java, Lua, Node and PHP bridges cover the scalar ABI\n\
            (`int`, `bool`, `double`, raw pointer, `void`) and name every other\n\
            export unbridged. The C header still exports strings by value.\n\
          - **WASM and cross targets**: the host has no wasm runtime or target SDK,\n\

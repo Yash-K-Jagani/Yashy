@@ -85,6 +85,12 @@ Uses Node's built-in FFI (no package to install):
 node examples/interop/node/call.cjs examples/interop/libmathx.dll
 ```
 
+## PHP (FFI)
+
+```text
+php -dextension=ffi examples/interop/php/call.php examples/interop/libmathx.dll
+```
+
 Regenerate any bridge with:
 
 ```text
@@ -94,4 +100,5 @@ yashyc bridge --host dotnet --library libmathx --out examples/interop/dotnet exa
 yashyc bridge --host java   --library yashybridgejni --out examples/interop/java examples/interop/mathx.ya
 yashyc bridge --host lua    --out examples/interop/lua examples/interop/mathx.ya
 yashyc bridge --host node   --out examples/interop/node examples/interop/mathx.ya
+yashyc bridge --host php    --out examples/interop/php examples/interop/mathx.ya
 ```

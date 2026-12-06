@@ -135,6 +135,7 @@ fn checked_in_examples_match_the_generator() {
         ("java", Some("yashybridgejni")),
         ("lua", None),
         ("node", None),
+        ("php", None),
     ] {
         let mut command = Command::new(common::yashyc());
         command
@@ -666,6 +667,53 @@ fn node_ffi_calls_the_shared_library() {
         .current_dir(&dir)
         .output()
         .expect("Node must run");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(stdout(&output), "42\ntrue\ntrue\n");
+}
+
+#[test]
+fn php_ffi_calls_the_shared_library() {
+    let probed = Command::new("php")
+        .args([
+            "-dextension=ffi",
+            "-r",
+            "exit(extension_loaded('ffi') ? 0 : 1);",
+        ])
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    if !probed {
+        eprintln!("skipping: this host has no PHP with ext-ffi");
+        return;
+    }
+    let dir = workspace("bridge-php");
+    let library = build_shared(&dir);
+    let generated = generate(&dir, "php", "gen", None, false);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    common::write(
+        &dir,
+        "gen/call.php",
+        "<?php\nrequire __DIR__ . '/yashy_bridge.php';\n\
+         $functions = YashyBridge::load($argv[1]);\n\
+         echo $functions->twice(21), \"\\n\";\n\
+         echo $functions->isEven(4) ? \"true\\n\" : \"false\\n\";\n\
+         echo $functions->negate(false) ? \"true\\n\" : \"false\\n\";\n",
+    );
+    let output = Command::new("php")
+        .args(["-dextension=ffi", "gen/call.php"])
+        .arg(&library)
+        .current_dir(&dir)
+        .output()
+        .expect("PHP must run");
     assert!(
         output.status.success(),
         "{}\n{}",

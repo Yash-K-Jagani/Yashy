@@ -518,15 +518,15 @@ having before the AI phase writes documentation about the language.
   Windows x86-64 on both the GNU and MSVC targets, Linux x86-64 and macOS arm64
   (`--test library_interop` 3/3 on each, CI run 47611116053).
 
-  *Partly closed 2026-12-06:* `yashyc bridge --host ruby|go|dotnet|java|lua`
+  *Partly closed 2026-12-06:* `yashyc bridge --host ruby|go|dotnet|java|lua|node|php`
   now ships
   (`crates/yashy-driver/src/bridge.rs`, `crates/yashy-driver/tests/bridge.rs`):
   the same export list as the C header renders Fiddle, cgo, P/Invoke, JNI
-  (through a generated C stub) and a Lua C module glue,
+  (through a generated C stub), a Lua C module, `node:ffi` and PHP FFI glue,
   each host test builds a real Yashy shared library and asserts its answers,
   and checked-in examples under `examples/interop/` are held by `--check`.
   The bridges cover the scalar ABI only; a string, `Result`, callback or
-  struct signature is named unbridged rather than guessed. Swift, PHP,
+  struct signature is named unbridged rather than guessed. Swift,
   R and Java's Panama FFM still have no generator and stay named
   exceptions in the matrix.
   The header also fixed its `bool` spelling to C `bool` (ABI version 3): the
