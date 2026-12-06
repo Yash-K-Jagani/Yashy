@@ -38,7 +38,8 @@ fn main() {
         println!("cargo:rustc-link-lib=dylib=bcrypt");
     }
 
-    cc::Build::new()
+    let mut build = cc::Build::new();
+    build
         .file("runtime.c")
         .file("src/alloc_interface.c")
         .file("hashmap.c")
@@ -68,25 +69,42 @@ fn main() {
         .warnings(true)
         .compile("yashy_runtime");
 
-    // The archive `cc` just wrote is also the runtime `yashy-driver` embeds and
-    // links into generated programs. Publishing it here means a user build does
-    // not compile C: it links a file the compiler already carries. `cc` writes
-    // both spellings on some hosts, so prefer the one this target's linker
-    // expects and fall back to the other.
+    // The archive `cc` just wrote is the one this crate's own link line names.
+    // The compiler also embeds a copy to give user builds without compiling C;
+    // it must be a file the compiler already carries.
     let out = std::path::PathBuf::from(
         std::env::var("OUT_DIR").expect("Cargo sets OUT_DIR for build scripts"),
     );
     let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
-    let names = if msvc {
-        ["yashy_runtime.lib", "libyashy_runtime.a"]
+    let archive = if msvc {
+        // The compiler embeds a second copy built against the static CRT. An
+        // `/MD` object imports `__imp_strtod` and `__imp_getenv`, which only
+        // resolve when the linking driver names `ucrt.lib` -- GitHub's clang 20
+        // picks the static CRT and names nothing, leaving both unresolved.
+        // Naming `ucrt` instead breaks the link where the static CRT is already
+        // present (`LNK1169`, duplicate `_invalid_parameter_noinfo`). An `/MT`
+        // object references the plain `strtod` and `getenv`, which resolve
+        // against whichever CRT the driver does link. This crate's own link
+        // line keeps the `/MD` archive above because Rust links the dynamic
+        // CRT.
+        let bundled = out.join("bundled");
+        build
+            .static_crt(true)
+            .cargo_metadata(false)
+            .out_dir(&bundled)
+            .compile("yashy_runtime_bundled");
+        bundled.join("yashy_runtime_bundled.lib")
     } else {
-        ["libyashy_runtime.a", "yashy_runtime.lib"]
+        // A GNU or Apple archive has no import-library split: its objects name
+        // `strtod` and `getenv` no matter which CRT the driver selects, so the
+        // archive this crate already links is the one to embed.
+        let names = ["libyashy_runtime.a", "yashy_runtime.lib"];
+        names
+            .iter()
+            .map(|name| out.join(name))
+            .find(|path| path.is_file())
+            .expect("cc writes the runtime archive into OUT_DIR")
     };
-    let archive = names
-        .iter()
-        .map(|name| out.join(name))
-        .find(|path| path.is_file())
-        .expect("cc writes the runtime archive into OUT_DIR");
     println!("cargo:archive={}", archive.display());
     println!(
         "cargo:archive_target={}",

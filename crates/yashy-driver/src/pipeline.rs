@@ -1605,30 +1605,6 @@ pub fn platform_library_flags(target: &str) -> Vec<&'static str> {
     }
 }
 
-/// The extra libraries a link needs because it consumes the *bundled* runtime
-/// archive.
-///
-/// The archive is built by the `cc` crate against the dynamic CRT (`/MD`), so
-/// its objects import `strtod` and `getenv` from the Universal CRT. Those
-/// symbols live in `ucrt.lib` and in neither `msvcrt.lib` nor `libcmt.lib`.
-/// Which CRT clang picks as the default is a driver-version detail: clang 20
-/// picks the dynamic one and never names `ucrt`, so the imports stay
-/// unresolved; clang 23 picks the static one, whose own directive drags
-/// `libucrt` in, which is why a local MSVC suite passed before CI failed.
-///
-/// The flag belongs to the bundled path alone. A shared library, a static
-/// archive, ThinLTO or an instrumented build compiles the runtime from source
-/// in the same clang invocation, so those objects already use whichever CRT
-/// the driver selected; naming `ucrt` next to a static default would make
-/// `lld-link` reject the duplicate `_wctype` and `_invalid_parameter_noinfo`.
-fn bundled_runtime_link_flags(target: &str, bundled: bool) -> &'static [&'static str] {
-    if bundled && target.contains("msvc") {
-        &["-lucrt"]
-    } else {
-        &[]
-    }
-}
-
 /// The library named by a linker's "cannot find" message, if this output
 /// contains one.
 ///
@@ -2440,10 +2416,6 @@ pub fn compile_hir_timed(
     let instrumented = std::env::var("YASHY_SANITIZE").ok().is_some()
         || std::env::var("YASHY_COVERAGE").ok().as_deref() == Some("1");
     let must_compile_runtime = lto || options.shared || options.static_library || instrumented;
-    // Whether this link consumes the embedded archive rather than objects the
-    // same invocation compiled. Only the former was built against a fixed CRT
-    // and may need an import library the driver's default does not name.
-    let mut bundled_runtime = false;
     let runtime_objects: Option<Vec<PathBuf>> = if must_compile_runtime {
         None
     } else {
@@ -2453,10 +2425,7 @@ pub fn compile_hir_timed(
             bundled_runtime_archive(&target)
         };
         match archive {
-            Some(archive) => {
-                bundled_runtime = true;
-                Some(vec![archive])
-            }
+            Some(archive) => Some(vec![archive]),
             None => runtime_cache_dir().and_then(|cache_dir| {
                 let key = runtime_cache_key(&toolchain.llc, target, options.opt, pic);
                 let mut flags = extra_flags.clone();
@@ -2558,7 +2527,6 @@ pub fn compile_hir_timed(
             &native_inputs,
             output,
             runtime_objects.as_deref(),
-            bundled_runtime,
             &runtime_dir,
             extra,
         );
@@ -2645,7 +2613,6 @@ fn link_arguments(
     inputs: &[PathBuf],
     out: &Path,
     runtime_objects: Option<&[PathBuf]>,
-    runtime_bundled: bool,
     runtime_dir: &Path,
     extra: &[String],
 ) -> Vec<String> {
@@ -2767,12 +2734,6 @@ fn link_arguments(
         libraries.retain(|flag| flag != "-lm");
     }
     for flag in platform_library_flags(target) {
-        let flag = flag.to_string();
-        if !libraries.contains(&flag) {
-            libraries.push(flag);
-        }
-    }
-    for flag in bundled_runtime_link_flags(target, runtime_bundled) {
         let flag = flag.to_string();
         if !libraries.contains(&flag) {
             libraries.push(flag);
@@ -3469,11 +3430,11 @@ fn write_or_report(path: &Path, bytes: &[u8], entry_name: &str) -> Result<(), Ve
 #[cfg(test)]
 mod tests {
     use super::{
-        bundled_runtime_link_flags, cached_runtime_object, clear_profiles, fast_linker_flags,
-        first_meaningful_line, fnv1a, instrumented_output, merge_profiles, missing_library,
-        opaque_pointers_args_for, parse_clang_major, pgo_dir, platform_library_flags,
-        reproducible_linker_flags, runtime_cache_dir, runtime_cache_key, sanitizer_flags,
-        BuildOptions, CpuTarget, OptLevel, FNV_OFFSET_BASIS,
+        cached_runtime_object, clear_profiles, fast_linker_flags, first_meaningful_line, fnv1a,
+        instrumented_output, merge_profiles, missing_library, opaque_pointers_args_for,
+        parse_clang_major, pgo_dir, platform_library_flags, reproducible_linker_flags,
+        runtime_cache_dir, runtime_cache_key, sanitizer_flags, BuildOptions, CpuTarget, OptLevel,
+        FNV_OFFSET_BASIS,
     };
     use crate::toolchain::Toolchain;
     use std::fs;
@@ -3868,21 +3829,6 @@ mod tests {
             ),
             Some("ld: library not found for -ldl")
         );
-    }
-
-    #[test]
-    fn only_the_bundled_msvc_archive_names_the_universal_crt() {
-        // The exported archive is built against the dynamic CRT, so
-        // `strtod`/`getenv` are `__imp_*` imports that only `ucrt.lib`
-        // defines. A source-built runtime matches whatever CRT clang chose,
-        // and a GNU target links the MinGW CRT: neither may name it.
-        assert_eq!(
-            bundled_runtime_link_flags("x86_64-pc-windows-msvc", true),
-            &["-lucrt"]
-        );
-        assert!(bundled_runtime_link_flags("x86_64-pc-windows-msvc", false).is_empty());
-        assert!(bundled_runtime_link_flags("x86_64-pc-windows-gnu", true).is_empty());
-        assert!(bundled_runtime_link_flags("x86_64-unknown-linux-gnu", true).is_empty());
     }
 
     #[test]

@@ -1066,16 +1066,20 @@ claimed green here.
   it outright for `x86_64-pc-windows-msvc` and a Windows DLL needs no such
   flag. A link failure now quotes the line that names the unresolved symbol —
   `link.exe` writes `LNK2019` to stdout, so the diagnostic reads both streams
-  instead of only clang's summary on stderr. The archive is built against the
-  dynamic CRT, so its objects import `strtod` and `getenv` from the Universal
-  CRT; a link that consumes the *bundled* archive names `ucrt` explicitly,
-  because which CRT clang links by default is a driver-version detail (clang
-  20 left `__imp_strtod` unresolved, clang 23's static-CRT default dragged the
-  import library in transitively), and the runtime was built against the
-  shared one (2026-12-05). A source-built runtime — a shared library, a static
-  archive, ThinLTO, an instrumented corpus — must not name it: those objects
-  match the driver's own choice, and `ucrt` beside a static default is a
-  duplicate-symbol link failure.
+  instead of only clang's summary on stderr. The bundled MSVC archive is
+  compiled against the **static** CRT (`/MT`) even though this crate's own
+  link line keeps `/MD` (Rust links the dynamic CRT). The distinction is the
+  symbol spelling: an `/MD` object imports `__imp_strtod` and `__imp_getenv`,
+  which only resolve when the linking driver also names `ucrt.lib`. Which CRT
+  clang links by default is a driver-version detail — GitHub's clang 20 picks
+  the static CRT and named nothing, leaving both unresolved; naming `ucrt`
+  instead made clang's static default reject the link with `LNK1169`
+  (duplicate `_invalid_parameter_noinfo`). An `/MT` object references the
+  plain `strtod` and `getenv`, which resolve against whichever CRT the driver
+  does link, so the bundled path needs no extra library (2026-12-05). A
+  source-built runtime — a shared library, a static archive, ThinLTO, an
+  instrumented corpus — is compiled in the same clang invocation and already
+  matches the driver's choice.
 - **Still owed and named**: `llc` object emission and the linker/sysroot
   abstraction, ThinLTO/PGO/coverage on the `llvm-*` tools, the signed toolchain
   package, and the clean-machine matrix. This host's LLVM ships no `llc`,
