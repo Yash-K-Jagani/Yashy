@@ -133,6 +133,7 @@ fn checked_in_examples_match_the_generator() {
         ("go", Some("mathx")),
         ("dotnet", Some("libmathx")),
         ("java", Some("yashybridgejni")),
+        ("lua", None),
     ] {
         let mut command = Command::new(common::yashyc());
         command
@@ -459,6 +460,167 @@ fn java_jni_calls_the_shared_library() {
         .current_dir(&dir)
         .output()
         .expect("Java must run");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(stdout(&output), "42\ntrue\ntrue\n");
+}
+
+/// The directory holding Lua's headers (`lua.h`), from `LUA_INCLUDE_DIR`,
+/// the interpreter beside this host's package layout, or a `LUA_DIR` home.
+fn lua_include() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = std::env::var_os("LUA_INCLUDE_DIR") {
+        candidates.push(PathBuf::from(dir));
+    }
+    if let Some(home) = std::env::var_os("LUA_DIR") {
+        candidates.push(PathBuf::from(&home).join("include"));
+        candidates.push(PathBuf::from(home));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            for exe in ["lua.exe", "lua", "lua55.exe", "lua5.5.exe"] {
+                if dir.join(exe).is_file() {
+                    candidates.push(dir.join("include"));
+                    if let Some(parent) = dir.parent() {
+                        candidates.push(parent.join("current").join("include"));
+                        candidates.push(parent.join("lua").join("current").join("include"));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        candidates.push(
+            PathBuf::from(profile)
+                .join("scoop")
+                .join("apps")
+                .join("lua")
+                .join("current")
+                .join("include"),
+        );
+    }
+    candidates
+        .into_iter()
+        .find(|dir| dir.join("lua.h").is_file())
+}
+
+#[test]
+fn lua_module_calls_the_shared_library() {
+    if !available_with("lua", "-v") {
+        eprintln!("skipping: this host has no Lua interpreter");
+        return;
+    }
+    let Some(include) = lua_include() else {
+        eprintln!("skipping: Lua is present but its headers are not");
+        return;
+    };
+    let Some(cc) = go_c_compiler() else {
+        eprintln!("skipping: Lua is present but no C compiler is");
+        return;
+    };
+    let dir = workspace("bridge-lua");
+    let library = build_shared(&dir);
+    let generated = generate(&dir, "lua", "gen", None, false);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let gen = dir.join("gen");
+    fs::copy(&library, gen.join(library_name())).expect("the library copies");
+    if cfg!(windows) {
+        // Link the import library, not the DLL (as for cgo and JNI), under
+        // both names a GNU or MSVC-targeting linker looks for.
+        let tool = if available("llvm-dlltool") {
+            Some(("llvm-dlltool", true))
+        } else if available("dlltool") {
+            Some(("dlltool", false))
+        } else {
+            None
+        };
+        let Some((tool, wants_machine)) = tool else {
+            eprintln!("skipping: Windows needs dlltool for the import library");
+            return;
+        };
+        common::write(
+            &dir,
+            "gen/mathx.def",
+            "LIBRARY libmathx\nEXPORTS\n    yashy_fn_is_even\n    yashy_fn_negate\n    yashy_fn_twice\n",
+        );
+        let mut command = Command::new(tool);
+        if wants_machine {
+            command.args(["-m", "i386:x86-64"]);
+        }
+        let made = command
+            .args(["-d", "gen/mathx.def", "-l", "gen/libmathx.dll.a"])
+            .current_dir(&dir)
+            .output()
+            .expect("dlltool must run");
+        assert!(
+            made.status.success(),
+            "the import library must build:\n{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        fs::copy(gen.join("libmathx.dll.a"), gen.join("mathx.lib"))
+            .expect("the import library copies under its MSVC name");
+    }
+    let module = if cfg!(windows) {
+        "yashy_bridge.dll"
+    } else {
+        "yashy_bridge.so"
+    };
+    let mut cc_cmd = Command::new(cc);
+    cc_cmd.arg("-shared");
+    if std::env::consts::OS != "windows" {
+        cc_cmd.arg("-fPIC");
+    }
+    cc_cmd
+        .arg(format!("-I{}", include.display()))
+        .arg("gen/yashy_bridge_lua.c")
+        .arg("-Lgen")
+        .arg("-lmathx")
+        .arg("-o")
+        .arg(format!("gen/{module}"))
+        .current_dir(&dir);
+    if cfg!(windows) {
+        // Link Lua's own import library beside its headers when one ships.
+        if let Some(lib) = include
+            .parent()
+            .and_then(|home| std::fs::read_dir(home).ok())
+            .and_then(|entries| {
+                entries.flatten().find_map(|entry| {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    (name.starts_with("liblua") && name.ends_with(".a")).then(|| entry.path())
+                })
+            })
+        {
+            cc_cmd.arg(lib);
+        }
+    } else if std::env::consts::OS == "macos" {
+        cc_cmd.arg("-Wl,-undefined,dynamic_lookup");
+    } else {
+        cc_cmd.arg("-Wl,-rpath,$ORIGIN");
+    }
+    let built = cc_cmd.output().expect("the C compiler must run");
+    assert!(
+        built.status.success(),
+        "the Lua module must compile:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    common::write(
+        &dir,
+        "gen/call.lua",
+        "local b = require(\"yashy_bridge\")\nprint(b.twice(21))\nprint(b.is_even(4))\nprint(b.negate(false))\n",
+    );
+    let output = Command::new("lua")
+        .arg("call.lua")
+        .current_dir(&gen)
+        .output()
+        .expect("Lua must run");
     assert!(
         output.status.success(),
         "{}\n{}",

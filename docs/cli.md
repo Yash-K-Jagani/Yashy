@@ -53,7 +53,8 @@ yashyc build lib.ya --emit=staticlib
 
 Generates a host-language bridge from the same checked export list as the C
 header. The hosts that ship are `ruby` (Fiddle), `go` (cgo), `dotnet`
-(P/Invoke) and `java` (JNI through a generated C stub); each covers the
+(P/Invoke), `java` (JNI through a generated C stub) and `lua` (a generated
+C module); each covers the
 scalar ABI (`int`, `bool`, `double`, raw pointer,
 `void`) and names every other export unbridged in a comment and on stderr. A
 `string` still crosses only through the C header, as a by-value `yashy_str`.
@@ -67,9 +68,9 @@ yashyc bridge --host dotnet lib.ya --library libmathx --check
 
 | Option | Meaning |
 |---|---|
-| `--host <host>` | `ruby`, `go`, `dotnet` or `java` (also `--host=<host>`). Required. |
+| `--host <host>` | `ruby`, `go`, `dotnet`, `java` or `lua` (also `--host=<host>`). Required. |
 | `--out <dir>` | Output directory. Default: `target/yashy-bridge/<host>`. |
-| `--library <name>` | The binding name Go links with `-l<name>`, .NET passes to `DllImport`, and Java passes to `System.loadLibrary` (the JNI shim). Ruby loads a path at run time and ignores it. Default: `yashy`. |
+| `--library <name>` | The binding name Go links with `-l<name>`, .NET passes to `DllImport`, and Java passes to `System.loadLibrary` (the JNI shim). Ruby loads a path at run time and Lua's module name is fixed (`yashy_bridge`), so both ignore it. Default: `yashy`. |
 | `--check` | Compare each generated file with the export list without writing. Exits `1` and names the regeneration command when a checked-in bridge has drifted. |
 | `--json` | Report `host`, `files` and `unbridged` as one JSON object. |
 
