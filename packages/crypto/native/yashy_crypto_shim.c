@@ -530,18 +530,29 @@ long long yashy_crypto_verify_timing(int iterations) {
     uint8_t left[16] = {0};
     uint8_t different[16] = {0};
     different[15] = 1;
-    clock_t start = clock();
-    for (int i = 0; i < iterations; i++) {
-        volatile int result = crypto_verify16(left, different);
-        (void)result;
+    /* `clock()` can be coarse: a 16-byte tag scan is a few nanoseconds, so a
+     * million calls may round to zero ticks on a fast or loaded host and the
+     * probe would answer its -1 sentinel instead of a ratio. Grow the count
+     * until both scans are measurable; the two loops always do the same
+     * amount of work, so the ratio stays comparable. */
+    for (;;) {
+        clock_t start = clock();
+        for (int i = 0; i < iterations; i++) {
+            volatile int result = crypto_verify16(left, different);
+            (void)result;
+        }
+        clock_t mismatch_end = clock();
+        for (int i = 0; i < iterations; i++) {
+            volatile int result = crypto_verify16(left, left);
+            (void)result;
+        }
+        clock_t equal_end = clock();
+        if (mismatch_end != start && equal_end != mismatch_end) {
+            double ratio =
+                (double)(mismatch_end - start) / (double)(equal_end - mismatch_end);
+            return (long long)(ratio * 100.0);
+        }
+        if (iterations > 128000000) return -1;
+        iterations *= 2;
     }
-    clock_t mismatch_end = clock();
-    for (int i = 0; i < iterations; i++) {
-        volatile int result = crypto_verify16(left, left);
-        (void)result;
-    }
-    clock_t equal_end = clock();
-    if (mismatch_end == start || equal_end == mismatch_end) return -1;
-    double ratio = (double)(mismatch_end - start) / (double)(equal_end - mismatch_end);
-    return (long long)(ratio * 100.0);
 }
