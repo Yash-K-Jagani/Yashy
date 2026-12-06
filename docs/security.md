@@ -30,8 +30,13 @@ package's own tests.
   issuer checks and never runs an authorization server.
 - `packages/auth/src/webauthn.ya` binds a credential to its RP id and origin
   and verifies an Ed25519 assertion over that binding plus a fresh challenge.
-  Full CBOR/COSE attestation parsing is not part of this checkout; see
-  `docs/gates.md`.
+  It also carries the spec-shaped flows: `register_attestation` parses a real
+  CBOR attestation object (`none` and self-attested `pack` formats, COSE
+  Ed25519 keys) over the cursor reader in `packages/auth/src/cbor.ya`, and
+  `verify_assertion` checks authenticator data plus client-data JSON the
+  WebAuthn way (RP ID hash, challenge, origin, flag bits, signature over
+  `authData || SHA-256(clientDataJSON)`). The fixture payloads in
+  `packages/auth/tests/browser.ya` were generated outside this codebase.
 
 ## Templates, logging and export
 

@@ -1,14 +1,25 @@
 // WebAuthn-shaped second factor.
 //
-// A credential is bound to its RP id and origin, and an assertion is an
-// Ed25519 signature over `challenge|rp_id|origin`. The challenge is generated
-// here and must be echoed by the caller. Full CBOR/COSE attestation parsing is
-// not available in this checkout; the binding and origin checks are, and they
-// are the parts a relying party most often gets wrong.
+// Two layers live here. The original helpers (`register`/`assert_valid`)
+// bind a credential to an RP id and origin by signing the text
+// `challenge|rp_id|origin`. Below them sit the spec-shaped flows:
+// `register_attestation` parses a real attestation object (CBOR +
+// COSE, `none` and self-attested `pack` formats) and
+// `verify_assertion` checks an assertion the WebAuthn way — RP ID
+// hash in the authenticator data, client data JSON bound to the
+// challenge and origin, Ed25519 over `authData || SHA-256(clientData)`.
+
+import cbor;
 
 import crypto;
 
+import hash;
+
+import json_value;
+
 import rand;
+
+import string;
 
 import text;
 
@@ -48,4 +59,600 @@ pub fn assert_valid(Credential credential, string signature, string challenge) -
         return valid;
     }
     return false;
+}
+
+/// Why a registration or assertion was refused.
+pub enum WebAuthnError {
+    /// The payloads are not well-formed CBOR / authenticator data, or a
+    /// required field is absent.
+    Malformed,
+    /// The authenticator data was produced for a different RP id.
+    BadRpIdHash,
+    /// An attestation format or algorithm this verifier does not accept
+    /// (`none` and self-attested `pack` with EdDSA are accepted).
+    UnsupportedFormat,
+    /// The attestation statement is missing, malformed, or its signature
+    /// does not verify over the authenticator data.
+    BadAttestation,
+    /// The COSE credential key is not an Ed25519 OKP key.
+    BadCoseKey,
+    /// The client data JSON is absent, unparsable, or its type,
+    /// challenge or origin is not the expected one.
+    BadClientData,
+}
+
+/// A registered credential: raw credential id and Ed25519 public key,
+/// both as text (base64url and hex), plus the signature counter from
+/// registration.
+pub struct Registration {
+    pub credential_id: string,
+    pub public_key: string,
+    pub sign_count: int,
+}
+
+fn code_of(WebAuthnError error) -> int {
+    return switch error {
+        case Malformed {
+            1
+        }
+        case BadRpIdHash {
+            2
+        }
+        case UnsupportedFormat {
+            3
+        }
+        case BadAttestation {
+            4
+        }
+        case BadCoseKey {
+            5
+        }
+        case BadClientData {
+            6
+        }
+    };
+}
+
+fn error_of(int code) -> WebAuthnError {
+    return switch code {
+        case 2 {
+            WebAuthnError.BadRpIdHash
+        }
+        case 3 {
+            WebAuthnError.UnsupportedFormat
+        }
+        case 4 {
+            WebAuthnError.BadAttestation
+        }
+        case 5 {
+            WebAuthnError.BadCoseKey
+        }
+        case 6 {
+            WebAuthnError.BadClientData
+        }
+        default {
+            WebAuthnError.Malformed
+        }
+    };
+}
+
+fn auth_byte(Input input, int pos) -> int {
+    const found = input.data[pos];
+    return switch found {
+        case Some(c) {
+            c.to_int()
+        }
+        case None {
+            -1
+        }
+    };
+}
+
+/// An owned copy of `input.data[lo..hi]`; the caller releases it (frees
+/// it, or hands it to a consumer that does).
+fn auth_region(Input input, int lo, int hi) -> []char {
+    let out = []char {};
+    let index = lo;
+    while index < hi {
+        const found = input.data[index];
+        const ch = switch found {
+            case Some(c) {
+                c
+            }
+            case None {
+                (0).to_char()
+            }
+        };
+        out.push(ch);
+        index = index + 1;
+    }
+    return out;
+}
+
+/// Content equality of two owned byte strings; both are released here.
+fn auth_bytes_equal([]char left, []char right) -> bool {
+    let equal = left.len() == right.len();
+    let index = 0;
+    while equal && index < left.len() {
+        const a = switch left[index] {
+            case Some(c) {
+                c.to_int()
+            }
+            case None {
+                -1
+            }
+        };
+        const b = switch right[index] {
+            case Some(c) {
+                c.to_int()
+            }
+            case None {
+                -2
+            }
+        };
+        if a != b {
+            equal = false;
+        }
+        index = index + 1;
+    }
+    left.free();
+    right.free();
+    return equal;
+}
+
+/// The ranges a successful authenticator-data parse leaves behind.
+/// Positions only: nothing is copied until the caller has validated
+/// everything else, so error paths hold no allocation to release.
+struct ParsedAuth {
+    sign_count: int,
+    flags: int,
+    credential_lo: int,
+    credential_hi: int,
+    key_lo: int,
+    key_hi: int,
+    attested: bool,
+}
+
+fn parse_auth_data(Input auth, string rp_id) -> Result[ParsedAuth, WebAuthnError] {
+    if auth.data.len() < 37 {
+        return Err(WebAuthnError.Malformed);
+    }
+    const digest = hash.sha256(string.to_bytes(rp_id));
+    const claimed = auth_region(auth, 0, 32);
+    if !auth_bytes_equal(claimed, digest) {
+        return Err(WebAuthnError.BadRpIdHash);
+    }
+    const flags = auth_byte(auth, 32);
+    const sign_count = auth_byte(auth, 33) * 16777216 + auth_byte(auth, 34) * 65536
+    + auth_byte(auth, 35) * 256 + auth_byte(auth, 36);
+    let parsed = ParsedAuth {
+        sign_count: sign_count,
+        flags: flags,
+        credential_lo: 0,
+        credential_hi: 0,
+        key_lo: 0,
+        key_hi: 0,
+        attested: false,
+    };
+    if (flags & 64) == 0 {
+        return Ok(parsed);
+    }
+    if auth.data.len() < 55 {
+        return Err(WebAuthnError.Malformed);
+    }
+    const credential_len = auth_byte(auth, 53) * 256 + auth_byte(auth, 54);
+    if credential_len == 0 || credential_len > auth.data.len() - 55 {
+        return Err(WebAuthnError.Malformed);
+    }
+    parsed.credential_lo = 55;
+    parsed.credential_hi = 55 + credential_len;
+    parsed.attested = true;
+
+    // The COSE key: {1: kty, 3: alg, -1: crv, -2: x}. Only its range is
+    // recorded here; registration copies it out once everything checks.
+    let pos = parsed.credential_hi;
+    const head_result = cbor.cbor_head(auth, pos);
+    if let Err(_) = head_result {
+        return Err(WebAuthnError.BadCoseKey);
+    }
+    if let Ok(found) = head_result {
+        if found.major != 5 || found.arg < 0 {
+            return Err(WebAuthnError.BadCoseKey);
+        }
+        pos = found.next;
+        let kty = 0;
+        let crv = 0;
+        let entries = 0;
+        while entries < found.arg {
+            const key_result = cbor.cbor_int(auth, pos);
+            if let Err(_) = key_result {
+                return Err(WebAuthnError.BadCoseKey);
+            }
+            if let Ok(key) = key_result {
+                pos = key.next;
+                if key.value == 1 || key.value == 3 || key.value == -1 {
+                    const value_result = cbor.cbor_int(auth, pos);
+                    if let Err(_) = value_result {
+                        return Err(WebAuthnError.BadCoseKey);
+                    }
+                    if let Ok(value) = value_result {
+                        if key.value == 1 {
+                            kty = value.value;
+                        }
+                        if key.value == -1 {
+                            crv = value.value;
+                        }
+                        pos = value.next;
+                    }
+                } else if key.value == -2 {
+                    const x_head_result = cbor.cbor_head(auth, pos);
+                    if let Err(_) = x_head_result {
+                        return Err(WebAuthnError.BadCoseKey);
+                    }
+                    if let Ok(x_head) = x_head_result {
+                        if x_head.major != 2 || x_head.arg < 0
+                        || x_head.arg > auth.data.len() - x_head.next {
+                            return Err(WebAuthnError.BadCoseKey);
+                        }
+                        parsed.key_lo = x_head.next;
+                        parsed.key_hi = x_head.next + x_head.arg;
+                        pos = parsed.key_hi;
+                    }
+                } else {
+                    const skipped = cbor.cbor_skip(auth, pos);
+                    if let Err(_) = skipped {
+                        return Err(WebAuthnError.BadCoseKey);
+                    }
+                    if let Ok(next) = skipped {
+                        pos = next;
+                    }
+                }
+            }
+            entries = entries + 1;
+        }
+        if kty != 1 || crv != 6 || parsed.key_hi - parsed.key_lo != 32 {
+            return Err(WebAuthnError.BadCoseKey);
+        }
+        return Ok(parsed);
+    }
+    return Err(WebAuthnError.BadCoseKey);
+}
+
+/// Verify a registration attestation object (CBOR) for `rp_id` and
+/// answer the credential to store. Accepted formats: `none` (empty
+/// attestation statement) and self-attested `pack` (EdDSA signature by
+/// the credential key itself over the authenticator data). The
+/// `attestation_object` slice is consumed; the caller keeps no alias.
+pub fn register_attestation(
+[]char attestation_object, string rp_id) -> Result[Registration, WebAuthnError] {
+    const input = Input {
+        data: attestation_object
+    };
+    // Failure codes follow `code_of`; 0 means the guarded stages passed.
+    let failure = 0;
+    let fmt = "";
+    let auth_lo = 0;
+    let auth_len = 0;
+    let have_auth = false;
+    let att_pos = 0;
+    let have_att = false;
+
+    const top_result = cbor.cbor_head(input, 0);
+    if let Err(_) = top_result {
+        failure = 1;
+    }
+    if failure == 0 {
+        if let Ok(found) = top_result {
+            if found.major != 5 || found.arg < 0 {
+                failure = 1;
+            } else {
+                let pos = found.next;
+                let entries = 0;
+                while failure == 0 && entries < found.arg {
+                    const key_result = cbor.cbor_text(input, pos);
+                    if let Err(_) = key_result {
+                        failure = 1;
+                    }
+                    if let Ok(key) = key_result {
+                        pos = key.next;
+                        if key.text == "fmt" {
+                            const value_result = cbor.cbor_text(input, pos);
+                            if let Err(_) = value_result {
+                                failure = 1;
+                            }
+                            if let Ok(value) = value_result {
+                                fmt = value.text;
+                                pos = value.next;
+                            }
+                        } else if key.text == "authData" {
+                            const value_result = cbor.cbor_head(input, pos);
+                            if let Err(_) = value_result {
+                                failure = 1;
+                            }
+                            if let Ok(value_head) = value_result {
+                                if have_auth || value_head.major != 2
+                                || value_head.arg < 0
+                                || value_head.arg > input.data.len() - value_head.next {
+                                    failure = 1;
+                                } else {
+                                    auth_lo = value_head.next;
+                                    auth_len = value_head.arg;
+                                    have_auth = true;
+                                    pos = value_head.next + value_head.arg;
+                                }
+                            }
+                        } else if key.text == "attStmt" {
+                            att_pos = pos;
+                            have_att = true;
+                            const skipped = cbor.cbor_skip(input, pos);
+                            if let Err(_) = skipped {
+                                failure = 1;
+                            }
+                            if let Ok(next) = skipped {
+                                pos = next;
+                            }
+                        } else {
+                            const skipped = cbor.cbor_skip(input, pos);
+                            if let Err(_) = skipped {
+                                failure = 1;
+                            }
+                            if let Ok(next) = skipped {
+                                pos = next;
+                            }
+                        }
+                    }
+                    entries = entries + 1;
+                }
+            }
+        }
+    }
+    if failure == 0 && (!have_auth || !have_att) {
+        failure = 1;
+    }
+
+    // Attestation statement, by format, still positions only.
+    let sig_lo = 0;
+    let sig_hi = 0;
+    if failure == 0 {
+        if fmt == "none" {
+            const stmt_result = cbor.cbor_head(input, att_pos);
+            if let Err(_) = stmt_result {
+                failure = 4;
+            }
+            if let Ok(stmt_head) = stmt_result {
+                if stmt_head.major != 5 || stmt_head.arg != 0 {
+                    failure = 4;
+                }
+            }
+        } else if fmt == "pack" {
+            const stmt_result = cbor.cbor_head(input, att_pos);
+            if let Err(_) = stmt_result {
+                failure = 4;
+            }
+            if let Ok(stmt_head) = stmt_result {
+                if stmt_head.major != 5 || stmt_head.arg < 0 {
+                    failure = 4;
+                } else {
+                    let pos = stmt_head.next;
+                    let alg = 0;
+                    let have_alg = false;
+                    let have_sig = false;
+                    let entries = 0;
+                    while failure == 0 && entries < stmt_head.arg {
+                        const key_result = cbor.cbor_text(input, pos);
+                        if let Err(_) = key_result {
+                            failure = 4;
+                        }
+                        if let Ok(key) = key_result {
+                            pos = key.next;
+                            if key.text == "alg" {
+                                const value_result = cbor.cbor_int(input, pos);
+                                if let Err(_) = value_result {
+                                    failure = 4;
+                                }
+                                if let Ok(value) = value_result {
+                                    alg = value.value;
+                                    have_alg = true;
+                                    pos = value.next;
+                                }
+                            } else if key.text == "sig" {
+                                const value_result = cbor.cbor_head(input, pos);
+                                if let Err(_) = value_result {
+                                    failure = 4;
+                                }
+                                if let Ok(value_head) = value_result {
+                                    if value_head.major != 2 || value_head.arg < 0
+                                    || value_head.arg > input.data.len() - value_head.next {
+                                        failure = 4;
+                                    } else {
+                                        sig_lo = value_head.next;
+                                        sig_hi = value_head.next + value_head.arg;
+                                        have_sig = true;
+                                        pos = sig_hi;
+                                    }
+                                }
+                            } else {
+                                const skipped = cbor.cbor_skip(input, pos);
+                                if let Err(_) = skipped {
+                                    failure = 4;
+                                }
+                                if let Ok(next) = skipped {
+                                    pos = next;
+                                }
+                            }
+                        }
+                        entries = entries + 1;
+                    }
+                    if failure == 0 {
+                        if !have_alg || !have_sig {
+                            failure = 4;
+                        } else if alg != -8 {
+                            failure = 3;
+                        }
+                    }
+                }
+            }
+        } else {
+            failure = 3;
+        }
+    }
+
+    // Authenticator data: copied once, parsed by ranges, freed once at
+    // the end — every guarded stage above held positions only.
+    let auth_owned = []char {};
+    if failure == 0 {
+        auth_owned = auth_region(input, auth_lo, auth_lo + auth_len);
+    }
+    const auth_input = Input {
+        data: auth_owned
+    };
+    let parsed = ParsedAuth {
+        sign_count: 0,
+        flags: 0,
+        credential_lo: 0,
+        credential_hi: 0,
+        key_lo: 0,
+        key_hi: 0,
+        attested: false,
+    };
+    if failure == 0 {
+        const parsed_result = parse_auth_data(auth_input, rp_id);
+        if let Err(error) = parsed_result {
+            failure = code_of(error);
+        }
+        if let Ok(found_auth) = parsed_result {
+            parsed = found_auth;
+        }
+        if failure == 0 && !parsed.attested {
+            failure = 5;
+        }
+    }
+
+    // Success path: each copy below is consumed by its encoder.
+    let registration = Registration {
+        credential_id: "", public_key: "", sign_count: parsed.sign_count
+    };
+    if failure == 0 {
+        let public_hex = "";
+        if fmt == "pack" {
+            public_hex = text.hex_encode(auth_region(auth_input, parsed.key_lo, parsed.key_hi));
+            const sig_hex = text.hex_encode(auth_region(input, sig_lo, sig_hi));
+            const message = string.from_raw_bytes(auth_region(auth_input, 0, auth_len));
+            const checked = crypto.ed25519_check(sig_hex, public_hex, message);
+            const valid = switch checked {
+                case Ok(ok) {
+                    ok
+                }
+                case Err(_) {
+                    false
+                }
+            };
+            if !valid {
+                failure = 4;
+            }
+        } else {
+            public_hex = text.hex_encode(auth_region(auth_input, parsed.key_lo, parsed.key_hi));
+        }
+        if failure == 0 {
+            registration.credential_id = text.base64url_encode(
+            auth_region(auth_input, parsed.credential_lo, parsed.credential_hi)
+            );
+            registration.public_key = public_hex;
+            registration.sign_count = parsed.sign_count;
+        }
+    }
+    const owned_auth = auth_input.data;
+    owned_auth.free();
+    const owned_input = input.data;
+    owned_input.free();
+    if failure != 0 {
+        return Err(error_of(failure));
+    }
+    return Ok(registration);
+}
+
+fn client_field(JsonDoc doc, string key) -> string {
+    const found = json_value.get_doc(doc, 0, key);
+    if let Some(index) = found {
+        const text_found = json_value.value(doc, index);
+        if let Some(text) = text_found {
+            return text;
+        }
+    }
+    return "";
+}
+
+/// Verify a WebAuthn assertion. `auth_data` holds the authenticator data
+/// (without attested credential data), `client_data_json` the exact
+/// client data bytes the signature covers. Malformed authenticator data
+/// or client data is an `Err`; a signature that simply does not verify
+/// is `Ok(false)`. The `auth_data` slice is consumed.
+pub fn verify_assertion(
+[]char auth_data, string client_data_json, string signature_hex, string public_key_hex, string expected_challenge, string expected_origin, string rp_id) -> Result[bool, WebAuthnError] {
+    const input = Input {
+        data: auth_data
+    };
+    let failure = 0;
+    let valid = false;
+
+    const parsed_result = parse_auth_data(input, rp_id);
+    if let Err(error) = parsed_result {
+        failure = code_of(error);
+    }
+    if failure == 0 {
+        if let Ok(parsed) = parsed_result {
+            if (parsed.flags & 1) == 0 {
+                failure = 1;
+            }
+        }
+    }
+    if failure == 0 {
+        const doc_result = json_value.parse_doc(client_data_json);
+        if let Err(_) = doc_result {
+            failure = 6;
+        }
+        if let Ok(doc) = doc_result {
+            if client_field(doc, "type") != "webauthn.get"
+            || client_field(doc, "challenge") != expected_challenge
+            || client_field(doc, "origin") != expected_origin {
+                failure = 6;
+            }
+            json_value.free_doc(doc);
+        }
+    }
+    if failure == 0 {
+        const digest = hash.sha256(string.to_bytes(client_data_json));
+        let message_bytes = auth_region(input, 0, input.data.len());
+        let index = 0;
+        while index < digest.len() {
+            const found = digest[index];
+            const ch = switch found {
+                case Some(c) {
+                    c
+                }
+                case None {
+                    (0).to_char()
+                }
+            };
+            message_bytes.push(ch);
+            index = index + 1;
+        }
+        digest.free();
+        const message = string.from_raw_bytes(message_bytes);
+        const checked = crypto.ed25519_check(signature_hex, public_key_hex, message);
+        valid = switch checked {
+            case Ok(ok) {
+                ok
+            }
+            case Err(_) {
+                false
+            }
+        };
+    }
+    const owned_auth = input.data;
+    owned_auth.free();
+    if failure != 0 {
+        return Err(error_of(failure));
+    }
+    return Ok(valid);
 }

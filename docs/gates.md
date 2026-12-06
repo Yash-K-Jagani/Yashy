@@ -718,6 +718,18 @@ claimed green here.
   `crates/yashy-driver/tests/client_gen.rs` passes. The emitted document uses
   `x-yashy-*` fields for the typed request/response model rather than a full
   component schema.
+- **WebAuthn attestation (CBOR/COSE parsing)** — **closed 2026-12-06.**
+  `packages/auth/src/cbor.ya` is a cursor CBOR reader (heads, definite and
+  indefinite strings/containers, bounded skipping); `register_attestation`
+  parses real attestation objects — `none` and self-attested `pack` (EdDSA)
+  formats, COSE OKP keys, RP-ID-hash and signature verification — and
+  `verify_assertion` checks assertions spec-shaped (authenticator data,
+  client-data JSON challenge/origin/type, Ed25519 over
+  `authData || SHA-256(clientDataJSON)`). The browser fixture payloads were
+  generated with an independent signer (Go stdlib Ed25519) and are pinned in
+  `packages/auth/tests/browser.ya` (`--test phase8_stack`), zero leaks.
+  The OTLP half of the original combined row remains below.
+
 - **Full WebAuthn attestation and OTLP transport** — owner: compiler/core.
   `oidc.ya` (PKCE S256, issuer/nonce), `webauthn.ya` (RP id, origin and Ed25519
   assertion), `security.ya`, `ratelimit.ya`, `trace.ya`, `redact.ya` and the

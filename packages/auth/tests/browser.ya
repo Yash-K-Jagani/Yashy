@@ -11,6 +11,20 @@ import trace;
 
 import export;
 
+import text;
+
+fn hex_bytes(string hex) -> []char {
+    const decoded = text.hex_decode(hex);
+    return switch decoded {
+        case Ok(bytes) {
+            bytes
+        }
+        case Err(_) {
+            []char {}
+        }
+    };
+}
+
 fn main() {
     const verifier = oidc.verifier();
     const code_challenge = oidc.challenge(verifier);
@@ -48,6 +62,59 @@ fn main() {
     } else {
         assert(false);
     }
+
+    // Spec-shaped registration and assertion, against payloads generated
+    // outside this codebase (a Go stdlib Ed25519 signer over the same
+    // layout): a self-attested `pack` registration, a `none`
+    // registration, an unknown format, and a get assertion.
+    const public_hex = "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8";
+    const pack_hex = "a363666d74647061636b6761747453746d74a263616c6727637369675840ff8e2bde6c01166fef51c606c607dd258a940d0515e48fae28ccc60f84523be197d61a95601c24b7970ac6264bfb978611235d9f5207898056752d1a26620f076861757468446174615881a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce19474500000007000000000000000000000000000000000020030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dca401010327200621582003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8";
+    if let Ok(registration) = webauthn.register_attestation(
+    hex_bytes(pack_hex), "example.com"
+    ) {
+        assert(registration.credential_id == "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw");
+        assert(registration.public_key == public_hex);
+        assert(registration.sign_count == 7);
+    } else {
+        assert(false);
+    }
+    assert(
+    webauthn.register_attestation(hex_bytes(pack_hex), "other.example") matches Err(_)
+    );
+    const none_hex = "a363666d74646e6f6e656761747453746d74a06861757468446174615881a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce19474500000007000000000000000000000000000000000020030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dca401010327200621582003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8";
+    assert(webauthn.register_attestation(hex_bytes(none_hex), "example.com") matches Ok(_));
+    const bogus_hex = "a363666d74686669646f2d7532666761747453746d74a06861757468446174615881a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce19474500000007000000000000000000000000000000000020030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dca401010327200621582003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8";
+    assert(
+    webauthn.register_attestation(hex_bytes(bogus_hex), "example.com") matches Err(_)
+    );
+
+    const assert_auth_hex = "a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce19470500000008";
+    const client_data_get = "{\"type\":\"webauthn.get\",\"challenge\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8\",\"origin\":\"https://example.com\",\"crossOrigin\":false}";
+    const challenge = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8";
+    const good_signature = "9123f34dbbf4dd2f4051fd5bd31a026b5d73c2603dcd0429e873180285010365c5c01b3654e0066a5e04e1616b193290cb9a2c277c0a567bf32b4791cde5c702";
+    if let Ok(valid) = webauthn.verify_assertion(
+    hex_bytes(assert_auth_hex), client_data_get, good_signature, public_hex,
+    challenge, "https://example.com", "example.com"
+    ) {
+        assert(valid);
+    } else {
+        assert(false);
+    }
+    const bad_signature = "ff23f34dbbf4dd2f4051fd5bd31a026b5d73c2603dcd0429e873180285010365c5c01b3654e0066a5e04e1616b193290cb9a2c277c0a567bf32b4791cde5c702";
+    if let Ok(valid) = webauthn.verify_assertion(
+    hex_bytes(assert_auth_hex), client_data_get, bad_signature, public_hex,
+    challenge, "https://example.com", "example.com"
+    ) {
+        assert(!valid);
+    } else {
+        assert(false);
+    }
+    assert(
+    webauthn.verify_assertion(
+    hex_bytes(assert_auth_hex), client_data_get, good_signature, public_hex,
+    "wrong-challenge", "https://example.com", "example.com"
+    ) matches Err(_)
+    );
 
     const root_span = trace.root("trace-1", true, "request");
     const job = trace.child(root_span, "job");

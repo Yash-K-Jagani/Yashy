@@ -1,0 +1,433 @@
+// CBOR (RFC 8949) reading for attestation-shaped payloads.
+//
+// This is a cursor reader, not a value tree: each function takes an
+// `Input` and a byte offset and answers the value at that offset plus
+// the offset just past it. Nothing here allocates a decoded tree, so a
+// caller decides which fields exist — an attestation object is read by
+// walking its map and dispatching on keys, skipping what it does not
+// need with `cbor_skip`. Definite lengths are the norm; indefinite
+// byte/text strings and containers are accepted where the walk can
+// chunk them without inventing a value.
+//
+// Ownership: wrap the payload once in `Input`. The wrapper copies by
+// value (slice headers), so every reader borrows it and the caller keeps
+// — and frees — the slice. The `[]char` a `cbor_bytes` answers is an
+// owned copy the caller releases with `.free()`.
+
+import string;
+
+/// Why a read failed: the input ended early, the encoding is reserved or
+/// inconsistent, or the shape is valid CBOR this reader does not produce.
+pub enum CborError {
+    /// The input ended before the value did.
+    Truncated,
+    /// Reserved additional information, a wrong major type, or a break
+    /// byte where a value was expected.
+    Malformed,
+    /// A well-formed head whose argument does not fit an `int`.
+    Unsupported,
+}
+
+/// The borrowed payload every reader takes.
+pub struct Input {
+    pub data: []char,
+}
+
+/// One decoded head: the major type, its argument (`-1` for indefinite),
+/// and the offset just past the head.
+pub struct Head {
+    pub major: int,
+    pub arg: int,
+    pub next: int,
+}
+
+/// A byte string and the offset just past it.
+pub struct BytesAt {
+    pub bytes: []char,
+    pub next: int,
+}
+
+/// A text string and the offset just past it.
+pub struct TextAt {
+    pub text: string,
+    pub next: int,
+}
+
+/// An integer (major 0 or 1, already signed) and the offset past it.
+pub struct IntAt {
+    pub value: int,
+    pub next: int,
+}
+
+fn byte_value(Input input, int pos) -> int {
+    const found = input.data[pos];
+    return switch found {
+        case Some(c) {
+            c.to_int()
+        }
+        case None {
+            -1
+        }
+    };
+}
+
+fn be16_at(Input input, int pos) -> int {
+    return byte_value(input, pos) * 256 + byte_value(input, pos + 1);
+}
+
+fn be32_at(Input input, int pos) -> int {
+    return byte_value(input, pos) * 16777216 + byte_value(input, pos + 1) * 65536
+    + byte_value(input, pos + 2) * 256 + byte_value(input, pos + 3);
+}
+
+/// Read the head at `pos`.
+pub fn cbor_head(Input input, int pos) -> Result[Head, CborError] {
+    if pos < 0 || pos >= input.data.len() {
+        return Err(CborError.Truncated);
+    }
+    const first = byte_value(input, pos);
+    const major = first / 32;
+    const info = first % 32;
+    if info < 24 {
+        return Ok(Head {
+            major: major, arg: info, next: pos + 1
+        }
+        );
+    }
+    if info == 24 {
+        if pos + 2 > input.data.len() {
+            return Err(CborError.Truncated);
+        }
+        return Ok(Head {
+            major: major, arg: byte_value(input, pos + 1), next: pos + 2
+        }
+        );
+    }
+    if info == 25 {
+        if pos + 3 > input.data.len() {
+            return Err(CborError.Truncated);
+        }
+        return Ok(Head {
+            major: major, arg: be16_at(input, pos + 1), next: pos + 3
+        }
+        );
+    }
+    if info == 26 {
+        if pos + 5 > input.data.len() {
+            return Err(CborError.Truncated);
+        }
+        return Ok(Head {
+            major: major, arg: be32_at(input, pos + 1), next: pos + 5
+        }
+        );
+    }
+    if info == 27 {
+        if pos + 9 > input.data.len() {
+            return Err(CborError.Truncated);
+        }
+        if byte_value(input, pos + 1) > 127 {
+            return Err(CborError.Unsupported);
+        }
+        let arg = 0;
+        let index = 0;
+        while index < 8 {
+            arg = arg * 256 + byte_value(input, pos + 1 + index);
+            index = index + 1;
+        }
+        return Ok(Head {
+            major: major, arg: arg, next: pos + 9
+        }
+        );
+    }
+    if info == 31 {
+        return Ok(Head {
+            major: major, arg: -1, next: pos + 1
+        }
+        );
+    }
+    return Err(CborError.Malformed);
+}
+
+fn extend_from([]char out, Input input, int lo, int hi) -> []char {
+    let index = lo;
+    while index < hi {
+        const found = input.data[index];
+        const ch = switch found {
+            case Some(c) {
+                c
+            }
+            case None {
+                (0).to_char()
+            }
+        };
+        out.push(ch);
+        index = index + 1;
+    }
+    return out;
+}
+
+/// Read a byte string at `pos`. The answer owns its bytes.
+pub fn cbor_bytes(Input input, int pos) -> Result[BytesAt, CborError] {
+    const head_result = cbor_head(input, pos);
+    if let Err(error) = head_result {
+        return Err(error);
+    }
+    if let Ok(found) = head_result {
+        if found.major != 2 {
+            return Err(CborError.Malformed);
+        }
+        if found.arg >= 0 {
+            if found.arg > input.data.len() - found.next {
+                return Err(CborError.Truncated);
+            }
+            let out = []char {};
+            out = extend_from(out, input, found.next, found.next + found.arg);
+            return Ok(BytesAt {
+                bytes: out, next: found.next + found.arg
+            }
+            );
+        }
+        // Validate first, allocating nothing: 0 ok, 1 malformed chunk,
+        // 2 truncated chunk. Only a validated walk is copied, so no
+        // error path ever holds a partial buffer to release (the move
+        // checker also forbids freeing `out` on one path and returning
+        // it on another).
+        let at = found.next;
+        let failure = 0;
+        while failure == 0 && at < input.data.len() && byte_value(input, at) != 255 {
+            const chunk = cbor_head(input, at);
+            if let Ok(chunk_head) = chunk {
+                if chunk_head.major != 2 || chunk_head.arg < 0
+                || chunk_head.arg > input.data.len() - chunk_head.next {
+                    failure = 1;
+                } else {
+                    at = chunk_head.next + chunk_head.arg;
+                }
+            } else {
+                failure = 2;
+            }
+        }
+        if failure == 1 {
+            return Err(CborError.Malformed);
+        }
+        if failure == 2 || at >= input.data.len() {
+            return Err(CborError.Truncated);
+        }
+        let out = []char {};
+        let copy_at = found.next;
+        while byte_value(input, copy_at) != 255 {
+            const chunk = cbor_head(input, copy_at);
+            if let Ok(chunk_head) = chunk {
+                let index = chunk_head.next;
+                while index < chunk_head.next + chunk_head.arg {
+                    const found_ch = input.data[index];
+                    const ch = switch found_ch {
+                        case Some(c) {
+                            c
+                        }
+                        case None {
+                            (0).to_char()
+                        }
+                    };
+                    out.push(ch);
+                    index = index + 1;
+                }
+                copy_at = chunk_head.next + chunk_head.arg;
+            } else {
+                copy_at = copy_at + 1;
+            }
+        }
+        return Ok(BytesAt {
+            bytes: out, next: at + 1
+        }
+        );
+    }
+    return Err(CborError.Truncated);
+}
+
+/// Read a text string at `pos`. The bytes are carried raw into the string
+/// (no UTF-8 validation): attestation keys are ASCII, and a caller that
+/// needs validation validates.
+pub fn cbor_text(Input input, int pos) -> Result[TextAt, CborError] {
+    const head_result = cbor_head(input, pos);
+    if let Err(error) = head_result {
+        return Err(error);
+    }
+    if let Ok(found) = head_result {
+        if found.major != 3 {
+            return Err(CborError.Malformed);
+        }
+        if found.arg >= 0 {
+            if found.arg > input.data.len() - found.next {
+                return Err(CborError.Truncated);
+            }
+            let out = []char {};
+            out = extend_from(out, input, found.next, found.next + found.arg);
+            return Ok(TextAt {
+                text: string.from_raw_bytes(out), next: found.next + found.arg
+            }
+            );
+        }
+        // Validate first, allocating nothing (see cbor_bytes).
+        let at = found.next;
+        let failure = 0;
+        while failure == 0 && at < input.data.len() && byte_value(input, at) != 255 {
+            const chunk = cbor_head(input, at);
+            if let Ok(chunk_head) = chunk {
+                if chunk_head.major != 3 || chunk_head.arg < 0
+                || chunk_head.arg > input.data.len() - chunk_head.next {
+                    failure = 1;
+                } else {
+                    at = chunk_head.next + chunk_head.arg;
+                }
+            } else {
+                failure = 2;
+            }
+        }
+        if failure == 1 {
+            return Err(CborError.Malformed);
+        }
+        if failure == 2 || at >= input.data.len() {
+            return Err(CborError.Truncated);
+        }
+        let out = []char {};
+        let copy_at = found.next;
+        while byte_value(input, copy_at) != 255 {
+            const chunk = cbor_head(input, copy_at);
+            if let Ok(chunk_head) = chunk {
+                let index = chunk_head.next;
+                while index < chunk_head.next + chunk_head.arg {
+                    const found_ch = input.data[index];
+                    const ch = switch found_ch {
+                        case Some(c) {
+                            c
+                        }
+                        case None {
+                            (0).to_char()
+                        }
+                    };
+                    out.push(ch);
+                    index = index + 1;
+                }
+                copy_at = chunk_head.next + chunk_head.arg;
+            } else {
+                copy_at = copy_at + 1;
+            }
+        }
+        return Ok(TextAt {
+            text: string.from_raw_bytes(out), next: at + 1
+        }
+        );
+    }
+    return Err(CborError.Truncated);
+}
+
+/// Read a signed integer (major 0 unsigned, major 1 negative) at `pos`.
+pub fn cbor_int(Input input, int pos) -> Result[IntAt, CborError] {
+    const head_result = cbor_head(input, pos);
+    if let Err(error) = head_result {
+        return Err(error);
+    }
+    if let Ok(found) = head_result {
+        if found.major == 0 && found.arg >= 0 {
+            return Ok(IntAt {
+                value: found.arg, next: found.next
+            }
+            );
+        }
+        if found.major == 1 && found.arg >= 0 {
+            return Ok(IntAt {
+                value: -1 - found.arg, next: found.next
+            }
+            );
+        }
+        return Err(CborError.Malformed);
+    }
+    return Err(CborError.Truncated);
+}
+
+/// Skip one value at `pos`, answering the offset just past it. Nesting is
+/// capped at 64 containers so a hostile input cannot exhaust the stack.
+pub fn cbor_skip(Input input, int pos) -> Result[int, CborError] {
+    return skip_at(input, pos, 0);
+}
+
+fn skip_at(Input input, int pos, int depth) -> Result[int, CborError] {
+    if depth > 64 {
+        return Err(CborError.Malformed);
+    }
+    const head_result = cbor_head(input, pos);
+    if let Err(error) = head_result {
+        return Err(error);
+    }
+    if let Ok(found) = head_result {
+        if found.major == 0 || found.major == 1 || found.major == 7 {
+            return Ok(found.next);
+        }
+        if found.major == 2 || found.major == 3 {
+            if found.arg >= 0 {
+                if found.arg > input.data.len() - found.next {
+                    return Err(CborError.Truncated);
+                }
+                return Ok(found.next + found.arg);
+            }
+            let at = found.next;
+            while at < input.data.len() && byte_value(input, at) != 255 {
+                const chunk = cbor_head(input, at);
+                if let Ok(chunk_head) = chunk {
+                    if chunk_head.major != found.major || chunk_head.arg < 0
+                    || chunk_head.arg > input.data.len() - chunk_head.next {
+                        return Err(CborError.Malformed);
+                    }
+                    at = chunk_head.next + chunk_head.arg;
+                } else {
+                    return Err(CborError.Truncated);
+                }
+            }
+            if at >= input.data.len() {
+                return Err(CborError.Truncated);
+            }
+            return Ok(at + 1);
+        }
+        if found.major == 6 {
+            return skip_at(input, found.next, depth + 1);
+        }
+        // Arrays (4) and maps (5): definite counts, or items to the break.
+        let entries = 1;
+        if found.major == 5 {
+            entries = 2;
+        }
+        if found.arg >= 0 {
+            let at = found.next;
+            let remaining = found.arg * entries;
+            while remaining > 0 {
+                const stepped = skip_at(input, at, depth + 1);
+                if let Ok(next) = stepped {
+                    at = next;
+                } else {
+                    return stepped;
+                }
+                remaining = remaining - 1;
+            }
+            return Ok(at);
+        }
+        let at = found.next;
+        while at < input.data.len() && byte_value(input, at) != 255 {
+            let count = entries;
+            while count > 0 {
+                const stepped = skip_at(input, at, depth + 1);
+                if let Ok(next) = stepped {
+                    at = next;
+                } else {
+                    return stepped;
+                }
+                count = count - 1;
+            }
+        }
+        if at >= input.data.len() {
+            return Err(CborError.Truncated);
+        }
+        return Ok(at + 1);
+    }
+    return Err(CborError.Truncated);
+}
