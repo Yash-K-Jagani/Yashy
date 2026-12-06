@@ -19,7 +19,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "build",
         summary: "compile a program to a binary",
-        usage: "yashyc build <file.ya> [-o <out>] [-O0|-O1|-O2|-O3] [--timings] [--jobs <n>] [--emit=exe|cdylib|staticlib] [--header <file> [--check]]",
+        usage: "yashyc build <file.ya> [-o <out>] [-O0|-O1|-O2|-O3] [--timings] [--jobs <n>] [--emit=exe|cdylib|staticlib] [--header <file> [--check]] [--object-emitter clang|llc] [--emit-object <dir>]",
         flags: &[
             "-o",
             "-O0",
@@ -42,13 +42,15 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--stack-report",
             "--no-verify",
             "--reproducible",
+            "--object-emitter",
+            "--emit-object",
         ],
         takes_path: true,
     },
     CommandSpec {
         name: "bridge",
         summary: "generate a host-language bridge for a Yashy library",
-        usage: "yashyc bridge --host ruby|go|dotnet|java|lua|node|php <file.ya> [--out <dir>] [--library <name>] [--check] [--json]",
+        usage: "yashyc bridge --host ruby|go|dotnet|java|panama|r|swift|lua|node|php <file.ya> [--out <dir>] [--library <name>] [--check] [--json]",
         flags: &["--host", "--out", "--library", "--check", "--json"],
         takes_path: true,
     },

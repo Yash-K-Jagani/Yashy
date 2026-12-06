@@ -39,7 +39,7 @@ use yashy_driver::{
     check_and_verify_timed, check_and_verify_timed_with_features, compile_hir_timed, detect,
     diagnostic_json, load_and_check_exports_timed, load_and_check_exports_timed_with_features,
     opt_report, resolve_opt, span_json, stack_report, timed, BuildOptions, CommandKind, CpuTarget,
-    OptLevel, TimingRow,
+    ObjectEmitter, OptLevel, TimingRow,
 };
 use yashy_manifest::{Lockfile, Manifest};
 use yashy_verify::{
@@ -402,6 +402,10 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
     let mut check_header = false;
     let mut shared = false;
     let mut static_library = false;
+    // Object emission: `clang` compiles IR to objects, `llc` does it
+    // directly (Phase 11C). The link stays with the C driver either way.
+    let mut object_emitter = ObjectEmitter::Clang;
+    let mut emit_objects_to: Option<PathBuf> = None;
     let mut timings_flag = false;
     let mut no_verify = false;
     let mut deny_warnings = env::var("YASHY_DENY_WARNINGS").ok().as_deref() == Some("1");
@@ -530,6 +534,20 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
                     return stopped(usage_error("`--emit` needs a kind"));
                 }
             }
+            "--object-emitter" => match args.next() {
+                Some(value) if value == "clang" => object_emitter = ObjectEmitter::Clang,
+                Some(value) if value == "llc" => object_emitter = ObjectEmitter::Llc,
+                Some(value) => {
+                    return stopped(usage_error(&format!(
+                        "unknown object emitter `{value}`; use `clang` or `llc`"
+                    )))
+                }
+                None => return stopped(usage_error("`--object-emitter` needs `clang` or `llc`")),
+            },
+            "--emit-object" => match args.next() {
+                Some(value) => emit_objects_to = Some(PathBuf::from(value)),
+                None => return stopped(usage_error("`--emit-object` needs a directory")),
+            },
             "--timings" => timings_flag = true,
             "--debug-info" => debug_info = true,
             "--runtime-source" => runtime_source = true,
@@ -1182,6 +1200,8 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
         ir_cache: !stdlib_source,
         target,
         reproducible,
+        object_emitter,
+        emit_objects_to,
     };
     let code = match compile_hir_timed(
         &sources,

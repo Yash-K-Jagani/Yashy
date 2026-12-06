@@ -48,12 +48,16 @@ yashyc build lib.ya --emit=staticlib
 | `--jobs <n>` | Threads the front end may parse on. `0` (default) uses one per core; `1` is serial. See [`--jobs`](#--jobs-n). |
 | `--target <triple>` | Build for this platform rather than the host. See [`cfg` and `--target`](#cfg-and---target). |
 | `--reproducible` | Build for bytes that depend only on the tree: a fixed timestamp, no absolute paths in the IR, and a reproducible link. See [Reproducible builds](#reproducible-builds). |
+| `--object-emitter clang\|llc` | Which tool turns one module's IR into an object: `clang` (default) or `llc` (`llc -filetype=obj`, found beside the selected clang, on `PATH`, or at `$YASHY_LLC`). The link still goes through the C driver, which compiles the runtime sources. Sanitizer and coverage instrumentation cannot be spelled by `llc` alone and fall back to the clang path. |
+| `--emit-object <dir>` | Also write the per-module objects to `<dir>` as `unit-00.o`, `unit-01.o`, … in source order, before linking. Bypasses the binary cache, because the objects are the asked-for output. |
 
 ## `yashyc bridge --host <host> <file.ya>`
 
 Generates a host-language bridge from the same checked export list as the C
 header. The hosts that ship are `ruby` (Fiddle), `go` (cgo), `dotnet`
-(P/Invoke), `java` (JNI through a generated C stub), `lua` (a generated
+(P/Invoke), `java` (JNI through a generated C stub), `panama` (the Foreign
+Function & Memory API, no C stub), `r` (`.Call` through a generated C
+wrapper), `swift` (a generated C module map), `lua` (a generated
 C module), `node` (the built-in `node:ffi`) and `php` (FFI); each covers the
 scalar ABI (`int`, `bool`, `double`, raw pointer,
 `void`) and names every other export unbridged in a comment and on stderr. A

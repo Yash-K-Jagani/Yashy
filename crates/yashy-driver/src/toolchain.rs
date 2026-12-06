@@ -80,6 +80,16 @@ pub struct Toolchain {
     /// legitimately point at something called anything at all.
     pub found: &'static str,
 
+    /// The `llc` executable beside the selected tool, when one exists.
+    ///
+    /// `clang` stays the link driver (it compiles the C runtime sources
+    /// and resolves the platform libraries), but object emission can go
+    /// through `llc` directly: per-module IR becomes an object with
+    /// `llc -filetype=obj` instead of a `clang -c` invocation. `None`
+    /// when no `llc` sits beside the selected tool, on `PATH`, or at
+    /// `$YASHY_LLC`.
+    pub llc_tool: Option<PathBuf>,
+
     /// The linker to use, detected once per run.
     pub linker: Linker,
 }
@@ -146,10 +156,24 @@ where
         match probe(name) {
             Some(path) if path.is_file() => {
                 let linker = detect_linker(&path);
+                // The object emitter beside the selected tool: the tool
+                // itself when `llc` was selected, else a sibling `llc`,
+                // else whatever the probe answers for `llc` (which, on
+                // the real probe, honours `$YASHY_LLC` first).
+                let llc_tool = if name == "llc" {
+                    Some(path.clone())
+                } else {
+                    let sibling = path
+                        .parent()
+                        .map(|parent| parent.join(exe_name("llc")))
+                        .filter(|candidate| candidate.is_file());
+                    sibling.or_else(|| probe("llc").filter(|candidate| candidate.is_file()))
+                };
                 return Ok(Toolchain {
                     llc: path,
                     found: name,
                     linker,
+                    llc_tool,
                 });
             }
             Some(path) => {

@@ -210,12 +210,23 @@ pub fn find_tool(name: &str, clang: &Path, env_name: &str) -> Option<PathBuf> {
 /// answers exactly whether coverage can run.
 pub fn profile_runtime(clang: &Path, target: &str) -> Option<PathBuf> {
     let arch = target.split('-').next()?;
+    // LLVM 20 dropped the arch suffix (`libclang_rt.profile.a`); older
+    // trees spell it `libclang_rt.profile-<arch>.a`. Ask for both.
     let candidates = if target.contains("msvc") {
-        vec![format!("clang_rt.profile-{arch}.lib")]
+        vec![
+            format!("clang_rt.profile-{arch}.lib"),
+            "clang_rt.profile.lib".to_string(),
+        ]
     } else if target.contains("apple") {
-        vec![format!("libclang_rt.profile_{arch}.a")]
+        vec![
+            format!("libclang_rt.profile_{arch}.a"),
+            "libclang_rt.profile.a".to_string(),
+        ]
     } else {
-        vec![format!("libclang_rt.profile-{arch}.a")]
+        vec![
+            format!("libclang_rt.profile-{arch}.a"),
+            "libclang_rt.profile.a".to_string(),
+        ]
     };
     for name in candidates {
         let output = Command::new(clang)

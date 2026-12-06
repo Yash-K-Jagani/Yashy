@@ -285,3 +285,40 @@ jobs:
         run: |
           pwsh scripts/gates.ps1 -All -Json | Tee-Object -FilePath .gates-nightly.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # Coverage SARIF fixture: a real LLVM (with the profile runtime) runs
+  # `coverage --format sarif` and the artefact uploads for inspection.
+  # Linux only: the Windows LLVM installers ship no clang_rt.profile, so
+  # the instrumented link cannot run there (the local ci_template test
+  # carries the same skip).
+  coverage:
+    name: coverage-sarif (ubuntu-latest)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm
+          clang --version
+          llvm-profdata --version | head -n 1
+
+      - name: Build the compiler
+        run: cargo build -p yashy-driver
+
+      - name: Coverage SARIF
+        run: |
+          ./target/debug/yashyc coverage --format sarif examples/hello/main.ya > coverage.sarif
+          grep -q '"version": "2.1.0"' coverage.sarif
+          grep -q 'COVERAGE-1' coverage.sarif
+
+      - name: Upload the SARIF artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-sarif
+          path: coverage.sarif

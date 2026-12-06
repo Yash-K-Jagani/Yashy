@@ -821,6 +821,9 @@ pub fn ir_cache_key_with_inputs(
         // cache stores whatever the link produced under this key.
         options.shared.to_string(),
         options.static_library.to_string(),
+        // llc-emitted objects are not the bytes clang emits, so a binary
+        // linked from them must never answer a clang build's cache key.
+        format!("{:?}", options.object_emitter),
         options
             .features
             .iter()
@@ -1250,6 +1253,46 @@ fn module_compile_flags(
     flags
 }
 
+/// The `llc` command that emits one object from IR text, or `None` when
+/// the flags carry something only a C driver can spell (sanitizers,
+/// profile instrumentation, coverage mapping): the caller then falls
+/// back to the clang path rather than silently dropping a flag.
+fn llc_command(
+    llc: &Path,
+    source: &Path,
+    out: &Path,
+    target: &str,
+    opt: OptLevel,
+    flags: &[String],
+) -> Option<Command> {
+    if flags.iter().any(|flag| {
+        flag.starts_with("-fsanitize") || flag.starts_with("-fprofile") || flag.contains("coverage")
+    }) {
+        return None;
+    }
+    let mut command = Command::new(llc);
+    command.args([
+        "-filetype=obj".to_string(),
+        format!("-mtriple={target}"),
+        opt.flag().to_string(),
+        "-o".to_string(),
+        display(out),
+    ]);
+    for flag in flags {
+        if let Some(cpu) = flag.strip_prefix("-march=") {
+            command.arg(format!("-mcpu={cpu}"));
+        } else if flag == "-fPIC" {
+            command.arg("-relocation-model=pic");
+        }
+        // Every other flag module_compile_flags can add is a clang-only
+        // spelling (reproducibility remapping, the opaque-pointer switch
+        // old clangs needed) with no llc meaning; dropping it is stated
+        // here rather than guessed at spellings llc would reject.
+    }
+    command.arg(display(source));
+    Some(command)
+}
+
 /// Compile one unit's IR to an object, or reuse the cached one.
 ///
 /// Returns the object's path and whether it was a hit. The staged-then-renamed
@@ -1264,6 +1307,7 @@ fn cached_module_object(
     toolchain: &Toolchain,
     flags: &[String],
     epoch: Option<&str>,
+    emitter: ObjectEmitter,
 ) -> Option<(PathBuf, bool)> {
     let object = cache_dir.join(format!("yashy-mod-{cache_key:016x}.o"));
     if object.is_file() {
@@ -1274,16 +1318,25 @@ fn cached_module_object(
         "yashy-mod-{cache_key:016x}.{}.tmp",
         std::process::id()
     ));
-    let mut command = Command::new(&toolchain.llc);
-    command.args([
-        "-c".to_string(),
-        display(source),
-        "-o".to_string(),
-        display(&staged),
-        format!("--target={target}"),
-        opt.flag().to_string(),
-    ]);
-    command.args(flags.iter().cloned());
+    let mut command = match emitter {
+        ObjectEmitter::Llc => {
+            let llc = toolchain.llc_tool.as_ref()?;
+            llc_command(llc, source, &staged, target, opt, flags)?
+        }
+        ObjectEmitter::Clang => {
+            let mut command = Command::new(&toolchain.llc);
+            command.args([
+                "-c".to_string(),
+                display(source),
+                "-o".to_string(),
+                display(&staged),
+                format!("--target={target}"),
+                opt.flag().to_string(),
+            ]);
+            command.args(flags.iter().cloned());
+            command
+        }
+    };
     if let Some(epoch) = epoch {
         command.env("SOURCE_DATE_EPOCH", epoch);
     }
@@ -1321,13 +1374,11 @@ fn compile_units(
     let cache_dir = runtime_cache_dir()?;
     let flags = module_compile_flags(options, target, toolchain);
     let compiled = in_parallel(ir_paths.len(), options.jobs, |index| {
-        let key = module_object_key(
-            &ir_texts[index],
-            target,
-            options.opt,
-            &toolchain.llc,
-            &flags,
-        );
+        let key_tool = match options.object_emitter {
+            ObjectEmitter::Llc => toolchain.llc_tool.as_deref().unwrap_or(&toolchain.llc),
+            ObjectEmitter::Clang => &toolchain.llc,
+        };
+        let key = module_object_key(&ir_texts[index], target, options.opt, key_tool, &flags);
         cached_module_object(
             &cache_dir,
             &ir_paths[index],
@@ -1337,6 +1388,7 @@ fn compile_units(
             toolchain,
             &flags,
             epoch,
+            options.object_emitter,
         )
     });
     let mut objects = Vec::with_capacity(compiled.len());
@@ -1353,6 +1405,23 @@ fn compile_units(
     }
     timings.push(TimingRow::ModuleObjects { rebuilt, cached });
     Some(objects)
+}
+
+/// Which tool turns one unit's IR into an object.
+///
+/// `Clang` is the historical path (`clang -c -x ir`): one driver spells
+/// targets, sanitizers and coverage uniformly. `Llc` is the Phase 11C
+/// direction (`llc -filetype=obj` beside the selected clang): the link
+/// still goes through the C driver, which compiles the runtime sources
+/// and resolves platform libraries, but object emission no longer
+/// needs a compiler front end. An `llc` build that cannot spell a flag
+/// (sanitizers, coverage instrumentation) falls back to the whole-
+/// program clang link rather than silently dropping the flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ObjectEmitter {
+    #[default]
+    Clang,
+    Llc,
 }
 
 /// Everything a caller chooses about a build, apart from the source and the
@@ -1466,6 +1535,12 @@ pub struct BuildOptions {
     /// image. Two builds of the same tree then produce the same bytes, which
     /// is what lets a stranger recompute the hash of a release.
     pub reproducible: bool,
+    /// Which tool emits per-module objects: `clang` by default, `llc`
+    /// when `--object-emitter llc` asks for the Phase 11C path.
+    pub object_emitter: ObjectEmitter,
+    /// Also write the per-module objects to this directory, one stable
+    /// `unit-NN.o` per source file, before linking (`--emit-object`).
+    pub emit_objects_to: Option<PathBuf>,
 }
 
 impl Default for BuildOptions {
@@ -1492,6 +1567,8 @@ impl Default for BuildOptions {
             ir_cache: true,
             target: host_target_triple(),
             reproducible: false,
+            object_emitter: ObjectEmitter::Clang,
+            emit_objects_to: None,
         }
     }
 }
@@ -2269,8 +2346,10 @@ pub fn compile_hir_timed(
     // This runs after the IR artifact is written so `--emit-ir` and the cache
     // tests still see the `.ll` file on a binary-cache hit. `--runtime-source`
     // is a different link and deliberately bypasses the binary cache, so the
-    // development path really is the path it names.
-    if !options.runtime_source {
+    // development path really is the path it names. `--emit-object` bypasses
+    // it too: the objects are the asked-for output, and a cache hit would
+    // return the binary without writing them.
+    if !options.runtime_source && options.emit_objects_to.is_none() {
         if let (Some(store), Some(key)) = (&cache, &key) {
             if let Some(cached_binary) = store.get_binary(key) {
                 if let Some(parent) = out.parent() {
@@ -2480,6 +2559,17 @@ pub fn compile_hir_timed(
         ) {
             native_inputs = objects;
         }
+    }
+    if let Some(dir) = &options.emit_objects_to {
+        emit_objects_to(
+            toolchain,
+            &native_inputs,
+            dir,
+            &target,
+            &options,
+            epoch.as_deref(),
+            entry_name,
+        )?;
     }
 
     // A static archive is the third emit kind: no linker, no entry point, just
@@ -2878,6 +2968,51 @@ fn archive_static_library(
 
 /// Compile one IR or C source to an object for a static archive.
 #[allow(clippy::too_many_arguments)]
+/// Write the link's objects to a directory as `unit-NN.o`, one stable
+/// name per source file, for `--emit-object` consumers (a downstream
+/// linker, an inspector, a cache seeder). An input that is already an
+/// object is copied; an IR file is compiled with the build's emitter.
+#[allow(clippy::too_many_arguments)]
+fn emit_objects_to(
+    toolchain: &Toolchain,
+    inputs: &[PathBuf],
+    dir: &Path,
+    target: &str,
+    options: &BuildOptions,
+    epoch: Option<&str>,
+    entry_name: &str,
+) -> Result<(), Vec<Diagnostic>> {
+    fs::create_dir_all(dir).map_err(|error| {
+        vec![toolchain_diagnostic(
+            entry_name,
+            format!("cannot create {}: {error}", dir.display()),
+        )]
+    })?;
+    for (index, input) in inputs.iter().enumerate() {
+        let dest = dir.join(format!("unit-{index:02}.o"));
+        if input.extension().and_then(|ext| ext.to_str()) == Some("o") {
+            fs::copy(input, &dest).map_err(|error| {
+                vec![toolchain_diagnostic(
+                    entry_name,
+                    format!("cannot write {}: {error}", dest.display()),
+                )]
+            })?;
+        } else {
+            compile_object(
+                toolchain,
+                input,
+                &dest,
+                target,
+                options,
+                epoch,
+                entry_name,
+                &[],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn compile_object(
     toolchain: &Toolchain,
     source: &Path,
@@ -2888,16 +3023,42 @@ fn compile_object(
     entry_name: &str,
     extra: &[String],
 ) -> Result<(), Vec<Diagnostic>> {
-    let mut command = Command::new(&toolchain.llc);
-    command.args([
-        "-c".to_string(),
-        display(source),
-        "-o".to_string(),
-        display(object),
-        format!("--target={target}"),
-        options.opt.flag().to_string(),
-    ]);
-    command.args(module_compile_flags(options, target, toolchain));
+    let flags = module_compile_flags(options, target, toolchain);
+    let (mut command, tool_name) = match options.object_emitter {
+        ObjectEmitter::Llc => {
+            let Some(llc) = &toolchain.llc_tool else {
+                return Err(vec![toolchain_diagnostic(
+                    entry_name,
+                    "--object-emitter llc needs an `llc` beside the toolchain, on PATH, \
+                     or named by $YASHY_LLC"
+                        .to_string(),
+                )]);
+            };
+            let Some(command) = llc_command(llc, source, object, target, options.opt, &flags)
+            else {
+                return Err(vec![toolchain_diagnostic(
+                    entry_name,
+                    "llc cannot spell the sanitizer or coverage flags this build carries; \
+                     rebuild with --object-emitter clang"
+                        .to_string(),
+                )]);
+            };
+            (command, llc.clone())
+        }
+        ObjectEmitter::Clang => {
+            let mut command = Command::new(&toolchain.llc);
+            command.args([
+                "-c".to_string(),
+                display(source),
+                "-o".to_string(),
+                display(object),
+                format!("--target={target}"),
+                options.opt.flag().to_string(),
+            ]);
+            command.args(flags.iter().cloned());
+            (command, toolchain.llc.clone())
+        }
+    };
     command.args(extra.iter().cloned());
     if let Some(epoch) = epoch {
         command.env("SOURCE_DATE_EPOCH", epoch);
@@ -2907,7 +3068,7 @@ fn compile_object(
             entry_name,
             format!(
                 "could not run `{}` while compiling a static library: {error}",
-                toolchain.llc.display()
+                tool_name.display()
             ),
         )]
     })?;
@@ -2920,7 +3081,7 @@ fn compile_object(
         entry_name,
         format!(
             "`{}` could not compile {} for a static library: {summary}",
-            toolchain.llc.display(),
+            tool_name.display(),
             display(source)
         ),
     )])
@@ -3455,6 +3616,7 @@ mod tests {
             llc: tool.to_path_buf(),
             found: "test",
             linker: Linker::System,
+            llc_tool: None,
         }
     }
 

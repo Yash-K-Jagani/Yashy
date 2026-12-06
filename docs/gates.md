@@ -791,10 +791,13 @@ claimed green here.
   usable outside its module). `--fail-orphans` exits 0 and is a required CI
   step (`Trace` in `ci.yml`) and a `trace` gate in `scripts/gates.*`.
 
-- **CI coverage/SARIF fixture with LLVM** — owner: compiler/core. The local
-  `ci_template` test checks the template stages and prints `SKIP` for the SARIF
-  assertion when `llvm-profdata` is absent. Closes when a CI job with LLVM runs
-  `coverage --format sarif` and uploads the artifact.
+- **CI coverage/SARIF fixture with LLVM** — **closed 2026-12-06.** The
+  `coverage-sarif` job in `ci.yml` installs matched `clang` + `llvm` on
+  Ubuntu, runs `yashyc coverage --format sarif examples/hello/main.ya`,
+  checks the SARIF version and `COVERAGE-1` rule, and uploads the artefact.
+  The driver also learned LLVM 20's profile-runtime name
+  (`libclang_rt.profile.a`, arch suffix dropped). The local `ci_template`
+  test still skips honestly where no profile runtime exists.
 
 - **`[]u8 -> void` fuzz target with crash/hang capture** — **closed
   2026-12-06.** `yashyc fuzz --run-bytes <target.ya>` runs a `[]char -> void`
@@ -1157,6 +1160,16 @@ claimed green here.
   package, and the clean-machine matrix. This host's LLVM ships no `llc`,
   `llvm-as` or `opt`, and the clean-machine gate needs a machine with no C
   toolchain at all; those remain the dated exceptions in the 11C plan.
+  *Update 2026-12-06:* object emission through `llc` ships —
+  `--object-emitter llc` turns per-module IR into objects with
+  `llc -filetype=obj` (found beside the selected clang, on `PATH`, or at
+  `$YASHY_LLC`; the Windows MSI ships no `llc`, so the pinned LLVM tarball
+  supplies it) and `--emit-object <dir>` writes `unit-NN.o` per module;
+  pinned by `--test emit_object`, the link itself still going through the
+  C driver. Coverage gained its CI job (below) and the LLVM 20 profile
+  runtime name. Still owed: the linker/sysroot abstraction with no C
+  driver in the link, ThinLTO/PGO on `llvm-*` tools alone, the signed
+  toolchain package, and the clean-machine matrix.
 
 ## Plan obligations deferred with exceptions (2026-11-26)
 
