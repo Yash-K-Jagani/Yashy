@@ -139,6 +139,7 @@ fn manifest_from(document: &Document) -> Result<Manifest, ParseError> {
                 | "features"
                 | "audit"
                 | "capabilities"
+                | "tasks"
         ) {
             return Err(error_at(
                 key,

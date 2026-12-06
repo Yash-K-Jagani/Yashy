@@ -4,6 +4,14 @@
 // A checksum is SHA-256 of the migration's SQL, hex encoded. Editing an
 // applied migration changes its checksum and is a hard error; a missing
 // migration is applied once. `down` is optional by construction.
+//
+// On disk, migrations are `<name>.sql` files in one directory, loaded in
+// filename order by `load_from_dir`. `pending_sql` renders the whole
+// pending script — metadata schema, each unapplied migration, and its
+// `schema_migrations` record with a timestamp — so a driver executes one
+// string and the ledger in the database is the source of truth afterwards.
+
+import fs;
 
 import hash;
 
@@ -159,4 +167,168 @@ pub fn count(Ledger ledger) -> int {
 /// A stable JSON snapshot for logs and the CLI.
 pub fn to_json(Ledger ledger) -> string {
     return "{\"applied\":" + str_from_i64(count(ledger)) + "}";
+}
+
+/// The ledger's records verbatim (`name=checksum` lines), for persisting
+/// beside the database; the caller owns the storage.
+pub fn records(Ledger ledger) -> string {
+    return ledger.records;
+}
+
+/// Rebuild a ledger from `records` output, e.g. read back from the
+/// `schema_migrations` table or a ledger file.
+pub fn from_records(string stored) -> Ledger {
+    return Ledger {
+        records: stored
+    };
+}
+
+/// Migrations loaded from a directory, as parallel arrays in filename
+/// order. An array of `Migration` values is not a slice element type
+/// this language supports; the parallel form is what `pending_sql`
+/// consumes.
+pub struct MigrationSet {
+    pub names: []string,
+    pub sqls: []string,
+    pub checksums: []string,
+}
+
+fn join_path(string dir, string file) -> string {
+    if dir.ends_with("/") {
+        return dir + file;
+    }
+    return dir + "/" + file;
+}
+
+/// Load every `<name>.sql` file in `dir`, in filename order. A directory
+/// that cannot be read, or a file that cannot, is an error naming it.
+pub fn load_from_dir(string dir) -> Result[MigrationSet, string] {
+    const listed = fs.read_dir(dir);
+    if let Ok(names) = listed {
+        return load_files(dir, names);
+    }
+    return Err("migrate: cannot read directory " + dir);
+}
+
+fn load_files(string dir, []string names) -> Result[MigrationSet, string] {
+    let migration_names = []string {};
+    let migration_sqls = []string {};
+    let migration_sums = []string {};
+    let failure = "";
+    for entry in names {
+        if failure.len() == 0 && entry.ends_with(".sql") {
+            const path = join_path(dir, entry);
+            const body = read_file(path);
+            if let Ok(sql) = body {
+                migration_names.push(entry.slice(0, entry.len() - 4));
+                migration_sqls.push(sql);
+                migration_sums.push(digest(sql));
+            } else {
+                failure = "migrate: cannot read " + path;
+            }
+        }
+    }
+    names.free();
+    let loaded = MigrationSet {
+        names: migration_names, sqls: migration_sqls, checksums: migration_sums
+    };
+    if failure.len() > 0 {
+        free_set(loaded);
+        return Err(failure);
+    }
+    return Ok(loaded);
+}
+
+fn free_set(MigrationSet set) {
+    const names = set.names;
+    const sqls = set.sqls;
+    const sums = set.checksums;
+    names.free();
+    sqls.free();
+    sums.free();
+}
+
+/// Release every array in a loaded migration set.
+pub fn free_migrations(MigrationSet set) {
+    free_set(set);
+}
+
+/// The metadata table every database records applied migrations in:
+/// one row per migration, with its checksum and application time.
+pub fn metadata_schema() -> string {
+    return "CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL);";
+}
+
+fn quoted(string value) -> string {
+    let out = value.replace("'", "''");
+    return "'" + out + "'";
+}
+
+/// The statement recording one applied migration at `applied_at`
+/// (Unix seconds). Names and checksums are quoted as SQL literals with
+/// embedded quotes doubled, never spliced raw.
+pub fn record_sql(string name, string checksum, int applied_at) -> string {
+    return "INSERT INTO schema_migrations (name, checksum, applied_at) VALUES ("
+    + quoted(name) + ", " + quoted(checksum) + ", " + str_from_i64(applied_at) + ");";
+}
+
+/// How many of `set` are not yet applied under `ledger`, verifying
+/// applied checksums exactly as `pending_sql` does.
+pub fn pending_count(Ledger ledger, MigrationSet set) -> Result[int, string] {
+    let pending = 0;
+    let index = 0;
+    while index < set.names.len() {
+        const name = set.names[index];
+        const sum = set.checksums[index];
+        if let Some(item_name) = name {
+            const found = find_record(ledger, item_name);
+            if found.len() > 0 {
+                if let Some(item_sum) = sum {
+                    if record_sum(found) != item_sum {
+                        return Err(
+                            "migrate: applied migration " + item_name + " was edited"
+                        );
+                    }
+                }
+            } else {
+                pending = pending + 1;
+            }
+        }
+        index = index + 1;
+    }
+    return Ok(pending);
+}
+
+/// The script that brings a database at `ledger` up to `set`: the
+/// metadata schema, then each unapplied migration's SQL followed by its
+/// record at `applied_at`, in filename order. An applied migration
+/// whose checksum changed is a hard error naming it, exactly as
+/// `apply` refuses it.
+pub fn pending_sql(Ledger ledger, MigrationSet set, int applied_at) -> Result[string, string] {
+    let script = metadata_schema() + "\n";
+    let index = 0;
+    while index < set.names.len() {
+        const name = set.names[index];
+        const sql = set.sqls[index];
+        const sum = set.checksums[index];
+        if let Some(item_name) = name {
+            const found = find_record(ledger, item_name);
+            if found.len() > 0 {
+                if let Some(item_sum) = sum {
+                    if record_sum(found) != item_sum {
+                        return Err("migrate: applied migration " + item_name + " was edited");
+                    }
+                }
+            } else {
+                if let Some(item_sql) = sql {
+                    script = script + item_sql + "\n";
+                }
+                if let Some(item_sum) = sum {
+                    script = script + record_sql(item_name, item_sum, applied_at) + "\n";
+                }
+            }
+        }
+        index = index + 1;
+    }
+    return Ok(script);
 }

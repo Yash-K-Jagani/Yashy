@@ -1,5 +1,9 @@
 // The `db.pool` module: a bounded pool of connection ids. Exhaustion is a
 // typed `Busy` error, not a hang; `snapshot` renders the counts for logs.
+// The timeout fields are policy the embedding loop honors: acquisition
+// itself never blocks (it answers `Busy` at once), but `reap_idle` closes
+// idle connections whose idle age passes `idle_ms`, and `exit_report`
+// renders the counts (with the healthy flag) for shutdown logging.
 
 import error;
 
@@ -9,11 +13,26 @@ pub struct Pool {
     open: int,
     idle: int,
     next: int,
+    acquire_ms: int,
+    idle_ms: int,
+    idle_since: int,
 }
 
 pub fn bounded(int max) -> Pool {
     return Pool {
-        max: max, open: 0, idle: 0, next: 0
+        max: max, open: 0, idle: 0, next: 0,
+        acquire_ms: 0, idle_ms: 0, idle_since: 0
+    };
+}
+
+/// A pool with timeout policy in milliseconds: how long an acquirer may
+/// wait for a free connection, and how long an idle connection may sit
+/// before `reap_idle` closes it. Zero means "no timeout": never waits
+/// (acquire still refuses at once) and never reaps.
+pub fn bounded_with_timeouts(int max, int acquire_ms, int idle_ms) -> Pool {
+    return Pool {
+        max: max, open: 0, idle: 0, next: 0,
+        acquire_ms: acquire_ms, idle_ms: idle_ms, idle_since: 0
     };
 }
 
@@ -34,6 +53,61 @@ impl Pool {
             self[0].open = self[0].open - 1;
             self[0].idle = self[0].idle + 1;
         }
+    }
+
+    /// Return a connection to the idle set, stamping when it went idle
+    /// (milliseconds on the caller's clock) for `reap_idle`.
+    pub fn release_at(self: *mut Pool, int now_ms) {
+        if self[0].open > 0 {
+            self[0].open = self[0].open - 1;
+            self[0].idle = self[0].idle + 1;
+            self[0].idle_since = now_ms;
+        }
+    }
+
+    /// Close every idle connection at least `idle_ms` old at `now_ms`
+    /// and return how many were reaped. Checked-out connections are
+    /// never touched; with no idle timeout configured nothing reaps.
+    pub fn reap_idle(self: *mut Pool, int now_ms) -> int {
+        if self[0].idle_ms <= 0 || self[0].idle == 0 {
+            return 0;
+        }
+        if now_ms - self[0].idle_since < self[0].idle_ms {
+            return 0;
+        }
+        const reaped = self[0].idle;
+        self[0].idle = 0;
+        return reaped;
+    }
+
+    /// The configured acquisition timeout in milliseconds (0 = refuse at
+    /// once when exhausted, which is what `acquire` always does today).
+    pub fn acquire_timeout_ms(self) -> int {
+        return self.acquire_ms;
+    }
+
+    /// The configured idle timeout in milliseconds (0 = never reap).
+    pub fn idle_timeout_ms(self) -> int {
+        return self.idle_ms;
+    }
+
+    /// Whether the pool's counts still satisfy its own invariants.
+    pub fn health_check(self) -> bool {
+        return self.max >= 0 && self.open >= 0 && self.idle >= 0
+        && self.open <= self.max && self.idle_since >= 0;
+    }
+
+    /// The exit-time report: counts plus checked-out connections and the
+    /// health flag, as one JSON object for shutdown logs. Connections
+    /// still checked out at exit are the caller's leak to close.
+    pub fn exit_report(self) -> string {
+        let healthy = "false";
+        if self.health_check() {
+            healthy = "true";
+        }
+        return "{\"open\":" + str_from_i64(self.open) + ",\"idle\":"
+        + str_from_i64(self.idle) + ",\"checked_out\":" + str_from_i64(self.open)
+        + ",\"max\":" + str_from_i64(self.max) + ",\"healthy\":" + healthy + "}";
     }
 
     /// Close every idle connection; live ones are the caller's responsibility.

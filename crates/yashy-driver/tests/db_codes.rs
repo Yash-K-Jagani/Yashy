@@ -86,3 +86,69 @@ fn migration_and_pool_program_reports_checksums_and_counts() {
         "migrate-ok",
     );
 }
+
+#[test]
+fn shop_db_migrate_task_applies_migrations_from_disk() {
+    // The shop's `db.migrate` task loads `migrations/*.sql` from disk,
+    // records each in schema_migrations with a timestamp, and is a
+    // no-op the second time.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let shop = root.join("examples/shop");
+    let dir = common::work_dir("shop-migrate-task");
+    for (from, to) in [
+        ("yashy.toml", "yashy.toml"),
+        ("tools/migrate.ya", "tools/migrate.ya"),
+        ("migrations/0001_products.sql", "migrations/0001_products.sql"),
+    ] {
+        let target = dir.join(to);
+        std::fs::create_dir_all(target.parent().expect("parent")).expect("mkdir");
+        std::fs::copy(shop.join(from), &target).expect("copy shop fixture");
+    }
+    let paths = common::search_path(&[
+        root.join("crates/yashy-stdlib/yashy"),
+        root.join("packages/db/src"),
+        root.join("packages/sqlite/src"),
+    ]);
+    let run_task = |args: &[&str]| {
+        Command::new(common::yashyc())
+            .args(args)
+            .current_dir(&dir)
+            .env("YASHY_PATH", &paths)
+            .output()
+            .expect("the CLI must run")
+    };
+    let listed = run_task(&["task", "--list"]);
+    assert!(listed.status.success(), "{}", String::from_utf8_lossy(&listed.stderr));
+    assert!(
+        String::from_utf8_lossy(&listed.stdout).contains("db.migrate"),
+        "{}",
+        String::from_utf8_lossy(&listed.stdout)
+    );
+
+    let first = run_task(&["task", "db.migrate"]);
+    assert!(
+        first.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&first.stdout),
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&first.stdout).contains("applied 1 migration(s)"),
+        "{}",
+        String::from_utf8_lossy(&first.stdout)
+    );
+    assert!(dir.join("shop.db").is_file(), "the task creates the database");
+
+    let second = run_task(&["task", "db.migrate"]);
+    assert!(
+        second.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&second.stdout),
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&second.stdout).contains("applied 0 migration(s)"),
+        "a second run applies nothing:\n{}",
+        String::from_utf8_lossy(&second.stdout)
+    );
+}

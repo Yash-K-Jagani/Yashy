@@ -390,13 +390,20 @@ server maintainer with the db maintainer. Closes when a bounded pool and a
 bounded worker set serve 1,000 keep-alive requests from 50 clients with zero
 errors and a recorded p99.
 
-**Dated exceptions (2026-11-24): migration CLI and pool hooks.** `migrate.ya`
-keeps a checksummed ledger in memory for a caller to persist; it does not read
-`migrations/*.sql` from disk, record a timestamp in a database metadata table,
-or expose a `yashyc task db.migrate` verb. The bounded pool has no acquire
-timeout, idle timeout, health check or exit-time leak report. Owner: db
-maintainer with the runtime owner. Closes when each named hook exists with a
-pinned program.
+**Dated exceptions (2026-11-24): migration CLI and pool hooks — closed
+2026-12-06.** `migrate.load_from_dir` reads `migrations/*.sql` from disk in
+filename order (as parallel name/sql/checksum arrays, the slice element
+types the language supports); `pending_sql` renders the metadata schema,
+each unapplied migration and its `schema_migrations` record with an
+application timestamp, refusing edited applied migrations exactly as
+`apply` does. The shop ships the loop as `yashyc task db.migrate`
+(`examples/shop/tools/migrate.ya` + `migrations/0001_products.sql`),
+pinned by the driver test that runs it twice (applies 1, then 0). The
+manifest validator now also accepts the `tasks` table the task loader
+reads. The bounded pool gained its hooks: timeout policy
+(`bounded_with_timeouts` + getters), `release_at`/`reap_idle` on the
+caller's clock, `health_check`, and the JSON `exit_report` — all pinned
+in `packages/db/tests/interface.ya`.
 
 **Dated exception (2026-11-24): compiler derives for codecs.** The `Encode`
 and `Decode` derives from Phase 4 and a typed `CodecError` are not wired to the

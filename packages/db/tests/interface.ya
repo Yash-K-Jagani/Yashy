@@ -191,5 +191,21 @@ fn main() {
     assert(p.snapshot() == "open=1 idle=1 max=2");
     assert(p.drain() == 1);
 
+    // The hooks: timeouts policy, idle reaping on the caller's clock,
+    // health, and the exit report over the same counts.
+    let timed = bounded_with_timeouts(2, 100, 50);
+    assert(timed.acquire_timeout_ms() == 100);
+    assert(timed.idle_timeout_ms() == 50);
+    assert(timed.health_check());
+    timed.acquire();
+    timed.release_at(1000);
+    assert(timed.reap_idle(1049) == 0);
+    assert(timed.reap_idle(1050) == 1);
+    assert(
+        timed.exit_report() == "{\"open\":0,\"idle\":0,\"checked_out\":0,\"max\":2,\"healthy\":true}"
+    );
+    const fresh_report = bounded(1).exit_report();
+    assert(fresh_report.starts_with("{\"open\":0"));
+
     print("db-interface-ok");
 }

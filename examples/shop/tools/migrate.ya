@@ -1,0 +1,89 @@
+// Apply ../migrations to a database file, recording each migration in
+// schema_migrations with its checksum and application time. Run through
+// the project task:
+//
+//     yashyc task db.migrate
+
+import migrate;
+
+import sqlite;
+
+import time;
+
+fn main() {
+    const arguments = args();
+    const path = switch arguments[0] {
+        case Some(text) {
+            text
+        }
+        default {
+            "shop.db"
+        }
+    };
+
+    const loaded = migrate.load_from_dir("migrations");
+    const set = switch loaded {
+        case Ok(value) {
+            value
+        }
+        case Err(error) {
+            panic(error)
+        }
+    };
+
+    const opened = sqlite.open(path);
+    let int db = 0;
+    if let Ok(handle) = opened {
+        db = handle;
+    } else {
+        panic("migrate: could not open " + path);
+    }
+    if let Err(error) = sqlite.exec(db, migrate.metadata_schema()) {
+        panic(error);
+    }
+
+    let records = "";
+    const prepared = sqlite.prepare(db, "SELECT name, checksum FROM schema_migrations ORDER BY name");
+    if let Ok(stmt) = prepared {
+        let done = false;
+        while !done {
+            const stepped = sqlite.step(stmt);
+            if let Ok(true) = stepped {
+                const line = sqlite.column_text(stmt, 0) + "=" + sqlite.column_text(stmt, 1);
+                if records.len() > 0 {
+                    records = records + "\n";
+                }
+                records = records + line;
+            } else {
+                done = true;
+            }
+        }
+        sqlite.finalize(stmt);
+    }
+    let ledger = migrate.from_records(records);
+
+    const pending = switch migrate.pending_count(ledger, set) {
+        case Ok(count) {
+            count
+        }
+        case Err(error) {
+            panic(error)
+        }
+    };
+    const now_seconds = time.now_unix_ns() / 1000000000;
+    const script = switch migrate.pending_sql(ledger, set, now_seconds) {
+        case Ok(text) {
+            text
+        }
+        case Err(error) {
+            panic(error)
+        }
+    };
+    if let Err(error) = sqlite.exec(db, script) {
+        panic(error);
+    }
+    print("applied ${pending} migration(s)");
+    migrate.free_migrations(set);
+    sqlite.close(db);
+    arguments.free();
+}
