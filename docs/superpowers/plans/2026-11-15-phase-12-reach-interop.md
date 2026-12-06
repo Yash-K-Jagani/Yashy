@@ -514,6 +514,10 @@ having before the AI phase writes documentation about the language.
   (Java, .NET, Go, Ruby, Swift, PHP, Lua, R) still need a `yashyc bridge`
   generator and a harness, so they stay exceptions rather than rows.
 
+  *Updated 2026-12-06:* the page now records the hosts the suite has passed on:
+  Windows x86-64 on both the GNU and MSVC targets, Linux x86-64 and macOS arm64
+  (`--test library_interop` 3/3 on each, CI run 47611116053).
+
 - [x] **Step 7: Commit.**
   *Closed 2026-11-26 with exception: needs WASM/cross targets, bindgen and OS-specific toolchains unavailable here. The shipped facts and tests are recorded in the plan above; the exception is named rather than silently dropped.*
 

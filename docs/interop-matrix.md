@@ -32,9 +32,10 @@ succeeds on it.
 
 | Host | Triple | Verified | Evidence |
 |---|---|---|---|
-| Windows x86-64 | `x86_64-pc-windows-gnu` | 2026-12-04 | `--test library_interop` 3/3; `--test library` 6/6 |
-| Linux x86-64 | `x86_64-unknown-linux-gnu` | not run here | the suite must pass on the host first |
-| macOS arm64 | `aarch64-apple-darwin` | not run here | macOS is a 1.0 target; no signed archive ships |
+| Windows x86-64 (GNU) | `x86_64-pc-windows-gnu` | 2026-12-04 | local `--test library_interop` 3/3; `--test library` 6/6 |
+| Windows x86-64 (MSVC) | `x86_64-pc-windows-msvc` | 2026-12-06 | CI run 47611116053, `--test library_interop` 3/3 |
+| Linux x86-64 | `x86_64-unknown-linux-gnu` | 2026-12-06 | CI run 47611116053, `--test library_interop` 3/3 |
+| macOS arm64 | `aarch64-apple-darwin` | 2026-12-06 | CI run 47611116053, `--test library_interop` 3/3 |
 
 ## Named exceptions
 

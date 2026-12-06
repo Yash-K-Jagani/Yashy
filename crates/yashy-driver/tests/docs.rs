@@ -362,9 +362,10 @@ fn interop_matrix() -> String {
          succeeds on it.\n\n\
          | Host | Triple | Verified | Evidence |\n\
          |---|---|---|---|\n\
-         | Windows x86-64 | `x86_64-pc-windows-gnu` | 2026-12-04 | `--test library_interop` 3/3; `--test library` 6/6 |\n\
-         | Linux x86-64 | `x86_64-unknown-linux-gnu` | not run here | the suite must pass on the host first |\n\
-         | macOS arm64 | `aarch64-apple-darwin` | not run here | macOS is a 1.0 target; no signed archive ships |\n\n\
+         | Windows x86-64 (GNU) | `x86_64-pc-windows-gnu` | 2026-12-04 | local `--test library_interop` 3/3; `--test library` 6/6 |\n\
+         | Windows x86-64 (MSVC) | `x86_64-pc-windows-msvc` | 2026-12-06 | CI run 47611116053, `--test library_interop` 3/3 |\n\
+         | Linux x86-64 | `x86_64-unknown-linux-gnu` | 2026-12-06 | CI run 47611116053, `--test library_interop` 3/3 |\n\
+         | macOS arm64 | `aarch64-apple-darwin` | 2026-12-06 | CI run 47611116053, `--test library_interop` 3/3 |\n\n\
          ## Named exceptions\n\n\
          These are not claimed. Each is a bridge this checkout does not generate,\n\
          and the reason is the missing piece rather than a missing test.\n\n\
