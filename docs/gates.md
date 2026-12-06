@@ -1129,10 +1129,10 @@ dropped:
   records. An input that is already LLVM IR gets neither: passing
   `-fprofile-instr-generate` with `-fcoverage-mapping` to a `.ll` file leaves
   `llvm-profdata show` with zero functions, so only the C runtime sources
-  compiled during the link are mapped. `coverage` reports those files and names the measured program in
-  `source`. Closing it needs the compiler to emit the instrumentation and the
-  coverage-map records itself (tracking LLVM's coverage format version), and the
-  two coverage tests then assert `.ya` files again.
+  compiled during the link are mapped. `coverage` reports those files and names
+  the measured program in `source`. Closing it needs the compiler to emit the
+  instrumentation and the coverage-map records itself (tracking LLVM's coverage
+  format version), and the two coverage tests then assert `.ya` files again.
 - Phase 12: WASM/cross targets, JS bridge, bindgen, portable SIMD, `dlopen`,
   the `-sys` convention and the embedding matrix. C++ through the C ABI, a C
   caller and a Python `ctypes` caller now ship (2026-12-04,
