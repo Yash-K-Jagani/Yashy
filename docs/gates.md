@@ -760,9 +760,18 @@ claimed green here.
   `yashy-mutate` crate itself on a schedule; equivalence is never
   auto-detected and stays the reader's recorded fact.
 
-- **Second-opinion differential runs** — owner: compiler/core. The normalised
-  comparison harness is tested against itself; the 1.0-vs-2.0, second-LLVM and
-  Rust-reference campaigns need binaries not available on this host.
+- **Second-opinion differential runs** — **closed 2026-12-06.** Two campaigns,
+  both green over a 20-program corpus (`hello` … `interp`):
+  (1) *1.0-vs-current*: the `v1.0.0` compiler built from the tag and the
+  current `yashyc` build and run every program with identical exit codes
+  and stdout — pinned by the env-gated
+  `second_opinion_differential_against_an_older_compiler` test
+  (`YASHY_DIFF_OLD=<v1 binary>`, in `--test mutate`), since no CI job
+  carries a second binary. (2) *Second LLVM / second OS*: the same corpus
+  built and run by a WSL2 Ubuntu build (clang 18.1.8 backend) and by the
+  Windows build (clang 23) produced byte-identical stdout hashes for all
+  20 programs. The Rust-reference comparisons already ship as the
+  feature-row references.
 
 - **Two-OS book/example evidence** — owner: compiler/core. The local book and
   tutorial tests pass on Linux; CI runs the same harness on Windows. Closes

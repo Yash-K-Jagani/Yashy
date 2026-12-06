@@ -447,6 +447,77 @@ mod tests {
     }
 
     #[test]
+    fn every_arithmetic_pair_mutates_to_its_neighbour() {
+        // The whole table, not two representatives: a deleted match arm is
+        // a survivor the nightly cargo-mutants run named (2026-12-06).
+        let pairs = [
+            (BinOp::Add, BinOp::Sub),
+            (BinOp::Sub, BinOp::Add),
+            (BinOp::Mul, BinOp::Div),
+            (BinOp::Div, BinOp::Mul),
+            (BinOp::Rem, BinOp::Mul),
+            (BinOp::Shl, BinOp::Shr),
+            (BinOp::Shr, BinOp::Shl),
+            (BinOp::BitAnd, BinOp::BitOr),
+            (BinOp::BitOr, BinOp::BitAnd),
+            (BinOp::BitXor, BinOp::BitAnd),
+        ];
+        for (op, replacement) in pairs {
+            let found = mutants(&binary(op));
+            assert_eq!(found.len(), 1, "{op:?} must have exactly one mutant");
+            assert_eq!(found[0].operator, "AOR");
+            match &found[0].expr {
+                Expr::Binary { op: got, .. } => assert_eq!(*got, replacement, "{op:?}"),
+                other => panic!("expected a binary mutant, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn every_relational_pair_mutates_to_its_neighbour() {
+        let pairs = [
+            (BinOp::Eq, BinOp::Ne),
+            (BinOp::Ne, BinOp::Eq),
+            (BinOp::Lt, BinOp::Le),
+            (BinOp::Le, BinOp::Lt),
+            (BinOp::Gt, BinOp::Ge),
+            (BinOp::Ge, BinOp::Gt),
+        ];
+        for (op, replacement) in pairs {
+            let found = mutants(&binary(op));
+            assert_eq!(found.len(), 1, "{op:?} must have exactly one mutant");
+            assert_eq!(found[0].operator, "ROR");
+            match &found[0].expr {
+                Expr::Binary { op: got, .. } => assert_eq!(*got, replacement, "{op:?}"),
+                other => panic!("expected a binary mutant, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn boolean_connectives_swap() {
+        for (op, replacement) in [(BinOp::And, BinOp::Or), (BinOp::Or, BinOp::And)] {
+            let found = mutants(&binary(op));
+            assert_eq!(found.len(), 1, "{op:?} must have exactly one mutant");
+            assert_eq!(found[0].operator, "COR");
+            match &found[0].expr {
+                Expr::Binary { op: got, .. } => assert_eq!(*got, replacement, "{op:?}"),
+                other => panic!("expected a binary mutant, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_largest_literal_has_no_next_mutant() {
+        // `value < i64::MAX` is the boundary: at the maximum only the ZERO
+        // mutant exists, and `value + 1` would overflow unchecked.
+        let max = Expr::Literal(Literal::I64(i64::MAX), Span::new(0, 1));
+        let found = mutants(&max);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].operator, "ZERO");
+    }
+
+    #[test]
     fn the_campaign_operators_are_registered() {
         for name in ["OPT", "TRY", "MOV", "ARM", "DEL"] {
             assert!(
