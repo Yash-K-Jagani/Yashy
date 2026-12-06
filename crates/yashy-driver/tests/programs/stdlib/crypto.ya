@@ -27,6 +27,7 @@ fn main() {
     // implementation (Go x/crypto) for the same parameters.
     print("argon2id ${show(crypto.argon2id_hex("correct horse battery staple", "00112233445566778899aabbccddeeff", 3, 2, 64, 32)) == "c04e5607578f4fd4d5df8983a581a58baba97499fde78d0d34adf0f90843581d"}");
     print("argon2id-range ${show(crypto.argon2id_hex("pw", "00", 0, 1, 64, 32)) == "ERR:requested length out of range"}");
+    print("gzip-corrupt ${show(crypto.decompress_gzip_hex("00", 1048576)) == "ERR:invalid hex input"}");
 
     // RFC 8032 test vector 1: empty message, published key and signature.
     const seed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";

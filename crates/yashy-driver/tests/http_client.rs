@@ -1,7 +1,11 @@
 //! HTTP client integration test against a real loopback fixture.
 //!
-//! The fixture answers one GET with a Content-Length body and one POST with
-//! a chunked body, so the client's two framing paths are both exercised.
+//! The fixture routes by request path: `/hello` answers one GET with a
+//! Content-Length body, `/echo` one POST with a chunked body, `/loop`
+//! redirects to itself, `/gzip` answers a gzipped body, `/big` declares
+//! a 2 MiB body it never finishes, and `/slow` answers after 800 ms —
+//! so the client's redirect, decompression, cap and deadline paths are
+//! all exercised against a real socket.
 
 mod common;
 
@@ -9,29 +13,58 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::process::Command;
 
+/// `gzip.compress(b"gzipped hello", mtime=0)` — deterministic bytes.
+const GZIP_HELLO: [u8; 33] = [
+    31, 139, 8, 0, 0, 0, 0, 0, 2, 10, 75, 175, 202, 44, 40, 72, 77, 81, 200, 72, 205, 201, 201,
+    7, 0, 101, 143, 150, 143, 13, 0, 0, 0,
+];
+
 fn fixture() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind the HTTP fixture");
     let port = listener.local_addr().expect("fixture address").port();
-    std::thread::spawn(move || {
-        for chunked in [false, true, false] {
-            let (mut stream, _) = listener.accept().expect("accept a client");
-            let mut buffer = [0u8; 8192];
-            let mut request = Vec::new();
-            loop {
-                let size = stream.read(&mut buffer).expect("read request");
-                if size == 0 {
-                    break;
-                }
-                request.extend_from_slice(&buffer[..size]);
-                if request.windows(4).any(|w| w == b"\r\n\r\n") {
-                    break;
-                }
+    std::thread::spawn(move || loop {
+        let (mut stream, _) = match listener.accept() {
+            Ok(pair) => pair,
+            Err(_) => return,
+        };
+        let mut buffer = [0u8; 8192];
+        let mut request = Vec::new();
+        loop {
+            let size = match stream.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(size) => size,
+            };
+            request.extend_from_slice(&buffer[..size]);
+            if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
             }
-            if !chunked {
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
-            } else {
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n6\r\nposted\r\n0\r\n\r\n");
-            }
+        }
+        let head = String::from_utf8_lossy(&request);
+        let mut parts = head.split_whitespace();
+        let method = parts.next().unwrap_or("");
+        let target = parts.next().unwrap_or("");
+        if target == "/loop" {
+            let _ = stream.write_all(
+                b"HTTP/1.1 301 Moved Permanently\r\nLocation: /loop\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        } else if target == "/gzip" {
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 33\r\nConnection: close\r\n\r\n",
+            );
+            let _ = stream.write_all(&GZIP_HELLO);
+        } else if target == "/big" {
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 2097152\r\nConnection: close\r\n\r\n",
+            );
+            let _ = stream.write_all(&[b'x'; 4096]);
+            let _ = stream.flush();
+        } else if target == "/slow" {
+            std::thread::sleep(std::time::Duration::from_millis(800));
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nslow");
+        } else if method == "POST" {
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n6\r\nposted\r\n0\r\n\r\n");
+        } else {
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
         }
     });
     port
@@ -125,6 +158,26 @@ fn http_client_get_and_post_against_loopback() {
     assert!(
         stdout.contains("limited 200:hello"),
         "unexpected limited GET: {stdout}"
+    );
+    assert!(
+        stdout.contains("loop 301:"),
+        "a redirect loop terminates with the last 301: {stdout}"
+    );
+    assert!(
+        stdout.contains("gzip 200:gzipped hello"),
+        "gzip bodies are decompressed: {stdout}"
+    );
+    assert!(
+        stdout.contains("big error"),
+        "an over-cap declared body is refused before buffering: {stdout}"
+    );
+    assert!(
+        stdout.contains("slow error"),
+        "the read deadline refuses a slow answer: {stdout}"
+    );
+    assert!(
+        stdout.contains("again 200:hello"),
+        "sequential requests on one server keep working: {stdout}"
     );
     assert!(
         String::from_utf8_lossy(&run.stderr).contains("yashy: leak report: 0 live allocations"),

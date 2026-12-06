@@ -100,6 +100,16 @@ fn answer(string value) -> Result[string, CryptoError] {
     return Ok(value);
 }
 
+/// Like `answer`, for the compress/decompress entry points: their shim
+/// failures answer the one-character sentinel `!`, which no hex answer
+/// can be, while a legitimately empty plaintext answers `""`.
+fn answer_or_invalid(string value) -> Result[string, CryptoError] {
+    if value == "!" {
+        return Err(CryptoError.InvalidInput);
+    }
+    return Ok(value);
+}
+
 /// SHA-512 over the message bytes, as 128 lowercase hex characters.
 pub fn sha512_hex(string message) -> Result[string, CryptoError] {
     return answer(c_sha512_hex(message));
@@ -207,7 +217,7 @@ pub fn aead_unlock_hex(string key, string nonce, string ad, string combined) -> 
 /// Compress hex-encoded bytes with zlib at `level` (0–9; other values use 6).
 /// The answer is hex-encoded compressed bytes, or a typed error.
 pub fn compress_zlib_hex(string data, int level) -> Result[string, CryptoError] {
-    return answer(c_compress_zlib_hex(data, level));
+    return answer_or_invalid(c_compress_zlib_hex(data, level));
 }
 
 /// Decompress zlib bytes with an explicit output cap. A payload that would
@@ -216,13 +226,13 @@ pub fn decompress_zlib_hex(string packed, int max_bytes) -> Result[string, Crypt
     if max_bytes <= 0 || max_bytes > 67108864 {
         return Err(CryptoError.OutOfRange);
     }
-    return answer(c_decompress_zlib_hex(packed, max_bytes));
+    return answer_or_invalid(c_decompress_zlib_hex(packed, max_bytes));
 }
 
 /// Compress hex-encoded bytes into gzip (a 10-byte header, raw deflate from
 /// miniz, and a CRC32/ISIZE footer). The answer is hex.
 pub fn compress_gzip_hex(string data) -> Result[string, CryptoError] {
-    return answer(c_compress_gzip_hex(data));
+    return answer_or_invalid(c_compress_gzip_hex(data));
 }
 
 /// Decompress gzip bytes with an explicit output cap read from ISIZE before
@@ -231,14 +241,14 @@ pub fn decompress_gzip_hex(string packed, int max_bytes) -> Result[string, Crypt
     if max_bytes <= 0 || max_bytes > 67108864 {
         return Err(CryptoError.OutOfRange);
     }
-    return answer(c_decompress_gzip_hex(packed, max_bytes));
+    return answer_or_invalid(c_decompress_gzip_hex(packed, max_bytes));
 }
 
 /// Compress hex-encoded bytes with Zstandard at `level` (1–22; other values
 /// use 3). The frame header carries the content size, which the decoder checks
 /// against its cap before allocating.
 pub fn compress_zstd_hex(string data, int level) -> Result[string, CryptoError] {
-    return answer(c_compress_zstd_hex(data, level));
+    return answer_or_invalid(c_compress_zstd_hex(data, level));
 }
 
 /// Decompress a Zstandard frame with an explicit output cap. An unknown or
@@ -247,7 +257,7 @@ pub fn decompress_zstd_hex(string packed, int max_bytes) -> Result[string, Crypt
     if max_bytes <= 0 || max_bytes > 67108864 {
         return Err(CryptoError.OutOfRange);
     }
-    return answer(c_decompress_zstd_hex(packed, max_bytes));
+    return answer_or_invalid(c_decompress_zstd_hex(packed, max_bytes));
 }
 
 /// Compare two 16-byte hex tags with the library's constant-time primitive.

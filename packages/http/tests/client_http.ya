@@ -40,4 +40,27 @@ fn main() {
         total_deadline_ms: 60000,
     };
     print("limited ${show(client.get_limited("http://127.0.0.1:${port}/hello", caps))}");
+    print("loop ${show(client.get("http://127.0.0.1:${port}/loop"))}");
+    print("gzip ${show(client.get("http://127.0.0.1:${port}/gzip"))}");
+    const small = Limits {
+        max_header_bytes: 8192,
+        max_body_bytes: 1024,
+        max_redirects: 3,
+        connect_deadline_ms: 5000,
+        read_deadline_ms: 30000,
+        write_deadline_ms: 30000,
+        total_deadline_ms: 60000,
+    };
+    const impatient = Limits {
+        max_header_bytes: 8192,
+        max_body_bytes: 1048576,
+        max_redirects: 3,
+        connect_deadline_ms: 5000,
+        read_deadline_ms: 100,
+        write_deadline_ms: 30000,
+        total_deadline_ms: 60000,
+    };
+    print("big ${show(client.get_limited("http://127.0.0.1:${port}/big", small))}");
+    print("slow ${show(client.get_limited("http://127.0.0.1:${port}/slow", impatient))}");
+    print("again ${show(client.get("http://127.0.0.1:${port}/hello"))}");
 }

@@ -54,6 +54,15 @@ static yashy_str *yashy_hex_string(const uint8_t *bytes, size_t len) {
     return result;
 }
 
+/* Failure sentinel for the compress/decompress entry points: a
+ * lone "!" can never be a valid hex answer, so wrappers can tell
+ * failure from a legitimately empty plaintext (which answers "").
+ * Returning NULL instead would materialize as an empty Yashy
+ * string at the FFI boundary and read back as success. */
+static yashy_str *yashy_crypto_fail(void) {
+    return yashy_str_from_bytes((const uint8_t *)"!", 1);
+}
+
 /* Decode a fixed-width hex string into `out`, returning 1 only on a
  * well-formed input of exactly `len` bytes. */
 static int yashy_hex_bytes(const yashy_str *text, uint8_t *out, size_t len) {
@@ -245,13 +254,13 @@ yashy_str *yashy_compress_zlib_hex(const yashy_str *plain_hex, int level) {
     } else {
         plain = yashy_hex_alloc(plain_hex, &plain_size);
     }
-    if (plain == NULL) return NULL;
+    if (plain == NULL) return yashy_crypto_fail();
     if (level < 0 || level > 9) level = 6;
     mz_ulong bound = mz_compressBound((mz_ulong)plain_size);
     uint8_t *packed = (uint8_t *)malloc((size_t)bound + 1);
     if (packed == NULL) {
         free(plain);
-        return NULL;
+        return yashy_crypto_fail();
     }
     mz_ulong packed_size = bound;
     int ok = mz_compress2(packed, &packed_size, plain, (mz_ulong)plain_size, level);
@@ -262,14 +271,14 @@ yashy_str *yashy_compress_zlib_hex(const yashy_str *plain_hex, int level) {
 }
 
 yashy_str *yashy_decompress_zlib_hex(const yashy_str *packed_hex, long long max_bytes) {
-    if (max_bytes <= 0 || max_bytes > 64 * 1024 * 1024) return NULL;
+    if (max_bytes <= 0 || max_bytes > 64 * 1024 * 1024) return yashy_crypto_fail();
     size_t packed_size = 0;
     uint8_t *packed = yashy_hex_alloc(packed_hex, &packed_size);
-    if (packed == NULL) return NULL;
+    if (packed == NULL) return yashy_crypto_fail();
     uint8_t *plain = (uint8_t *)malloc((size_t)max_bytes + 1);
     if (plain == NULL) {
         free(packed);
-        return NULL;
+        return yashy_crypto_fail();
     }
     mz_ulong plain_size = (mz_ulong)max_bytes;
     int ok = mz_uncompress(plain, &plain_size, packed, (mz_ulong)packed_size);
@@ -289,13 +298,13 @@ yashy_str *yashy_compress_zstd_hex(const yashy_str *plain_hex, int level) {
     } else {
         plain = yashy_hex_alloc(plain_hex, &plain_size);
     }
-    if (plain == NULL) return NULL;
+    if (plain == NULL) return yashy_crypto_fail();
     if (level < 1 || level > 22) level = 3;
     size_t bound = ZSTD_compressBound(plain_size);
     uint8_t *packed = (uint8_t *)malloc(bound + 1);
     if (packed == NULL) {
         free(plain);
-        return NULL;
+        return yashy_crypto_fail();
     }
     size_t packed_size = ZSTD_compress(packed, bound, plain, plain_size, level);
     yashy_str *result = ZSTD_isError(packed_size) ? NULL : yashy_hex_string(packed, packed_size);
@@ -305,20 +314,20 @@ yashy_str *yashy_compress_zstd_hex(const yashy_str *plain_hex, int level) {
 }
 
 yashy_str *yashy_decompress_zstd_hex(const yashy_str *packed_hex, long long max_bytes) {
-    if (max_bytes <= 0 || max_bytes > 64 * 1024 * 1024) return NULL;
+    if (max_bytes <= 0 || max_bytes > 64 * 1024 * 1024) return yashy_crypto_fail();
     size_t packed_size = 0;
     uint8_t *packed = yashy_hex_alloc(packed_hex, &packed_size);
-    if (packed == NULL) return NULL;
+    if (packed == NULL) return yashy_crypto_fail();
     unsigned long long declared = ZSTD_getFrameContentSize(packed, packed_size);
     if (declared == ZSTD_CONTENTSIZE_ERROR || declared == ZSTD_CONTENTSIZE_UNKNOWN
         || declared > (unsigned long long)max_bytes) {
         free(packed);
-        return NULL;
+        return yashy_crypto_fail();
     }
     uint8_t *plain = (uint8_t *)malloc((size_t)declared + 1);
     if (plain == NULL) {
         free(packed);
-        return NULL;
+        return yashy_crypto_fail();
     }
     size_t plain_size = ZSTD_decompress(plain, (size_t)declared, packed, packed_size);
     yashy_str *result = ZSTD_isError(plain_size) || plain_size != declared
@@ -344,19 +353,19 @@ yashy_str *yashy_compress_gzip_hex(const yashy_str *plain_hex) {
     } else {
         plain = yashy_hex_alloc(plain_hex, &plain_size);
     }
-    if (plain == NULL) return NULL;
+    if (plain == NULL) return yashy_crypto_fail();
     size_t deflate_size = 0;
     void *deflate = tdefl_compress_mem_to_heap(plain, plain_size, &deflate_size, 128);
     if (deflate == NULL) {
         free(plain);
-        return NULL;
+        return yashy_crypto_fail();
     }
     size_t total = 10 + deflate_size + 8;
     uint8_t *out = (uint8_t *)malloc(total);
     if (out == NULL) {
         free(deflate);
         free(plain);
-        return NULL;
+        return yashy_crypto_fail();
     }
     memcpy(out, yashy_gzip_header, 10);
     memcpy(out + 10, deflate, deflate_size);
@@ -374,18 +383,19 @@ yashy_str *yashy_compress_gzip_hex(const yashy_str *plain_hex) {
 }
 
 yashy_str *yashy_decompress_gzip_hex(const yashy_str *packed_hex, long long max_bytes) {
-    if (max_bytes <= 0 || max_bytes > 64 * 1024 * 1024) return NULL;
+    if (max_bytes <= 0 || max_bytes > 64 * 1024 * 1024) return yashy_crypto_fail();
     size_t packed_size = 0;
     uint8_t *packed = yashy_hex_alloc(packed_hex, &packed_size);
     if (packed == NULL || packed_size < 18) {
         free(packed);
-        return NULL;
+        return yashy_crypto_fail();
     }
-    for (int i = 0; i < 10; i++) {
-        if (packed[i] != yashy_gzip_header[i]) {
-            free(packed);
-            return NULL;
-        }
+    /* Magic, method and FLG must match; MTIME/XFL/OS bytes are the
+     * producer's business and vary (Python writes OS=10, ours 255). */
+    if (packed[0] != yashy_gzip_header[0] || packed[1] != yashy_gzip_header[1] ||
+        packed[2] != yashy_gzip_header[2] || packed[3] != 0) {
+        free(packed);
+        return yashy_crypto_fail();
     }
     uint32_t size32 = 0;
     for (int i = 0; i < 4; i++) {
@@ -393,7 +403,7 @@ yashy_str *yashy_decompress_gzip_hex(const yashy_str *packed_hex, long long max_
     }
     if ((long long)size32 > max_bytes) {
         free(packed);
-        return NULL;
+        return yashy_crypto_fail();
     }
     size_t deflate_size = packed_size - 18;
     size_t plain_size = 0;
@@ -401,7 +411,7 @@ yashy_str *yashy_decompress_gzip_hex(const yashy_str *packed_hex, long long max_
     if (plain == NULL || plain_size != size32) {
         free(plain);
         free(packed);
-        return NULL;
+        return yashy_crypto_fail();
     }
     uint32_t crc = (uint32_t)mz_crc32(0, (const unsigned char *)plain, plain_size);
     uint32_t expected = 0;

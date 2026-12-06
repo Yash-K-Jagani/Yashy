@@ -256,9 +256,24 @@ each skipped a release. Both are fixed with regression programs in
 now reports zero live allocations. `post` also releases the header array moved
 into it, and its test program no longer relies on the caller freeing it.
 
-**Dated exception (2026-11-24): HTTP client fixtures.** The redirect-loop,
-gzip, oversized-body, deadline and pool-reuse rows are not yet fixtures. Owner:
-HTTP package maintainer. Closes when every named row has a pinned program.
+**Dated exception (2026-11-24): HTTP client fixtures — closed
+2026-12-06.** `packages/http/tests/client_http.ya` against the loopback
+fixture pins every named row: a redirect loop terminates with the last
+301 (redirects are followed up to the caller's `max_redirects`, one for
+the plain spellings), a gzip body is decompressed transparently
+(`Accept-Encoding: gzip` is sent and the decode is capped), an
+over-declared body is refused from its headers, a slow answer trips the
+read deadline, and sequential requests on one server keep working.
+Driving tests: `--test http_client`.
+
+**Dated exception (2026-11-24): hard pre-buffering caps — closed
+2026-12-06.** `get_limited`'s caps now thread into the read loop: the
+header block is refused past `max_header_bytes` before it finishes
+arriving, a declared `Content-Length` or a decoded chunked body past
+`max_body_bytes` is refused before/instead of buffering the rest, and
+the pending guard is the sum of the two allowances plus slack. The
+plain spellings keep the historical defaults (1 MiB headers, 10 MiB
+body); `limits.check` remains the guard for hand-rolled readers.
 
 **Dated exception (2026-11-24): HTTP/2 and ALPN.** Version negotiation needs
 the TLS exception above: there is no pinned TLS library the current native-link
@@ -266,13 +281,6 @@ convention can build, so a shared HTTP/1.1+HTTP/2 API cannot be exercised end
 to end. Owner: TLS/runtime maintainer with the HTTP package maintainer. Closes
 when ALPN selects `h2` against a local fixture and the request/response types
 are unchanged.
-
-**Dated exception (2026-11-24): hard pre-buffering caps.** `get_limited`
-checks header and body caps after the response has been buffered, so a hostile
-peer can still make the client allocate up to the read-loop ceiling before the
-cap is applied. Owner: HTTP package maintainer. Closes when caps are arguments
-to the read loop itself and an oversized header or body is refused while the
-bytes are still arriving.
 
 **Dated exceptions (2026-11-24): server framework.** The framework ships path,
 query and JSON extractors plus middleware combinators and a zero-leak harness

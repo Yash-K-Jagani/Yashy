@@ -1,16 +1,24 @@
 // The HTTP client (phase 12, Task 6).
 //
 // `get` and `post` send one request on a fresh `net` connection and parse
-// one response. The response body is capped at the same 10 MiB as a request
-// body: a server that answers with more is a `Failure`, not an unbounded
-// buffer. `Location` is followed once; the returned `Response.final_url`
-// names the URL of the response actually received.
+// one response. Caps are enforced while bytes arrive, not after: a header
+// block or a declared/produced body past its cap is a `Failure` before the
+// rest is buffered. Redirects are followed up to the caller's
+// `max_redirects` (one for the plain spellings), so a redirect loop
+// terminates with the last redirect response instead of hanging. A
+// `Content-Encoding: gzip` body is decompressed before it is returned.
+
+import crypto;
 
 import http;
 
 import net;
 
 import limits;
+
+import string;
+
+import text;
 
 struct Url {
     host: string,
@@ -130,11 +138,45 @@ struct RawResponse {
     body: string,
 }
 
-fn receive_response(Socket peer) -> Result[RawResponse, HttpError] {
+/// The caps the plain `get`/`post` spellings run under: the historical
+/// 10 MiB body bound, a generous header bound, one redirect, and the
+/// long-standing 10 s read timeout.
+fn default_caps() -> Limits {
+    return Limits {
+        max_header_bytes: 1048576,
+        max_body_bytes: 10485760,
+        max_redirects: 1,
+        connect_deadline_ms: 5000,
+        read_deadline_ms: 10000,
+        write_deadline_ms: 30000,
+        total_deadline_ms: 60000,
+    };
+}
+
+/// The pending-buffer bound for one response: header allowance plus body
+/// allowance plus slack for the status line and chunk framing. A
+/// non-positive cap falls back to the default allowance so the guard is
+/// never unbounded.
+fn pending_bound(Limits caps) -> int {
+    let header_allowance = 1048576;
+    if caps.max_header_bytes > 0 {
+        header_allowance = caps.max_header_bytes;
+    }
+    let body_allowance = 10485760;
+    if caps.max_body_bytes > 0 {
+        body_allowance = caps.max_body_bytes;
+    }
+    return header_allowance + body_allowance + 65536;
+}
+
+fn receive_response(Socket peer, Limits caps) -> Result[RawResponse, HttpError] {
     let pending = "";
     while true {
         const boundary = header_end(pending);
         if boundary >= 0 {
+            if caps.max_header_bytes > 0 && boundary > caps.max_header_bytes {
+                return Err(HttpError.Failure);
+            }
             const head = pending.slice(0, boundary);
             const rest = pending.slice(boundary, pending.len());
             const status_line = request_line(head);
@@ -217,6 +259,9 @@ fn receive_response(Socket peer) -> Result[RawResponse, HttpError] {
             if is_chunked(headers) {
                 const decoded = decode_chunked(rest);
                 if decoded.complete {
+                    if caps.max_body_bytes > 0 && decoded.body.len() > caps.max_body_bytes {
+                        return Err(HttpError.Failure);
+                    }
                     return Ok(RawResponse {
                         status: status,
                         headers: headers,
@@ -241,6 +286,9 @@ fn receive_response(Socket peer) -> Result[RawResponse, HttpError] {
                     if count > 10485760 {
                         return Err(HttpError.Failure);
                     }
+                    if caps.max_body_bytes > 0 && count > caps.max_body_bytes {
+                        return Err(HttpError.Failure);
+                    }
                     if rest.len() >= count {
                         return Ok(RawResponse {
                             status: status,
@@ -252,7 +300,7 @@ fn receive_response(Socket peer) -> Result[RawResponse, HttpError] {
                 }
             }
         }
-        if pending.len() > 65536 + 10485760 {
+        if pending.len() > pending_bound(caps) {
             return Err(HttpError.Failure);
         }
         const chunk = client_read_or(peer)?;
@@ -265,13 +313,24 @@ fn receive_response(Socket peer) -> Result[RawResponse, HttpError] {
     return Err(HttpError.Failure);
 }
 
-fn one_request(string method, Url url, string body, string headers) -> Result[Response, HttpError] {
+fn one_request(
+    string method,
+    Url url,
+    string body,
+    string headers,
+    Limits caps,
+) -> Result[Response, HttpError] {
     const peer = client_connect_or(url.host, url.port)?;
-    client_set_timeout_or(peer, 10000)?;
+    let timeout = 10000;
+    if caps.read_deadline_ms > 0 {
+        timeout = caps.read_deadline_ms;
+    }
+    client_set_timeout_or(peer, timeout)?;
     let text = "${method} ${url.target} HTTP/1.1\r\n";
     text = text + "Host: ${url.host}:${url.port}\r\n";
     text = text + "Connection: close\r\n";
     text = text + "Accept: */*\r\n";
+    text = text + "Accept-Encoding: gzip\r\n";
     if !headers.is_empty() {
         text = text + headers;
     }
@@ -297,20 +356,60 @@ fn one_request(string method, Url url, string body, string headers) -> Result[Re
         text = text + body;
     }
     send_all(peer, text)?;
-    const found = receive_response(peer)?;
+    const found = receive_response(peer, caps)?;
     net_close(peer);
+    let decoded_body = found.body;
+    const encoding = header_value(found.headers, "Content-Encoding");
+    const wants_gzip = switch encoding {
+        case Some(value) {
+            value.contains("gzip")
+        }
+        case None {
+            false
+        }
+    };
+    if wants_gzip {
+        decoded_body = gunzip(found.body, caps)?;
+    }
     return Ok(Response {
         status: found.status,
         headers: found.headers,
-        body: found.body,
+        body: decoded_body,
         final_url: url.full,
     }
     );
 }
 
+/// Decompress a gzip body through the crypto package's hex surface. Any
+/// failure along the way (bad hex is impossible here, a corrupt stream,
+/// invalid UTF-8 after decoding) is a typed `Failure`, never a partial
+/// body handed back as if it were whole.
+fn gunzip(string body, Limits caps) -> Result[string, HttpError] {
+    const packed_hex = text.hex_encode(string.to_bytes(body));
+    let cap = 10485760;
+    if caps.max_body_bytes > 0 {
+        cap = caps.max_body_bytes;
+    }
+    const inflated = crypto.decompress_gzip_hex(packed_hex, cap);
+    if let Ok(hex) = inflated {
+        const bytes_result = text.hex_decode(hex);
+        if let Ok(bytes) = bytes_result {
+            const decoded = string.from_bytes(bytes);
+            if let Ok(value) = decoded {
+                return Ok(value);
+            }
+        }
+    }
+    return Err(HttpError.Failure);
+}
+
+fn is_redirect_status(int status) -> bool {
+    return status == 301 || status == 302 || status == 303 || status == 307
+    || status == 308;
+}
+
 fn redirect(Url current, Response found) -> Result[Url, HttpError] {
-    if found.status != 301 && found.status != 302 && found.status != 303 &&
-    found.status != 307 && found.status != 308 {
+    if !is_redirect_status(found.status) {
         return Err(HttpError.Failure);
     }
     const location = header_value(found.headers, "Location");
@@ -328,60 +427,52 @@ fn redirect(Url current, Response found) -> Result[Url, HttpError] {
     return resolve_location(current, text);
 }
 
-fn request(string method, string url, string body, string headers) -> Result[Response, HttpError] {
-    const first_url = parse_url(url)?;
-    const first = one_request(method, first_url, body, headers)?;
-    if first.status != 301 && first.status != 302 && first.status != 303 &&
-    first.status != 307 && first.status != 308 {
-        return Ok(first);
+fn request(
+    string method,
+    string url,
+    string body,
+    string headers,
+    Limits caps,
+) -> Result[Response, HttpError] {
+    let current_url = parse_url(url)?;
+    let current_method = method;
+    let current_body = body;
+    let current_headers = headers;
+    let followed = 0;
+    while true {
+        const found = one_request(
+            current_method, current_url, current_body, current_headers, caps
+        )?;
+        if !is_redirect_status(found.status) {
+            return Ok(found);
+        }
+        if followed >= caps.max_redirects {
+            return Ok(found);
+        }
+        const next_url = redirect(current_url, found)?;
+        if found.status == 307 || found.status == 308 {
+            current_method = current_method;
+        } else {
+            current_method = "GET";
+            current_body = "";
+        }
+        current_url = next_url;
+        current_headers = "";
+        followed = followed + 1;
     }
-    const next_url = redirect(first_url, first)?;
-    let next_method = "GET";
-    if first.status == 307 || first.status == 308 {
-        next_method = method;
-    }
-    let next_body = body;
-    if next_method == "GET" {
-        next_body = "";
-    }
-    return one_request(next_method, next_url, next_body, "");
+    return Err(HttpError.Failure);
 }
 
 pub fn get(string url) -> Result[Response, HttpError] {
-    return request("GET", url, "", "");
+    return request("GET", url, "", "", default_caps());
 }
 
-/// Perform a GET and then refuse a response that exceeds the caller's header
-/// or body caps. The caps are arguments rather than hidden constants. The
-/// check is post-buffering today, so a caller that needs a hard allocation
-/// bound still has to use `limits.check` on its own reader; that is recorded
-/// as a follow-up rather than implied by this spelling.
-fn limited_response(Response response, Limits caps) -> Result[Response, HttpError] {
-    const headers = response.headers;
-    const body = response.body;
-    if headers.len() > caps.max_header_bytes {
-        return Err(HttpError.Failure);
-    }
-    if body.len() > caps.max_body_bytes {
-        return Err(HttpError.Failure);
-    }
-    return Ok(response);
-}
-
-fn failed_response(HttpError error) -> Result[Response, HttpError] {
-    return Err(error);
-}
-
+/// Perform a GET under the caller's caps: header and body bounds are
+/// enforced while the response arrives (see `receive_response`), redirects
+/// are followed up to `max_redirects`, and the read deadline is
+/// `read_deadline_ms`. A non-positive cap is unbounded, as in `limits`.
 pub fn get_limited(string url, Limits caps) -> Result[Response, HttpError] {
-    const answer = get(url);
-    return switch answer {
-        case Ok(response) {
-            limited_response(response, caps)
-        }
-        case Err(error) {
-            failed_response(error)
-        }
-    };
+    return request("GET", url, "", "", caps);
 }
 
 pub fn post(string url, string body, []string headers) -> Result[Response, HttpError] {
@@ -423,5 +514,5 @@ pub fn post(string url, string body, []string headers) -> Result[Response, HttpE
     if bad {
         return Err(HttpError.Failure);
     }
-    return request("POST", url, body, text);
+    return request("POST", url, body, text, default_caps());
 }
