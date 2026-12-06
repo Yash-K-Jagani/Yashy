@@ -678,14 +678,23 @@ fn leak_live(stderr: &[u8]) -> i64 {
     digits.parse().unwrap_or(0)
 }
 
-struct RunOutcome {
-    timed_out: bool,
-    status: Option<ExitStatus>,
-    stderr: Vec<u8>,
+/// The outcome of one timed run.
+pub struct RunOutcome {
+    pub timed_out: bool,
+    pub status: Option<ExitStatus>,
+    pub stderr: Vec<u8>,
 }
 
 /// Run a command under a wall-clock budget, killing it past the deadline.
-fn run_with_timeout(command: &mut Command, timeout: Duration) -> Result<RunOutcome, String> {
+/// `input`, when set, is written to the child's stdin before waiting.
+pub fn run_with_timeout(
+    command: &mut Command,
+    timeout: Duration,
+    input: Option<&[u8]>,
+) -> Result<RunOutcome, String> {
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -696,6 +705,12 @@ fn run_with_timeout(command: &mut Command, timeout: Duration) -> Result<RunOutco
                 command.get_program().to_string_lossy()
             )
         })?;
+    if let Some(bytes) = input {
+        if let Some(mut stdin) = child.stdin.take() {
+            use std::io::Write;
+            let _ = stdin.write_all(bytes);
+        }
+    }
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -770,7 +785,7 @@ fn classify_run(binary: &Path, timeout: Duration) -> Result<(&'static str, &'sta
     // The build verdict is decided by the caller; this helper only runs.
     let mut command = Command::new(binary);
     command.env("YASHY_LEAK_REPORT", "1");
-    let outcome = run_with_timeout(&mut command, timeout)?;
+    let outcome = run_with_timeout(&mut command, timeout, None)?;
     let exited_ok = outcome.status.is_some_and(|status| status.success());
     let leaked = if outcome.timed_out {
         0

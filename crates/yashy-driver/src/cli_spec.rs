@@ -295,9 +295,18 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "fuzz",
-        summary: "list the fuzz corpus",
-        usage: "yashyc fuzz [--json] [--findings <file> | --replay <file>] [root]",
-        flags: &["--json", "--findings", "--replay"],
+        summary: "run seeded fuzz campaigns over string and byte targets",
+        usage: "yashyc fuzz [--json] [--findings <file> | --replay <file>] [--run <file.ya> | --run-bytes <file.ya> [--seed <n>] [--iterations <n>] [--timeout-secs <n>]] [root]",
+        flags: &[
+            "--json",
+            "--findings",
+            "--replay",
+            "--run",
+            "--run-bytes",
+            "--seed",
+            "--iterations",
+            "--timeout-secs",
+        ],
         takes_path: true,
     },
     CommandSpec {

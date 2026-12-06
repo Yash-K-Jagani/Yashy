@@ -124,3 +124,128 @@ fn a_finding_defaults_to_a_hashed_file() {
         paths[0]
     );
 }
+
+fn byte_target(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+    let path = dir.join(format!("{name}.ya"));
+    fs::write(
+        &path,
+        format!("pub fn fuzz_target([]char data) {{\n    {body}\n}}\n"),
+    )
+    .expect("the byte target must be writable");
+    path
+}
+
+#[test]
+fn a_crashing_byte_target_writes_a_finding_and_replays() {
+    let dir = common::work_dir("fuzz-bytes-crash");
+    // Any input longer than four bytes panics: the seeded stream reaches
+    // one within a handful of iterations.
+    let crashing = byte_target(
+        &dir,
+        "crashing",
+        "if data.len() > 4 {\n        panic(\"boom\");\n    }",
+    );
+    let finding = dir.join("bytes-finding.bin");
+
+    let run = Command::new(common::yashyc())
+        .args(["fuzz", "--run-bytes"])
+        .arg(&crashing)
+        .args(["--iterations", "50", "--seed", "11", "--findings"])
+        .arg(&finding)
+        .current_dir(&dir)
+        .output()
+        .expect("the yashyc CLI must run");
+    assert_eq!(
+        run.status.code(),
+        Some(1),
+        "a crash must exit 1: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let text = fs::read_to_string(&finding).expect("the finding must exist");
+    assert!(text.contains("seed=11"), "no seed in: {text}");
+    assert!(text.contains("input="), "no input in: {text}");
+    assert!(text.contains("crash=exit"), "no crash kind in: {text}");
+
+    let replay = Command::new(common::yashyc())
+        .args(["fuzz", "--run-bytes"])
+        .arg(&crashing)
+        .arg("--replay")
+        .arg(&finding)
+        .current_dir(&dir)
+        .output()
+        .expect("the yashyc CLI must run");
+    assert!(
+        replay.status.success(),
+        "replay failed: {}",
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&replay.stdout).contains("replay ok"),
+        "{}",
+        String::from_utf8_lossy(&replay.stdout)
+    );
+
+    // A target that no longer crashes must not replay clean.
+    let calm = byte_target(&dir, "calm", "if data.len() > 0 {\n        let n = data.len();\n    }");
+    let refused = Command::new(common::yashyc())
+        .args(["fuzz", "--run-bytes"])
+        .arg(&calm)
+        .arg("--replay")
+        .arg(&finding)
+        .current_dir(&dir)
+        .output()
+        .expect("the yashyc CLI must run");
+    assert!(
+        !refused.status.success(),
+        "a calm target must not reproduce the crash"
+    );
+}
+
+#[test]
+fn a_hanging_byte_target_times_out_as_a_finding() {
+    let dir = common::work_dir("fuzz-bytes-hang");
+    let hanging = byte_target(
+        &dir,
+        "hanging",
+        "let i = 0;\n    while i >= 0 {\n        i = i + 1;\n    }",
+    );
+    let finding = dir.join("hang-finding.bin");
+
+    let run = Command::new(common::yashyc())
+        .args(["fuzz", "--run-bytes"])
+        .arg(&hanging)
+        .args(["--iterations", "3", "--seed", "5", "--timeout-secs", "1", "--findings"])
+        .arg(&finding)
+        .current_dir(&dir)
+        .output()
+        .expect("the yashyc CLI must run");
+    assert_eq!(
+        run.status.code(),
+        Some(1),
+        "a hang must exit 1: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let text = fs::read_to_string(&finding).expect("the timeout finding must exist");
+    assert!(text.contains("crash=timeout"), "no timeout kind in: {text}");
+}
+
+#[test]
+fn a_clean_byte_campaign_reports_no_finding() {
+    let dir = common::work_dir("fuzz-bytes-clean");
+    let calm = byte_target(&dir, "calm", "if data.len() > 0 {\n        let n = data.len();\n    }");
+
+    let run = Command::new(common::yashyc())
+        .args(["fuzz", "--run-bytes"])
+        .arg(&calm)
+        .args(["--iterations", "20", "--seed", "3", "--json"])
+        .current_dir(&dir)
+        .output()
+        .expect("the yashyc CLI must run");
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(stdout.contains("\"finding\":null"), "unexpected: {stdout}");
+}

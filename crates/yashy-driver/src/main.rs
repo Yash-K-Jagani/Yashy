@@ -1855,6 +1855,79 @@ fn bench_cmd(args: &[String]) -> ExitCode {
 /// Lists the corpus entries the repository keeps. It does not run the fuzzer:
 /// that target is a plain function in `packages/fuzz`, and a finding is a file
 /// whose bytes can be replayed. An empty corpus is an honest answer.
+/// `yashyc fuzz --run-bytes <target.ya> [--seed <n>] [--iterations <n>]
+/// [--timeout-secs <n>] [--findings <file>] [--replay <file>] [--json]`.
+fn fuzz_bytes_cmd(
+    target_path: &Path,
+    replay: Option<&PathBuf>,
+    findings: Option<&PathBuf>,
+    seed: i64,
+    iterations: usize,
+    timeout_secs: u64,
+    json: bool,
+) -> ExitCode {
+    use yashy_driver::fuzz_bytes::{run_campaign, BytesOptions, BytesOutcome};
+
+    let timeout = std::time::Duration::from_secs(timeout_secs.max(1));
+    if let Some(path) = replay {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("error: cannot read {}: {error}", path.display());
+                return exit_code(EXIT_USAGE);
+            }
+        };
+        let Some(record) = yashy_driver::fuzz_bytes::parse_record(&text) else {
+            eprintln!("error: finding has no `input=` field");
+            return exit_code(EXIT_USAGE);
+        };
+        return match yashy_driver::fuzz_bytes::replay(target_path, &record, timeout) {
+            Ok(true) => {
+                println!(
+                    "replay ok: seed={} iteration={} input={} crash={}",
+                    record.seed, record.iteration, record.input_hex, record.crash
+                );
+                exit_code(EXIT_OK)
+            }
+            Ok(false) => {
+                eprintln!("error: replay diverged: the recorded input no longer faults");
+                exit_code(EXIT_COMPILE_ERROR)
+            }
+            Err(message) => {
+                eprintln!("error: {message}");
+                exit_code(EXIT_COMPILE_ERROR)
+            }
+        };
+    }
+    let options = BytesOptions {
+        seed,
+        iterations,
+        timeout,
+        findings: findings.cloned(),
+    };
+    match run_campaign(target_path, &options) {
+        Ok(BytesOutcome::Clean) => {
+            if json {
+                println!(
+                    "{{\"schema_version\":1,\"tool\":\"fuzz-bytes\",\"iterations\":{iterations},\"finding\":null}}"
+                );
+            } else {
+                println!("fuzz-bytes: no finding in {iterations} iterations");
+            }
+            exit_code(EXIT_OK)
+        }
+        Ok(BytesOutcome::Finding { path, record }) => {
+            let summary = record.split_whitespace().collect::<Vec<_>>().join(" ");
+            println!("finding: {} ({summary})", path.display());
+            exit_code(EXIT_COMPILE_ERROR)
+        }
+        Err(message) => {
+            eprintln!("error: {message}");
+            exit_code(EXIT_COMPILE_ERROR)
+        }
+    }
+}
+
 fn fuzz_cmd(args: &[String]) -> ExitCode {
     use yashy_driver::fuzz;
 
@@ -1863,6 +1936,8 @@ fn fuzz_cmd(args: &[String]) -> ExitCode {
     let mut replay: Option<PathBuf> = None;
     let mut root: Option<PathBuf> = None;
     let mut run_target: Option<PathBuf> = None;
+    let mut run_bytes_target: Option<PathBuf> = None;
+    let mut timeout_secs: u64 = 10;
     let mut iterations = 200usize;
     let mut seed = 1i64;
     let mut i = 0;
@@ -1888,6 +1963,23 @@ fn fuzz_cmd(args: &[String]) -> ExitCode {
                     return usage_error("`--run` needs a target source file");
                 }
                 run_target = Some(PathBuf::from(&args[i + 1]));
+                i += 1;
+            }
+            "--run-bytes" => {
+                if i + 1 >= args.len() {
+                    return usage_error("`--run-bytes` needs a target source file");
+                }
+                run_bytes_target = Some(PathBuf::from(&args[i + 1]));
+                i += 1;
+            }
+            "--timeout-secs" => {
+                if i + 1 >= args.len() {
+                    return usage_error("`--timeout-secs` needs a positive number");
+                }
+                match args[i + 1].parse::<u64>() {
+                    Ok(value) if value > 0 => timeout_secs = value,
+                    _ => return usage_error("`--timeout-secs` needs a positive number"),
+                }
                 i += 1;
             }
             "--iterations" => {
@@ -1921,6 +2013,20 @@ fn fuzz_cmd(args: &[String]) -> ExitCode {
             }
         }
         i += 1;
+    }
+    if run_target.is_some() && run_bytes_target.is_some() {
+        return usage_error("`--run` and `--run-bytes` are different targets");
+    }
+    if let Some(target_path) = run_bytes_target {
+        return fuzz_bytes_cmd(
+            &target_path,
+            replay.as_ref(),
+            findings.as_ref(),
+            seed,
+            iterations,
+            timeout_secs,
+            json,
+        );
     }
     if let Some(target_path) = run_target {
         let source = match std::fs::read_to_string(&target_path) {

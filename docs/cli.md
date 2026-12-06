@@ -592,8 +592,26 @@ reproduction starts from the exact input. Both leave the exit code alone.
 The fuzz target is a plain Yashy function in `packages/fuzz`:
 `fn(string) -> bool` returns false for a finding. `fuzz.run` generates seeded
 inputs, shrinks a failing input and writes the minimal case to the corpus.
-`yashyc fuzz` lists the corpus, writes findings and replays a file; it does not
-run a bounded campaign yet.
+`yashyc fuzz --run <target.ya>` runs that campaign out of process over a
+module declaring `pub fn accepts(string) -> bool`: the first rejected input is
+shrunk in-process, written to `--findings <file>` (default
+`fuzz/findings/<hash>.bin`) and exits 1; `--replay <finding>` reruns the
+recorded seed against the target and refuses a target that no longer fails.
+
+## `yashyc fuzz --run-bytes <target.ya> [--seed <n>] [--iterations <n>] [--timeout-secs <n>] [--findings <file>] [--replay <file>] [--json]`
+
+Runs a `[]char -> void` target (the language's byte-slice spelling) out of
+process. The target module declares `pub fn fuzz_target([]char data)`; it
+cannot return a verdict, so the finding is the fault — a nonzero exit
+(panic/abort) or a hang past `--timeout-secs` (default 10). Each seeded input
+(SplitMix64, 1–64 bytes) runs in its own harness process with the input as hex
+on stdin. The first fault stops the campaign, writes `seed=`/`iteration=`/
+`input=<hex>`/`crash=exit|timeout` to the findings file (default
+`fuzz/findings/<hash>.bin`, beside the corpus the string campaign uses) and
+exits 1. `--replay <finding>` rebuilds the harness and reruns the recorded
+input once, exiting 0 only when the fault reproduces. A clean run prints
+`fuzz-bytes: no finding in <n> iterations` (or the schema-v1 `--json` envelope
+with `"finding":null`) and exits 0.
 
 ## `yashyc mutate --list [--json]`
 

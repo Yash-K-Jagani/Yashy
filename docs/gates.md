@@ -775,14 +775,16 @@ claimed green here.
   assertion when `llvm-profdata` is absent. Closes when a CI job with LLVM runs
   `coverage --format sarif` and uploads the artifact.
 
-- **`[]u8 -> void` fuzz target with crash/hang capture** — owner:
-  compiler/core. `yashyc fuzz --run` now runs a seeded, bounded campaign over
-  `pub fn accepts(string) -> bool`, writes `fuzz/findings/<hash>.bin` and
-  `--replay` re-runs the recorded seed to reproduction; `fuzz_cli.rs` pins both.
-  The byte-slice target signature, fault capture (a crashing or hanging target
-  is a finding) and the nightly long campaign remain. Closes when a `[]u8 ->
-  void` target is run out-of-process with a timeout and a crash artifact is
-  saved beside its input.
+- **`[]u8 -> void` fuzz target with crash/hang capture** — **closed
+  2026-12-06.** `yashyc fuzz --run-bytes <target.ya>` runs a `[]char -> void`
+  target (the language's byte-slice spelling) out of process: seeded
+  SplitMix64 inputs (1–64 bytes) travel as hex on stdin to a harness that
+  builds once, each run under `--timeout-secs`, and the first panic or hang
+  stops the campaign with `seed=`/`iteration=`/`input=`/`crash=exit|timeout`
+  written to `--findings` (default `fuzz/findings/<hash>.bin`, beside its
+  input) and exit 1; `--replay` reruns the recorded input and exits 0 only
+  when the fault reproduces. `fuzz_cli.rs` pins the crash, hang-timeout,
+  clean and replay-refusal paths. The nightly long campaign remains owed.
 
 - **Generic `expect_eq[T]`, automatic file/line, `expect_panics`** — owner:
   compiler/core. Needs a display bound and catchable faults; the concrete typed

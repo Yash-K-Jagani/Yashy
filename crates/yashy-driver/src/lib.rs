@@ -37,6 +37,7 @@ pub mod features;
 pub mod fetch;
 pub mod fix;
 pub mod fuzz;
+pub mod fuzz_bytes;
 pub mod grammar;
 pub mod impact;
 pub mod index;
