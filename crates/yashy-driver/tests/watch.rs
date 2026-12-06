@@ -91,7 +91,9 @@ fn watching_one_file_ignores_its_neighbours() {
         "a file outside the watch set must be ignored"
     );
 
-    write(&dir, "main.ya", "fn main() {}\n");
+    // A same-length rewrite can share a timestamp tick on a coarse-grained
+    // filesystem, so make the edit observably larger as well as newer.
+    write(&dir, "main.ya", "fn main() {}\n// touched\n");
     let events = watcher.poll();
     assert!(
         events

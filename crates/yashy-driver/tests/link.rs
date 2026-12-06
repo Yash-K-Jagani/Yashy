@@ -126,14 +126,13 @@ fn a_link_clause_that_names_a_file_is_an_input_not_a_library() {
     );
 
     let inputs = link_inputs(&hir_of(src), &project_sources(src));
-    let expected = Path::new("project")
-        .join("native")
-        .join("fixture.c")
-        .to_string_lossy()
-        .into_owned();
+    // Compare as paths, not bytes: the clause's `native/fixture.c` and the
+    // source map's `project/main.ya` can be spelled with either separator, and
+    // Windows renders the joined result with backslashes.
+    assert_eq!(inputs.len(), 1, "one file is one input: {inputs:?}");
     assert_eq!(
-        inputs,
-        vec![expected],
+        Path::new(&inputs[0]),
+        Path::new("project").join("native").join("fixture.c"),
         "the input is resolved beside the file that wrote the clause"
     );
 }
@@ -143,12 +142,18 @@ fn an_absolute_link_input_stays_absolute() {
     // A manifest that resolves a vendored source once names an absolute path;
     // joining it onto the source directory would invent a path under it.
     let absolute = std::env::temp_dir().join("yashy-vendored.o");
+    // The clause is source text, so a Windows path's backslashes need escaping
+    // before they reach the lexer (`\U` is not a valid escape).
+    let spelling = absolute
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
     let src = format!(
-        "extern \"C\" link \"{}\" {{\n    unsafe fn f(int x) -> int;\n}}\n\nfn main() {{}}\n",
-        absolute.to_string_lossy()
+        "extern \"C\" link \"{spelling}\" {{\n    unsafe fn f(int x) -> int;\n}}\n\nfn main() {{}}\n"
     );
     let inputs = link_inputs(&hir_of(&src), &project_sources(&src));
-    assert_eq!(inputs, vec![absolute.to_string_lossy().into_owned()]);
+    assert_eq!(inputs.len(), 1, "one file is one input: {inputs:?}");
+    assert_eq!(Path::new(&inputs[0]), absolute.as_path());
 }
 
 #[test]

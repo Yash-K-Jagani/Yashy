@@ -2617,6 +2617,14 @@ fn link_arguments(
     extra: &[String],
 ) -> Vec<String> {
     let mut args: Vec<String> = vec![options.opt.flag().to_string(), format!("--target={target}")];
+    // The generated IR carries the debug metadata, and an ELF link keeps it.
+    // A COFF link instead gathers CodeView into a PDB, and only produces one
+    // when the link is told to: without `-g` an MSVC build drops every frame
+    // and source line, so `trace --events` and `profile --sample` can name
+    // nothing. The flag adds no metadata of its own; the IR already has it.
+    if options.debug_info && target.contains("msvc") {
+        args.push("-g".to_string());
+    }
     if options.shared {
         args.push("-shared".to_string());
     }

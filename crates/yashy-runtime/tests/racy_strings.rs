@@ -61,6 +61,9 @@ fn build_racy_program() -> PathBuf {
         command.arg("/nologo");
         command.arg(format!("/I{}", include.display()));
         command.args(&sources);
+        // `platform.c` calls `BCryptGenRandom`, which lives in `bcrypt.lib`
+        // and is not one of cl's default libraries.
+        command.arg("bcrypt.lib");
         command.arg(format!("/Fe:{}", executable.display()));
     } else {
         command.args(["-std=c11", "-O1", "-g", "-Wall", "-Wextra"]);
@@ -83,7 +86,8 @@ fn build_racy_program() -> PathBuf {
         .expect("run the C compiler on tests/racy_strings.c");
     assert!(
         built.status.success(),
-        "building tests/racy_strings.c failed:\n{}",
+        "building tests/racy_strings.c failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&built.stdout),
         String::from_utf8_lossy(&built.stderr)
     );
 

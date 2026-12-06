@@ -52,6 +52,14 @@ typedef struct yashy_str yashy_str;
 #ifndef YASHY_TRACE_CALLER
 #if defined(__clang__) || defined(__GNUC__)
 #define YASHY_TRACE_CALLER() ((unsigned long long)(size_t)__builtin_return_address(0))
+#elif defined(_MSC_VER)
+/* MSVC has no `__builtin_return_address`; the same fact comes from the
+ * `_ReturnAddress` intrinsic. Without this branch a runtime built by `cl.exe`
+ * - the embedded archive the compiler links - recorded every event with
+ * `pc = 0`, so a trace named no source line and the allocation report saw no
+ * spans at all on Windows. */
+#include <intrin.h>
+#define YASHY_TRACE_CALLER() ((unsigned long long)(size_t)_ReturnAddress())
 #else
 #define YASHY_TRACE_CALLER() ((unsigned long long)0)
 #endif
@@ -187,11 +195,9 @@ static YASHY_ALWAYS_INLINE void *yashy_alloc_with(long long size,
         memset((void *)aligned, 0, wanted);
     }
     yashy_alloc_note(1);
-#if defined(__clang__) || defined(__GNUC__)
     yashy_trace_record(zero ? YASHY_TRACE_ALLOC : YASHY_TRACE_ALLOC_UNINIT, size,
-                       (unsigned long long)(size_t)__builtin_return_address(0),
+                       YASHY_TRACE_CALLER(),
                        (unsigned long long)(size_t)aligned);
-#endif
     return (void *)aligned;
 }
 

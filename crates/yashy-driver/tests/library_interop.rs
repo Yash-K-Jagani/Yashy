@@ -44,20 +44,23 @@ int main(void) {
 }
 "#;
 
-const CPP_CALLER: &str = r#"#include <iostream>
+const CPP_CALLER: &str = r#"#include <stdio.h>
 #include "out.h"
 
+// The C standard library, not `<iostream>`: the MSVC C++ STL refuses clang
+// versions below the one it was built for, and this test is about the header's
+// `extern "C"` guard, not about which C++ library the host ships.
 static void print_string(const yashy_str *s) {
     for (long long i = 0; i < yashy_str_len(s); i++) {
-        std::cout << static_cast<char>(yashy_str_byte_at(s, i));
+        putchar(static_cast<int>(yashy_str_byte_at(s, i)));
     }
 }
 
 int main() {
-    std::cout << yashy_fn_twice(21) << "\n";
+    printf("%lld\n", static_cast<long long>(yashy_fn_twice(21)));
     yashy_str s = yashy_fn_greeting();
     print_string(&s);
-    std::cout << "\n";
+    printf("\n");
     yashy_str_release(&s);
     return 0;
 }

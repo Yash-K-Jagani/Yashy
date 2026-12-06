@@ -107,12 +107,6 @@ static long long yashy_atomic_add(volatile long long *counter, long long delta) 
 }
 #endif
 
-#if defined(__clang__) || defined(__GNUC__)
-#define YASHY_TRACE_CALLER() ((unsigned long long)(size_t)__builtin_return_address(0))
-#else
-#define YASHY_TRACE_CALLER() ((unsigned long long)0)
-#endif
-
 static void yashy_trace_configure(void) {
     if (yashy_trace_enabled >= 0) {
         return;
@@ -341,9 +335,7 @@ void yashy_metrics(const char *kind, const char *name, long long value) {
  * the `yashy_print_*` wrapper, so the recorded address belongs to the generated
  * call site and symbolises to the Yashy line that printed. */
 static void yashy_trace_io(void) {
-#if defined(__clang__) || defined(__GNUC__)
     yashy_trace_record(YASHY_TRACE_IO, 0, YASHY_TRACE_CALLER(), 0);
-#endif
 }
 
 /* A whole line is written under one stream lock. `print` joins its arguments
@@ -562,13 +554,10 @@ void yashy_free(void *ptr) {
     if (ptr == NULL) {
         return;
     }
-#if defined(__clang__) || defined(__GNUC__)
     yashy_trace_record(YASHY_TRACE_FREE, 0,
                        YASHY_TRACE_CALLER(),
                        (unsigned long long)(size_t)ptr);
-#endif
-    yashy_os_free(((void **)ptr)[-1]);
-    yashy_count_add(&yashy_live_allocations, -1);
+    yashy_os_free(((void **)ptr)[-1]);    yashy_count_add(&yashy_live_allocations, -1);
 }
 
 /* Resizes a block from `yashy_alloc`, in place when the allocator can.

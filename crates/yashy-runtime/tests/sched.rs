@@ -49,6 +49,16 @@ fn build_sched_program() -> PathBuf {
     ];
 
     let compiler = cc::Build::new().cargo_metadata(false).get_compiler();
+    let mut sources = sources;
+    if compiler.is_like_msvc() {
+        // cl names each object after its source's basename, so `tests/sched.c`
+        // and the runtime's `src/sched.c` would both become `sched.obj`; the
+        // second is ignored and the scheduler engine's symbols go missing.
+        // Give the test program a distinct basename.
+        let copy = out_dir.join("sched_program.c");
+        std::fs::copy(&sources[0], &copy).expect("copy tests/sched.c into the build directory");
+        sources[0] = copy;
+    }
     let mut command = compiler.to_command();
     command.current_dir(&out_dir);
 
@@ -56,6 +66,9 @@ fn build_sched_program() -> PathBuf {
         command.arg("/nologo");
         command.arg(format!("/I{}", include.display()));
         command.args(&sources);
+        // `platform.c` calls `BCryptGenRandom`, which lives in `bcrypt.lib`
+        // and is not one of cl's default libraries.
+        command.arg("bcrypt.lib");
         command.arg(format!("/Fe:{}", executable.display()));
     } else {
         command.args(["-std=c11", "-O1", "-g", "-Wall", "-Wextra"]);
@@ -78,7 +91,8 @@ fn build_sched_program() -> PathBuf {
         .expect("run the C compiler on tests/sched.c");
     assert!(
         built.status.success(),
-        "building tests/sched.c failed:\n{}",
+        "building tests/sched.c failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&built.stdout),
         String::from_utf8_lossy(&built.stderr)
     );
 
