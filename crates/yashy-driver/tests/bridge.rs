@@ -783,9 +783,9 @@ fn swift_calls_the_shared_library() {
             "YashyBridge.swift",
             "main.swift",
             "-I",
-            "gen",
+            &gen.display().to_string(),
             "-L",
-            "gen",
+            &gen.display().to_string(),
             "-lmathx",
             "-o",
             "app",
@@ -1072,12 +1072,36 @@ fn php_ffi_calls_the_shared_library() {
 
 /// The C compiler cgo may use, preferring the one this repository builds with.
 fn go_c_compiler() -> Option<&'static str> {
-    for candidate in ["clang", "gcc", "cc"] {
-        if available(candidate) {
-            return Some(candidate);
+    // Go's external linker passes GNU-ld flags (a `-Wl,-T` linker script)
+    // that an MSVC-targeting clang forwards to link.exe, which refuses
+    // them. On Windows prefer a GNU-targeting driver (gcc/cc); a clang
+    // whose default target is MSVC is not a usable cgo compiler there.
+    let candidates: &[&str] = if cfg!(windows) {
+        &["gcc", "cc", "clang"]
+    } else {
+        &["clang", "gcc", "cc"]
+    };
+    for candidate in candidates {
+        if !available(candidate) {
+            continue;
         }
+        if cfg!(windows) && *candidate == "clang" && clang_targets_msvc() {
+            continue;
+        }
+        return Some(candidate);
     }
     None
+}
+
+/// Whether `clang`'s default target is an MSVC triple.
+fn clang_targets_msvc() -> bool {
+    Command::new("clang")
+        .arg("-dumpmachine")
+        .output()
+        .map(|output| {
+            String::from_utf8_lossy(&output.stdout).contains("msvc")
+        })
+        .unwrap_or(false)
 }
 
 /// Put the shared library where `-lmathx` finds it, and on Windows build the

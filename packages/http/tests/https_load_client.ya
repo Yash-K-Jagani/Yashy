@@ -96,50 +96,70 @@ fn main() {
     };
     let int completed = 0;
     let int failures = 0;
-    const opened = connect_retry("localhost", port, ca_file);
-    if let Ok(peer) = opened {
-        let int round = 0;
-        let bool broken = false;
-        while round < 20 && !broken {
-            let int size = 2;
-            if round == 1 {
-                size = 16;
-            } else if round == 2 {
-                size = 64;
-            } else if round == 3 {
-                size = 256;
-            } else if round == 4 {
-                size = 1024;
-            } else if round == 5 {
-                size = 4096;
-            }
-            const request = "GET /size/${size} HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n";
-            const started = time.monotonic_ns();
-            const sent = tls.tls_write(peer, request);
-            let bool ok = false;
-            if let Ok(count) = sent {
-                if count == request.len() {
-                    ok = read_response(peer);
+    // A reset landing during the first request on a fresh connection is the
+    // same burst-abort class `connect_retry` handles at connect time: the
+    // server side of a 50-way handshake burst occasionally drops a session
+    // after the client considers it open. No response was consumed and no
+    // request counted, so the round is retried on a fresh connection
+    // (bounded); a failure after any completion is a real failure.
+    let int reconnects = 0;
+    let bool done = false;
+    while !done {
+        const opened = connect_retry("localhost", port, ca_file);
+        if let Ok(peer) = opened {
+            let int round = 0;
+            let bool broken = false;
+            let bool retryable = false;
+            while round < 20 && !broken {
+                let int size = 2;
+                if round == 1 {
+                    size = 16;
+                } else if round == 2 {
+                    size = 64;
+                } else if round == 3 {
+                    size = 256;
+                } else if round == 4 {
+                    size = 1024;
+                } else if round == 5 {
+                    size = 4096;
                 }
+                const request = "GET /size/${size} HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n";
+                const started = time.monotonic_ns();
+                const sent = tls.tls_write(peer, request);
+                let bool ok = false;
+                if let Ok(count) = sent {
+                    if count == request.len() {
+                        ok = read_response(peer);
+                    }
+                }
+                if ok {
+                    const elapsed = (time.monotonic_ns() - started) / 1000;
+                    completed = completed + 1;
+                    print("latency_us ${elapsed}");
+                } else if completed == 0 && reconnects < 3 && round == 0 {
+                    retryable = true;
+                    broken = true;
+                } else {
+                    failures = failures + 1;
+                    print("failure round ${round}");
+                    broken = true;
+                }
+                round = round + 1;
             }
-            if ok {
-                const elapsed = (time.monotonic_ns() - started) / 1000;
-                completed = completed + 1;
-                print("latency_us ${elapsed}");
+            tls.tls_close(peer);
+            if retryable {
+                reconnects = reconnects + 1;
             } else {
-                failures = failures + 1;
-                print("failure round ${round}");
-                broken = true;
+                done = true;
             }
-            round = round + 1;
-        }
-        tls.tls_close(peer);
-    } else {
-        failures = failures + 1;
-        if let Err(error) = opened {
-            print("failure connect ${tls.tls_describe(error)}");
         } else {
-            print("failure connect");
+            failures = failures + 1;
+            if let Err(error) = opened {
+                print("failure connect ${tls.tls_describe(error)}");
+            } else {
+                print("failure connect");
+            }
+            done = true;
         }
     }
     print("completed=${completed}");

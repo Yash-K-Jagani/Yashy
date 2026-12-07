@@ -190,6 +190,30 @@ fn slowloris_deadline_and_header_cap_close_the_connection() {
         .expect("the slowloris server must start");
     let pid = child.id();
 
+    // The server must be listening before the first connect: process
+    // start-up on a loaded runner is not instant, and an immediate connect
+    // reads as ConnectionRefused there (the https_load harness waits the
+    // same way). A child that exits first is an immediate, named failure.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(stream) => {
+                drop(stream);
+                break;
+            }
+            Err(error) => {
+                if let Some(status) = child.try_wait().expect("server status must read") {
+                    panic!("the slowloris server exited before listening: {status}");
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the slowloris server never listened: {error}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+
     // A healthy request is answered (the server is up and routing).
     {
         let mut stream =

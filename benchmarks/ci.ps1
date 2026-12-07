@@ -283,12 +283,16 @@ $cHelloRun = Measure-Median {
 
 $fibCheckedRatio = Format-Ratio $fibRun $cRun
 $fibWrapRatio = Format-Ratio $fibWrapRun $cRun
-# Startup-adjusted, from interleaved medians: each round runs all four
-# binaries (rotating order), per-binary medians are taken over the same
-# rounds, and each side's work estimate is its fib median less its hello
-# median. The adjustment is stated here and in docs/gates.md, per the
-# follow-up's closing condition.
-$adjSamples = [Math]::Max($Runs, 7)
+# Startup-adjusted, from interleaved rounds: each round runs all four
+# binaries (rotating order), and the adjusted ratio is formed per round --
+# (fib minus hello) on each side -- then mediated over rounds. Forming the
+# ratio per round (rather than from per-binary medians) pairs each round's
+# Yashy and C runs against the same runner moment, which is what makes the
+# 1.10 limit measurable on a shared runner: the startup subtraction is
+# milliseconds, and unpaired medians let one noisy hello sample swing the
+# ratio by more than the limit's margin. The adjustment is stated here and
+# in docs/gates.md, per the follow-up's closing condition.
+$adjSamples = [Math]::Max($Runs, 11)
 $miniSpecs = @(
     @('fibY', $fibWrapYashy, '9227465'),
     @('fibC', $fibC, '9227465'),
@@ -315,7 +319,11 @@ $medFibY = Median-Of $adjTimes['fibY'].ToArray()
 $medFibC = Median-Of $adjTimes['fibC'].ToArray()
 $medHelloY = Median-Of $adjTimes['helloY'].ToArray()
 $medHelloC = Median-Of $adjTimes['helloC'].ToArray()
-$fibWrapAdj = Format-Ratio ($medFibY - $medHelloY) ($medFibC - $medHelloC)
+$adjRatios = New-Object System.Collections.Generic.List[double]
+for ($round = 0; $round -lt $adjSamples; $round++) {
+    $adjRatios.Add(($adjTimes['fibY'][$round] - $adjTimes['helloY'][$round]) / ($adjTimes['fibC'][$round] - $adjTimes['helloC'][$round]))
+}
+$fibWrapAdj = ([double](Median-Of $adjRatios.ToArray())).ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)
 $fibWrapPaired = Format-Ratio $medFibY $medFibC
 Write-Output ("startup-adjusted medians: fib-yashy {0:F1} ms, fib-c {1:F1} ms, hello-yashy {2:F1} ms, hello-c {3:F1} ms" -f $medFibY, $medFibC, $medHelloY, $medHelloC)
 # Compile rows normalized by the same-run clang compile reference, so the
