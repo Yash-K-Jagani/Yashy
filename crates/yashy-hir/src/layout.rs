@@ -231,6 +231,11 @@ fn layout_inner(ty: &TypeKind, decls: &dyn Decls, seen: &mut Vec<String>) -> Opt
                 align: 2,
                 offsets: Vec::new(),
             },
+            64 => Layout {
+                size: 8,
+                align: 8,
+                offsets: Vec::new(),
+            },
             _ => Layout {
                 size: 4,
                 align: 4,

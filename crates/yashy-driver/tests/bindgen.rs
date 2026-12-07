@@ -64,7 +64,7 @@ import bindings;\n\
 fn main() {\n\
     assert(bindings.add(20 as i32, 22 as i32) == 42 as i32);\n\
     assert(bindings.scale(2.5) == 5.0);\n\
-    const p = bindings.Point { x: 1 as i32, y: 2.5 as f32, tag: 65 as i8, flags: 7 as u32 };\n\
+    const p = bindings.Point { x: 1 as i32, y: 2.5 as f32, tag: 65 as i8, flags: 7 as FLAGS_CAST };\n\
     assert(p.x == 1 as i32);\n\
     assert(bindings.RED() == 1);\n\
     assert(bindings.GREEN() == 2);\n\
@@ -94,8 +94,11 @@ fn bindgen_generates_bindings_that_call_the_library() {
     let dir = common::work_dir("bindgen");
     common::write(&dir, "fixture.h", HEADER);
     common::write(&dir, "fixlib.c", LIBRARY);
-    common::write(&dir, "main.ya", MAIN);
     let triple = yashy_codegen::host_target_triple();
+    // `unsigned long` is 32-bit on Windows targets and 64-bit elsewhere, so
+    // the literal's cast follows the same rule bindgen mapped the field by.
+    let flags_cast = if triple.contains("windows") { "u32" } else { "u64" };
+    common::write(&dir, "main.ya", &MAIN.replace("FLAGS_CAST", flags_cast));
 
     // The C library as an object the generated extern block links.
     let compiled = Command::new("clang")

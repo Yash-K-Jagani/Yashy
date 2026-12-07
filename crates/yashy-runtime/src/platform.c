@@ -162,7 +162,10 @@ static int yashy_dl_canonical(const char *path, char *out, size_t out_size) {
 #endif
 }
 
-/* Is `canonical` inside one of the `;`-separated roots in `list`? */
+/* Is `canonical` inside one of the `;`-separated roots in `list`? Each root
+ * is canonicalised too when it resolves, so a symlinked prefix on one side
+ * (`/var` -> `/private/var` on macOS temp dirs) cannot refuse a path that
+ * is inside the allowlist. A root that does not resolve compares raw. */
 static int yashy_dl_listed(const char *list, const char *canonical) {
     if (list == NULL || list[0] == '\0') {
         return 0;
@@ -172,10 +175,25 @@ static int yashy_dl_listed(const char *list, const char *canonical) {
         const char *separator = strchr(cursor, ';');
         size_t root_length =
             separator != NULL ? (size_t)(separator - cursor) : strlen(cursor);
-        if (root_length > 0 && strncmp(canonical, cursor, root_length) == 0) {
-            char next = canonical[root_length];
-            if (next == '\0' || next == '/' || next == '\\') {
-                return 1;
+        if (root_length > 0) {
+            char root[4096];
+            const char *compare = cursor;
+            size_t compare_length = root_length;
+            if (root_length < sizeof root) {
+                char canonical_root[4096];
+                memcpy(root, cursor, root_length);
+                root[root_length] = '\0';
+                if (yashy_dl_canonical(root, canonical_root, sizeof canonical_root)) {
+                    memcpy(root, canonical_root, strlen(canonical_root) + 1);
+                    compare_length = strlen(root);
+                    compare = root;
+                }
+            }
+            if (strncmp(canonical, compare, compare_length) == 0) {
+                char next = canonical[compare_length];
+                if (next == '\0' || next == '/' || next == '\\') {
+                    return 1;
+                }
             }
         }
         if (separator == NULL) {

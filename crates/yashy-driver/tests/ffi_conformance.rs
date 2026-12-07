@@ -493,6 +493,11 @@ fn dlopen_loads_resolves_and_refuses() {
         if !target.contains("windows") {
             plugin.arg("-fPIC");
         }
+        if target.contains("msvc") {
+            // The MSVC linker exports nothing unless asked; a plain
+            // `clang -shared` DLL cannot be resolved with GetProcAddress.
+            plugin.arg("-Wl,/EXPORT:dl_answer");
+        }
     }
     plugin
         .arg("plugin.c")

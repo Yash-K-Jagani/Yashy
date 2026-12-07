@@ -1972,7 +1972,7 @@ mod tests {
         assert_eq!(Host::parse("node"), Ok(Host::Node));
         assert_eq!(Host::parse("js"), Ok(Host::Node));
         assert_eq!(Host::parse("php"), Ok(Host::Php));
-        let error = Host::parse("swift").unwrap_err();
+        let error = Host::parse("python").unwrap_err();
         assert!(error.contains("ruby"), "{error}");
     }
 

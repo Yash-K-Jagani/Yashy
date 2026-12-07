@@ -67,6 +67,16 @@ docs/lints.md text eol=lf
 # a CRLF and the test reports a stale page that is actually identical.
 docs/rules.md text eol=lf
 
+# `docs/ffi.md` is rendered from the FFI matrix with `\n` and compared byte
+# for byte by `docs_ffi_is_generated_from_the_matrix`; same CRLF trap.
+docs/ffi.md text eol=lf
+
+# The RESP corpus files pin wire bytes: RESP lines end CRLF, and the parser
+# verdicts in `tests/redis.rs` are only the same on every machine when the
+# bytes are. `-text` stores them verbatim, so a LF checkout on Linux parses
+# the same frames a CRLF checkout on Windows does.
+packages/redis/tests/corpus/*.resp -text
+
 # The editor grammars are compared byte for byte with the renderer's output.
 # A CRLF checkout would make that comparison fail for a reason that has
 # nothing to do with the lexer's vocabulary.
