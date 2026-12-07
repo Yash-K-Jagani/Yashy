@@ -108,12 +108,18 @@ fn https_load_fifty_clients_a_thousand_requests() {
     let client_binary = build("https_load_client.ya", "https-load-client");
 
     let port = free_port();
+    // Keep the server's output. When a client cannot connect, the client's
+    // line alone cannot say whether the server refused it (a failed start)
+    // or had already stopped accepting; the accepted count can.
+    let log_path = dir.join("https-server.log");
+    let log_out = std::fs::File::create(&log_path).expect("the server log must open");
+    let log_err = log_out.try_clone().expect("the server log must duplicate");
     let mut server = Command::new(&server_binary)
         .arg(port.to_string())
         .arg(fixtures.join("server.crt"))
         .arg(fixtures.join("server.key"))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(Stdio::from(log_out))
+        .stderr(Stdio::from(log_err))
         .spawn()
         .expect("the HTTPS server must start");
     wait_ready(port, &mut server);
@@ -146,7 +152,29 @@ fn https_load_fifty_clients_a_thousand_requests() {
     });
     // Stop the server before any assertion: a panic here must not orphan
     // the server holding this process's output pipe open.
+    let exited_early = server.try_wait().expect("the server status must read");
     stop_server(&mut server);
+    let server_log = std::fs::read_to_string(&log_path).unwrap_or_default();
+    assert!(
+        exited_early.is_none(),
+        "the HTTPS server exited before the clients finished ({exited_early:?}):\n{server_log}"
+    );
+    let served: usize = server_log
+        .lines()
+        .find_map(|line| line.strip_prefix("served "))
+        .and_then(|count| count.trim().parse().ok())
+        .unwrap_or(0);
+    // Windows stops the server with a plain kill (there is no SIGTERM path
+    // here), so it never prints what it accepted: the liveness check above
+    // is the fact that platform can assert. Where the graceful stop exists,
+    // the count is the direct evidence that the listener kept accepting
+    // through the burst.
+    #[cfg(unix)]
+    assert!(
+        served >= 50,
+        "the server accepted every client; it accepted {served}:\n{server_log}"
+    );
+    let _ = served;
     assert_eq!(outputs.len(), 50, "fifty client processes ran");
     for run in &outputs {
         assert!(

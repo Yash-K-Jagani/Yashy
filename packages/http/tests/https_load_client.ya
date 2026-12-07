@@ -42,13 +42,22 @@ fn read_response(tls.Tls peer) -> bool {
     return false;
 }
 
-/// Connect with bounded retries. Ten attempts at a ~4% abort rate leave a
-/// vanishing chance of a counted failure, and a genuinely refused server
-/// still fails fast (ten immediate attempts, no sleeps to hide behind).
+/// Connect with bounded retries and a short backoff.
+///
+/// The gate starts fifty processes at once, and a burst that size can reset
+/// the start of a hand-shake (the server is still walking its accept queue,
+/// and a worker that starts after the client's timeout gives up). Retrying
+/// immediately does not help: ten attempts with no pause are, under load,
+/// one attempt. A 25 ms pause between forty attempts staggers the herd while
+/// keeping the total bound near a second, so a genuinely refused server still
+/// fails fast and visibly instead of being hidden behind a long wait.
 fn connect_retry(string host, int port, string ca_file) -> Result[tls.Tls, tls.TlsError] {
     let tls.TlsError last = tls.TlsError.Handshake;
     let int attempt = 0;
-    while attempt < 10 {
+    while attempt < 40 {
+        if attempt > 0 {
+            sleep(25);
+        }
         const config = tls.TlsConfig {
             ca_file: ca_file,
             crl_file: "",

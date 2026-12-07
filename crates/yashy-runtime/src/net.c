@@ -285,8 +285,21 @@ int64_t yashy_tcp_accept(int64_t listener) {
         if (os_error == WSAEINTR) {
             continue;
         }
+        /* A queued connection can be aborted between the connection
+         * request and accept() (the client gave up, or the hand-shake it
+         * started was reset). Under a burst that is an ordinary event and
+         * says nothing about the listener: drop it and keep accepting. */
+        if (os_error == WSAECONNABORTED) {
+            continue;
+        }
 #else
         if (os_error == EINTR) {
+            continue;
+        }
+        /* ECONNABORTED is the POSIX spelling of the same event: the
+         * connection was aborted before accept() returned it. Reporting
+         * it as a listener failure would stop a server that is healthy. */
+        if (os_error == ECONNABORTED) {
             continue;
         }
 #endif

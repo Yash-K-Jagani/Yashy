@@ -386,10 +386,18 @@ requests in all, zero failures, a p99 recorded by the harness on every run
 process. One honesty note: a few handshakes in fifty abort on both sides
 under the burst (connection resets mid-flight, classification `Handshake`
 now that the `0xFFFFFFFF` verify sentinel is no longer misread as the
-revoked flag), so the load client retries connects a bounded ten times;
-request failures are never retried or hidden. The deterministic parser
-corpus and the loopback single-request client remain green; HTTP/2
-framing is the exception above.
+revoked flag), so the load client retries connects with a short stagger
+(forty attempts, 25 ms apart — ten back-to-back attempts are, under load,
+one attempt) and the accept loop keeps accepting through a connection that
+was aborted before `accept()` returned it (`ECONNABORTED` at the runtime,
+`NetError.Reset` at the server) instead of stopping the listener; request
+failures are never retried or hidden. The harness records the server's
+`served` count and asserts it reached the client count where it can stop
+the server gracefully (Windows has no SIGTERM here and kills it, so
+liveness before the kill is what that platform asserts), so a server that
+stops accepting is named rather than seen as a stray client connect failure.
+The deterministic parser corpus and the loopback single-request client
+remain green; HTTP/2 framing is the exception above.
 
 **Dated exception (2026-11-23): TLS — closed 2026-12-07.** Native
 dependencies now carry include paths: a `[native]` table (`include`,

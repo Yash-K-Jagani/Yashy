@@ -675,15 +675,26 @@ pub unsafe fn serve(string addr, fn (Request) -> Response handler) -> Result[int
     return serve_with(addr, handler, server_defaults());
 }
 
-/// One accept attempt: `Ok(Some)` accepted, `Ok(None)` timed out (poll
-/// again), `Err` a real failure.
+/// One accept attempt: `Ok(Some)` accepted, `Ok(None)` poll again, `Err` a
+/// real failure.
+///
+/// A timeout is the poll itself. A reset is the other ordinary non-event:
+/// a queued connection that the peer aborted before `accept` returned it
+/// (a client that gave up, or the start of a hand-shake that was reset).
+/// Under a connection burst that happens, and stopping the listener over it
+/// would refuse every client that has not connected yet; the runtime already
+/// retries the platform-level abort, and this is the same decision one layer
+/// up for the codes it surfaces.
 fn accept_poll(Listener listener) -> Result[Option[Socket], HttpError] {
     const peer = net_accept(listener);
     if let Ok(socket) = peer {
         return Ok(Some(socket));
     }
+    const Option[Socket] none = None;
     if let Err(NetError.Timeout) = peer {
-        const Option[Socket] none = None;
+        return Ok(none);
+    }
+    if let Err(NetError.Reset) = peer {
         return Ok(none);
     }
     return Err(HttpError.Failure);
