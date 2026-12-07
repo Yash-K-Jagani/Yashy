@@ -1,9 +1,9 @@
-// Unix-domain sockets, selected by the build target.
+// Local sockets, selected by the build target.
 //
-// The runtime exposes the POSIX implementation and a stub that reports an
-// error elsewhere, so the API has one spelling on every platform. Only the
-// `cfg(unix)` functions are usable; on Windows the same API would need the
-// named-pipe implementation recorded as still owed in the phase plan.
+// The runtime exposes the POSIX unix-socket implementation and, on
+// Windows, a named-pipe implementation behind the same ABI, so the API has
+// one spelling on every platform. Only the `cfg(any(unix, windows))`
+// functions are usable.
 import net;
 
 extern "C" {
@@ -23,7 +23,7 @@ pub struct UnixStream {
 }
 
 /** Bind and listen at a filesystem path. */
-cfg(unix) pub unsafe fn unix_listen(string path) -> Result[UnixListener, NetError] {
+cfg(any(unix, windows)) pub unsafe fn unix_listen(string path) -> Result[UnixListener, NetError] {
     const fd = yashy_unix_listen(path);
     if fd < 0 {
         return Err(net.take_error());
@@ -35,7 +35,7 @@ cfg(unix) pub unsafe fn unix_listen(string path) -> Result[UnixListener, NetErro
 }
 
 /** Accept one connection on a Unix listener. */
-cfg(unix) pub unsafe fn unix_accept(UnixListener listener) -> Result[UnixStream, NetError] {
+cfg(any(unix, windows)) pub unsafe fn unix_accept(UnixListener listener) -> Result[UnixStream, NetError] {
     const fd = yashy_unix_accept(listener.fd);
     if fd < 0 {
         return Err(net.take_error());
@@ -47,7 +47,7 @@ cfg(unix) pub unsafe fn unix_accept(UnixListener listener) -> Result[UnixStream,
 }
 
 /** Connect to a Unix socket path. */
-cfg(unix) pub unsafe fn unix_connect(string path) -> Result[UnixStream, NetError] {
+cfg(any(unix, windows)) pub unsafe fn unix_connect(string path) -> Result[UnixStream, NetError] {
     const fd = yashy_unix_connect(path);
     if fd < 0 {
         return Err(net.take_error());
@@ -59,21 +59,21 @@ cfg(unix) pub unsafe fn unix_connect(string path) -> Result[UnixStream, NetError
 }
 
 /** Send bytes on a connected Unix stream. */
-cfg(unix) pub unsafe fn unix_send(UnixStream peer, string data) -> Result[int, NetError] {
+cfg(any(unix, windows)) pub unsafe fn unix_send(UnixStream peer, string data) -> Result[int, NetError] {
     return net.net_write_fd(peer.fd, data);
 }
 
 /** Receive bytes from a connected Unix stream. */
-cfg(unix) pub unsafe fn unix_recv(UnixStream peer) -> Result[Option[string], NetError] {
+cfg(any(unix, windows)) pub unsafe fn unix_recv(UnixStream peer) -> Result[Option[string], NetError] {
     return net.net_read_fd(peer.fd);
 }
 
 /** Release a stream handle. */
-cfg(unix) pub unsafe fn unix_close(UnixStream peer) {
+cfg(any(unix, windows)) pub unsafe fn unix_close(UnixStream peer) {
     net.net_close_fd(peer.fd);
 }
 
 /** Release a listener handle. */
-cfg(unix) pub unsafe fn unix_close_listener(UnixListener listener) {
+cfg(any(unix, windows)) pub unsafe fn unix_close_listener(UnixListener listener) {
     net.net_close_fd(listener.fd);
 }

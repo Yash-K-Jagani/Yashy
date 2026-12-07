@@ -39,13 +39,24 @@ fn net_package_sockets_udp_dns_and_deadline() {
         String::from_utf8_lossy(&run.stderr)
     );
     let stdout = String::from_utf8_lossy(&run.stdout);
-    let mut expected = vec!["tcp 5", "udp 8", "dns true", "deadline timeout", "cancel cancelled"];
+    let mut expected = vec!["tcp 5", "udp 8", "deadline timeout", "cancel cancelled"];
     if cfg!(unix) {
         expected.push("unix 5");
+    }
+    if cfg!(windows) {
+        expected.push("pipe 5");
     }
     for line in expected {
         assert!(stdout.contains(line), "missing {line} in:\n{stdout}");
     }
+    // The DNS fixture pins at least two resolved addresses (the A and AAAA
+    // records localhost resolves to on a normal dual-stack host).
+    let dns_count: usize = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("dns "))
+        .and_then(|rest| rest.trim().parse().ok())
+        .unwrap_or(0);
+    assert!(dns_count >= 2, "expected at least 2 DNS answers, got:\n{stdout}");
     assert!(
         String::from_utf8_lossy(&run.stderr).contains("yashy: leak report: 0 live allocations"),
         "the net package test leaked"

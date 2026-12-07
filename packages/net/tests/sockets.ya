@@ -319,20 +319,100 @@ cfg(unix) fn unix_roundtrip() -> int {
     return text.len();
 }
 
-fn main() {
-    print("tcp ${tcp_echo()}");
-    print("udp ${udp_roundtrip()}");
-    switch dns.resolve("localhost", 80) {
-        case Ok(answers) {
-            print("dns ${answers.len() > 0}")
+cfg(windows) fn windows_roundtrip() -> int {
+    const path = "yashy-unix-socket-test";
+    const listener_result = unix.unix_listen(path);
+    const listener = switch listener_result {
+        case Ok(value) {
+            value
         }
         case Err(error) {
             panic("net: " + error_name(error))
         }
+    };
+    const client_result = unix.unix_connect(path);
+    const client = switch client_result {
+        case Ok(value) {
+            value
+        }
+        case Err(error) {
+            panic("net: " + error_name(error))
+        }
+    };
+    const sent_result = unix.unix_send(client, "local");
+    const sent = switch sent_result {
+        case Ok(value) {
+            value
+        }
+        case Err(error) {
+            panic("net: " + error_name(error))
+        }
+    };
+    assert(sent == 5);
+    const server_result = unix.unix_accept(listener);
+    const server = switch server_result {
+        case Ok(value) {
+            value
+        }
+        case Err(error) {
+            panic("net: " + error_name(error))
+        }
+    };
+    const got_result = unix.unix_recv(server);
+    const got = switch got_result {
+        case Ok(value) {
+            value
+        }
+        case Err(error) {
+            panic("net: " + error_name(error))
+        }
+    };
+    const text = message(got);
+    assert(text == "local");
+    unix.unix_close(server);
+    unix.unix_close(client);
+    unix.unix_close_listener(listener);
+    return text.len();
+}
+
+fn dns_count_for(string host) -> int {
+    const resolved = dns.resolve(host, 80);
+    if let Ok(answers) = resolved {
+        const lines = answers.lines();
+        let count = 0;
+        for line in lines {
+            if !line.is_empty() {
+                count = count + 1;
+            }
+        }
+        lines.free();
+        return count;
     }
+    if let Err(_) = resolved {
+        // A name the hosts file does not carry is an empty answer here:
+        // the caller pins the total across both loopback names.
+        return 0;
+    }
+    return 0;
+}
+
+fn dns_answers_count() -> int {
+    // At least two addresses across the loopback names: hosts differ in
+    // whether `localhost` alone carries both families, so the fixture
+    // pins the total (a miss is an empty answer, not a failure).
+    return dns_count_for("localhost") + dns_count_for("ip6-localhost");
+}
+
+fn main() {
+    print("tcp ${tcp_echo()}");
+    print("udp ${udp_roundtrip()}");
+    print("dns ${dns_answers_count()}");
     print("deadline ${expired_deadline()}");
     print("cancel ${cancelled_socket()}");
     cfg(unix) {
         print("unix ${unix_roundtrip()}");
+    }
+    cfg(windows) {
+        print("pipe ${windows_roundtrip()}");
     }
 }

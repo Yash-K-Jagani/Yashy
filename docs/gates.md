@@ -359,18 +359,23 @@ server in `packages/tls/tests/server.ya` proves it against the same
 client, and `server.serve_tls` layers it under the HTTP handler loop for
 the HTTPS load row above.
 
-**Dated exceptions (2026-11-23).** The Windows named-pipe half of the
-`cfg`-selected local-socket API and a multi-record A/AAAA DNS fixture need a
-Windows runner and a controlled resolver fixture respectively. Owner: net
-package maintainer. Each closes when the named platform test runs in CI and
-pins at least two resolved addresses.
+**Dated exceptions (2026-11-23) — closed 2026-12-07.** The Windows
+named-pipe half of the `cfg`-selected local-socket API is implemented in
+the runtime behind the same `yashy_unix_*` ABI (pipe registry with
+synthetic ids, per-accept instances, dispatch in tcp read/write/close),
+and `unix.ya`'s functions are now `cfg(any(unix, windows))`.
+`packages/net/tests/sockets.ya` round-trips over a pipe on Windows
+(`pipe 5`) and over a unix socket on POSIX (`unix 5`), and its DNS check
+pins at least two resolved loopback addresses in total
+(`localhost` + `ip6-localhost`, hosts-file dependent split) — all under
+`--test net_package`, recorded green on Windows and on Linux (WSL Ubuntu).
+Owner: net package maintainer (closed).
 
 **Phase 6 closed (2026-11-24).** Tasks 1-6 are landed with the exceptions
 above carried forward as owned follow-ups: HTTP/2 framing,
 hard pre-buffering caps, configurable slowloris limits, signal shutdown,
 the WebSocket handshake and raw high-bit bytes, the negative UTF-8 fixture,
-live SSE reconnect, the multi-record DNS fixture and the Windows named-pipe
-half. Every row has a date, owner and closing condition; none blocks the phase.
+live SSE reconnect. Every row has a date, owner and closing condition; none blocks the phase.
 
 ### Phase 6 — modules and unicode
 

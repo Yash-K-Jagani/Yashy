@@ -342,6 +342,106 @@ int64_t yashy_net_set_deadline(int64_t fd, int64_t at_ms) {
     return -1;
 }
 
+#if defined(_WIN32)
+/* ---- Named pipes (the Windows half of the local-socket API) ----------------
+ *
+ * A pipe handle is not a SOCKET, so the tcp read/write/close entry points
+ * dispatch through this registry first. Ids are synthetic (bit 60 set) so
+ * they can never collide with a socket value, which the runtime returns
+ * raw. A listener entry holds the *next* unconnected instance; each
+ * accept registers the connected instance as a stream and creates the
+ * next instance under the same name. */
+#define YASHY_PIPE_MAX 128
+typedef struct {
+    int64_t id;
+    HANDLE handle;
+    char name[256];
+    int is_listener;
+} yashy_pipe_entry;
+
+static yashy_pipe_entry yashy_pipes[YASHY_PIPE_MAX];
+static SRWLOCK yashy_pipes_lock = SRWLOCK_INIT;
+static int64_t yashy_pipe_next_id = 1;
+
+static int64_t yashy_pipe_register(HANDLE handle, const char *name, int is_listener) {
+    AcquireSRWLockExclusive(&yashy_pipes_lock);
+    for (int i = 0; i < YASHY_PIPE_MAX; i++) {
+        if (yashy_pipes[i].handle == NULL) {
+            yashy_pipes[i].id = ((int64_t)1 << 60) + yashy_pipe_next_id++;
+            yashy_pipes[i].handle = handle;
+            yashy_pipes[i].is_listener = is_listener;
+            snprintf(yashy_pipes[i].name, sizeof yashy_pipes[i].name, "%s", name);
+            int64_t id = yashy_pipes[i].id;
+            ReleaseSRWLockExclusive(&yashy_pipes_lock);
+            return id;
+        }
+    }
+    ReleaseSRWLockExclusive(&yashy_pipes_lock);
+    return -1;
+}
+
+static int yashy_pipe_find(int64_t id, yashy_pipe_entry *out) {
+    AcquireSRWLockExclusive(&yashy_pipes_lock);
+    for (int i = 0; i < YASHY_PIPE_MAX; i++) {
+        if (yashy_pipes[i].handle != NULL && yashy_pipes[i].id == id) {
+            *out = yashy_pipes[i];
+            ReleaseSRWLockExclusive(&yashy_pipes_lock);
+            return 1;
+        }
+    }
+    ReleaseSRWLockExclusive(&yashy_pipes_lock);
+    return 0;
+}
+
+static HANDLE yashy_pipe_handle_for(int64_t id) {
+    yashy_pipe_entry entry;
+    if (!yashy_pipe_find(id, &entry)) return NULL;
+    return entry.handle;
+}
+
+static void yashy_pipe_set_handle(int64_t id, HANDLE handle) {
+    AcquireSRWLockExclusive(&yashy_pipes_lock);
+    for (int i = 0; i < YASHY_PIPE_MAX; i++) {
+        if (yashy_pipes[i].handle != NULL && yashy_pipes[i].id == id) {
+            yashy_pipes[i].handle = handle;
+            break;
+        }
+    }
+    ReleaseSRWLockExclusive(&yashy_pipes_lock);
+}
+
+static HANDLE yashy_pipe_remove(int64_t id) {
+    AcquireSRWLockExclusive(&yashy_pipes_lock);
+    for (int i = 0; i < YASHY_PIPE_MAX; i++) {
+        if (yashy_pipes[i].handle != NULL && yashy_pipes[i].id == id) {
+            HANDLE handle = yashy_pipes[i].handle;
+            yashy_pipes[i].id = 0;
+            yashy_pipes[i].handle = NULL;
+            yashy_pipes[i].name[0] = '\0';
+            yashy_pipes[i].is_listener = 0;
+            ReleaseSRWLockExclusive(&yashy_pipes_lock);
+            return handle;
+        }
+    }
+    ReleaseSRWLockExclusive(&yashy_pipes_lock);
+    return NULL;
+}
+
+static int yashy_pipe_full_name(const char *path, char *out, size_t outsz) {
+    if (path == NULL || path[0] == '\0' || strchr(path, '\\') != NULL || strchr(path, '/') != NULL) {
+        return -1;
+    }
+    int n = snprintf(out, outsz, "\\\\.\\pipe\\%s", path);
+    return (n >= 0 && (size_t)n < outsz) ? 0 : -1;
+}
+
+static HANDLE yashy_pipe_create_instance(const char *full_name) {
+    return CreateNamedPipeA(full_name, PIPE_ACCESS_DUPLEX,
+                            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                            PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, NULL);
+}
+#endif
+
 int64_t yashy_tcp_read(int64_t fd, uint8_t *buf, int64_t len) {
     yashy_net_socket socket = yashy_socket_from_i64(fd);
     int cause = yashy_net_fd_cause(fd);
@@ -349,6 +449,31 @@ int64_t yashy_tcp_read(int64_t fd, uint8_t *buf, int64_t len) {
         yashy_net_error = cause;
         return -1;
     }
+#if defined(_WIN32)
+    {
+        HANDLE pipe = yashy_pipe_handle_for(fd);
+        if (pipe != NULL) {
+            if (len < 0 || len > INT_MAX || (len > 0 && buf == NULL)) {
+                yashy_net_error = 7;
+                return -1;
+            }
+            if (len == 0) return 0;
+            if (yashy_net_expired(fd)) return -1;
+            DWORD got = 0;
+            if (ReadFile(pipe, buf, (DWORD)len, &got, NULL)) {
+                yashy_net_error = 0;
+                return (int64_t)got;
+            }
+            DWORD err = GetLastError();
+            if (err == ERROR_BROKEN_PIPE || err == ERROR_PIPE_NOT_CONNECTED) {
+                yashy_net_error = 0;
+                return 0;
+            }
+            yashy_net_error = 7;
+            return -1;
+        }
+    }
+#endif
     if (socket == yashy_invalid_socket() || len < 0 || len > INT_MAX ||
         (len > 0 && buf == NULL)) {
         yashy_net_error = 7;
@@ -429,6 +554,31 @@ int64_t yashy_tcp_write(int64_t fd, const uint8_t *buf, int64_t len) {
         yashy_net_error = cause;
         return -1;
     }
+#if defined(_WIN32)
+    {
+        HANDLE pipe = yashy_pipe_handle_for(fd);
+        if (pipe != NULL) {
+            if (len < 0 || len > INT_MAX || (len > 0 && buf == NULL)) {
+                yashy_net_error = 7;
+                return -1;
+            }
+            if (yashy_net_expired(fd)) return -1;
+            while (offset < len) {
+                DWORD want = (DWORD)(len - offset);
+                DWORD wrote = 0;
+                if (WriteFile(pipe, buf + offset, want, &wrote, NULL) && wrote > 0) {
+                    offset += (int64_t)wrote;
+                    continue;
+                }
+                DWORD err = GetLastError();
+                yashy_net_error = err == ERROR_BROKEN_PIPE ? 2 : 7;
+                return -1;
+            }
+            yashy_net_error = 0;
+            return offset;
+        }
+    }
+#endif
     if (socket == yashy_invalid_socket() || len < 0 || len > INT_MAX ||
         (len > 0 && buf == NULL)) {
         yashy_net_error = 7;
@@ -467,12 +617,32 @@ int64_t yashy_tcp_write(int64_t fd, const uint8_t *buf, int64_t len) {
 }
 
 void yashy_tcp_close(int64_t fd) {
+#if defined(_WIN32)
+    {
+        HANDLE pipe = yashy_pipe_remove(fd);
+        if (pipe != NULL) {
+            yashy_net_note_fd(fd, 8); /* Closed */
+            CloseHandle(pipe);
+            return;
+        }
+    }
+#endif
     yashy_net_socket socket = yashy_socket_from_i64(fd);
     yashy_net_note_fd(fd, 8); /* Closed */
     yashy_close_socket(socket);
 }
 
 void yashy_tcp_cancel(int64_t fd) {
+#if defined(_WIN32)
+    {
+        HANDLE pipe = yashy_pipe_remove(fd);
+        if (pipe != NULL) {
+            yashy_net_note_fd(fd, 4); /* Cancelled */
+            CloseHandle(pipe);
+            return;
+        }
+    }
+#endif
     yashy_net_socket socket = yashy_socket_from_i64(fd);
     yashy_net_note_fd(fd, 4); /* Cancelled */
     yashy_close_socket(socket);
@@ -550,9 +720,77 @@ int64_t yashy_unix_connect(const char *path) {
     return (int64_t)handle;
 }
 #else
-int64_t yashy_unix_listen(const char *path) { (void)path; yashy_net_error = 7; return -1; }
-int64_t yashy_unix_accept(int64_t listener) { (void)listener; yashy_net_error = 7; return -1; }
-int64_t yashy_unix_connect(const char *path) { (void)path; yashy_net_error = 7; return -1; }
+int64_t yashy_unix_listen(const char *path) {
+    char full_name[256];
+    if (yashy_pipe_full_name(path, full_name, sizeof full_name) != 0) {
+        yashy_net_error = 7;
+        return -1;
+    }
+    HANDLE handle = yashy_pipe_create_instance(full_name);
+    if (handle == INVALID_HANDLE_VALUE) {
+        yashy_net_note_last_error();
+        return -1;
+    }
+    int64_t id = yashy_pipe_register(handle, full_name, 1);
+    if (id < 0) {
+        CloseHandle(handle);
+        yashy_net_error = 7;
+        return -1;
+    }
+    yashy_net_error = 0;
+    return id;
+}
+
+int64_t yashy_unix_accept(int64_t listener) {
+    yashy_pipe_entry entry;
+    if (!yashy_pipe_find(listener, &entry) || !entry.is_listener) {
+        yashy_net_error = 7;
+        return -1;
+    }
+    BOOL connected = ConnectNamedPipe(entry.handle, NULL);
+    if (!connected && GetLastError() != ERROR_PIPE_CONNECTED) {
+        yashy_net_note_last_error();
+        return -1;
+    }
+    int64_t stream_id = yashy_pipe_register(entry.handle, entry.name, 0);
+    if (stream_id < 0) return -1;
+    /* Arm the next instance under the same name for the next accept. */
+    HANDLE next = yashy_pipe_create_instance(entry.name);
+    if (next != INVALID_HANDLE_VALUE) {
+        yashy_pipe_set_handle(listener, next);
+    }
+    yashy_net_error = 0;
+    return stream_id;
+}
+
+int64_t yashy_unix_connect(const char *path) {
+    char full_name[256];
+    if (yashy_pipe_full_name(path, full_name, sizeof full_name) != 0) {
+        yashy_net_error = 7;
+        return -1;
+    }
+    for (int attempt = 0; attempt < 50; attempt++) {
+        HANDLE handle = CreateFileA(full_name, GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                                    OPEN_EXISTING, 0, NULL);
+        if (handle != INVALID_HANDLE_VALUE) {
+            int64_t id = yashy_pipe_register(handle, full_name, 0);
+            if (id < 0) {
+                CloseHandle(handle);
+                yashy_net_error = 7;
+                return -1;
+            }
+            yashy_net_error = 0;
+            return id;
+        }
+        if (GetLastError() != ERROR_PIPE_BUSY) {
+            yashy_net_note_last_error();
+            return -1;
+        }
+        WaitNamedPipeA(full_name, 200);
+    }
+    yashy_net_error = 7;
+    return -1;
+}
 #endif
 
 /* ---- UDP ---------------------------------------------------------------- */
@@ -727,6 +965,9 @@ yashy_str *yashy_dns_resolve(const char *host, int64_t port) {
 }
 
 int64_t yashy_tcp_set_timeout(int64_t fd, int64_t millis) {
+#if defined(_WIN32)
+    if (yashy_pipe_handle_for(fd) != NULL) return 0; /* pipes have no sockopt timeout */
+#endif
     yashy_net_socket socket = yashy_socket_from_i64(fd);
     if (socket == yashy_invalid_socket() || millis < 0 || millis > INT_MAX) {
         return -1;
