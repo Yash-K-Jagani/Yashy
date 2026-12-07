@@ -1,0 +1,150 @@
+// One-shot SMTP STARTTLS fixture server for the mail tests.
+//
+// Usage: smtp_server <port> <cert.pem> <key.pem>
+//
+// Speaks just enough SMTP: greeting, EHLO advertising STARTTLS, upgrade
+// via `tls.tls_accept_fd`, then one MAIL/RCPT/DATA transaction and QUIT.
+// Announces readiness on stderr (flushed per line; stdout would sit in the
+// pipe buffer while the harness waits).
+
+import net;
+import tls;
+
+fn read_line_socket(Socket peer) -> string {
+    let buffer = "";
+    while true {
+        if buffer.contains("\r\n") {
+            return buffer;
+        }
+        const chunk = net.net_read(peer);
+        if let Ok(message) = chunk {
+            if let Some(text) = message {
+                buffer = buffer + text;
+            } else {
+                return buffer;
+            }
+        } else {
+            return buffer;
+        }
+    }
+    return buffer;
+}
+
+fn read_line_tls(tls.Tls peer) -> string {
+    let buffer = "";
+    while true {
+        if buffer.contains("\r\n") {
+            return buffer;
+        }
+        const chunk = tls.tls_read(peer);
+        if let Ok(message) = chunk {
+            if let Some(text) = message {
+                buffer = buffer + text;
+            } else {
+                return buffer;
+            }
+        } else {
+            return buffer;
+        }
+    }
+    return buffer;
+}
+
+fn read_data_tls(tls.Tls peer) -> string {
+    let buffer = "";
+    while true {
+        if buffer.contains("\r\n.\r\n") {
+            return buffer;
+        }
+        const chunk = tls.tls_read(peer);
+        if let Ok(message) = chunk {
+            if let Some(text) = message {
+                buffer = buffer + text;
+            } else {
+                return buffer;
+            }
+        } else {
+            return buffer;
+        }
+    }
+    return buffer;
+}
+
+fn main() {
+    const arguments = args();
+    const port_text = switch arguments[0] {
+        case Some(value) {
+            value
+        }
+        case None {
+            ""
+        }
+    };
+    const cert_file = switch arguments[1] {
+        case Some(value) {
+            value
+        }
+        case None {
+            ""
+        }
+    };
+    const key_file = switch arguments[2] {
+        case Some(value) {
+            value
+        }
+        case None {
+            ""
+        }
+    };
+    defer {
+        arguments.free();
+    }
+    let int port = 0;
+    if let Some(value) = port_text.parse_i64() {
+        port = value;
+    }
+    const listening = net.net_listen("127.0.0.1", port);
+    if let Ok(listener) = listening {
+        eprint("ready");
+        const accepted = net.net_accept(listener);
+        if let Ok(socket) = accepted {
+            net.net_set_timeout(socket, 10000);
+            net.net_write(socket, "220 fixture ESMTP ready\r\n");
+            read_line_socket(socket);
+            net.net_write(socket, "250-fixture greets\r\n250-STARTTLS\r\n250 OK\r\n");
+            read_line_socket(socket);
+            net.net_write(socket, "220 Ready to start TLS\r\n");
+            const config = tls.AcceptConfig {
+                cert_file: cert_file,
+                key_file: key_file,
+                alpn: []string { "smtp" },
+            };
+            const secured = tls.tls_accept_fd(net.net_fd(socket), config);
+            if let Ok(peer) = secured {
+                read_line_tls(peer);
+                tls.tls_write(peer, "250 OK\r\n");
+                read_line_tls(peer);
+                tls.tls_write(peer, "250 OK\r\n");
+                read_line_tls(peer);
+                tls.tls_write(peer, "250 OK\r\n");
+                read_line_tls(peer);
+                tls.tls_write(peer, "354 End data with <CR><LF>.<CR><LF>\r\n");
+                read_data_tls(peer);
+                tls.tls_write(peer, "250 OK queued\r\n");
+                read_line_tls(peer);
+                tls.tls_write(peer, "221 Bye\r\n");
+                tls.tls_close(peer);
+                print("smtp-ok");
+            } else {
+                if let Err(error) = secured {
+                    eprint("tls accept failed: ${tls.tls_describe(error)}");
+                }
+            }
+        } else {
+            eprint("accept failed");
+        }
+        net.net_close_listener(listener);
+    } else {
+        eprint("listen failed");
+    }
+}

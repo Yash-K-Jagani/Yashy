@@ -749,13 +749,16 @@ claimed green here.
   constructor over the Redis client; `packages/session/tests/redis_session.ya`
   and `crates/yashy-driver/tests/redis_session.rs` exercise put/get/remove
   against the local RESP fixture with zero live allocations.
-- **SMTP STARTTLS against a local fixture** — owner: compiler/core. The mail
-  package builds a MIME message and requires an explicit relay
-  (`packages/mail/src/message.ya`); no default `localhost:25` send exists.
-  There is no TLS client in the pinned packages, so delivery over STARTTLS is
-  untested. Message building, templated subject/body and one-shot scheduling
-  are covered by `packages/mail/tests/compose.ya`. Closes when a fixture test
-  sends a message over STARTTLS.
+- **SMTP STARTTLS against a local fixture** — **closed 2026-12-07.**
+  `packages/mail/src/smtp.ya` delivers through a STARTTLS relay
+  (`send_starttls`: greeting, EHLO, upgrade via `tls.tls_connect_fd`,
+  MAIL/RCPT/DATA inside TLS; no plaintext path — a relay not requesting
+  STARTTLS is refused). `--test mail_smtp` runs it against a Yashy
+  fixture server (`packages/mail/tests/smtp_server.ya`) with the TLS
+  fixtures' certificate: verified delivery answers `sent 250`, a
+  self-signed CA is refused as a TLS error, both under a zero leak
+  report. Message building, templated subject/body and one-shot scheduling
+  are covered by `packages/mail/tests/compose.ya`.
 - **Graceful shutdown and in-flight drain in the service skeleton** —
   **closed 2026-11-26.** `packages/http/src/signal.ya` bridges SIGINT/SIGTERM
   into a pollable flag through `packages/http/native/shutdown_shim.c`;

@@ -28,6 +28,7 @@ extern "C" link "../native/yashy_tls_shim.c" {
 
 extern "C" link "../native/mbedtls/library/*.c" {
     unsafe fn yashy_tls_accept_fd(int fd, * const u8 cert_file, * const u8 key_file, * const u8 alpn_csv) -> int;
+    unsafe fn yashy_tls_connect_fd(int fd, * const u8 host, * const u8 ca_file, * const u8 crl_file, * const u8 alpn_csv) -> int;
     unsafe fn yashy_tls_read(int handle) -> string;
     unsafe fn yashy_tls_write(int handle, * const u8 buf, int len) -> int;
     unsafe fn yashy_tls_alpn(int handle) -> string;
@@ -134,6 +135,27 @@ pub unsafe fn tls_connect(string host, int port, TlsConfig config) -> Result[Tls
     const handle = yashy_tls_connect(
         host,
         port,
+        config.ca_file,
+        config.crl_file,
+        string.join_list(config.alpn, ","),
+    );
+    if handle == 0 {
+        return Err(tls_last_error());
+    }
+    return Ok(Tls {
+        handle: handle
+    }
+    );
+}
+
+/// Upgrade an already-connected socket to a client TLS session (STARTTLS).
+/// Verification is identical to `tls_connect`. Ownership transfers: the
+/// descriptor belongs to the returned `Tls`, a failed hand-shake closes
+/// it, and `tls_close` closes it after success.
+pub unsafe fn tls_connect_fd(int fd, string host, TlsConfig config) -> Result[Tls, TlsError] {
+    const handle = yashy_tls_connect_fd(
+        fd,
+        host,
         config.ca_file,
         config.crl_file,
         string.join_list(config.alpn, ","),

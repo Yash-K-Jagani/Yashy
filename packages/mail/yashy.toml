@@ -1,0 +1,11 @@
+[package]
+name = "mail"
+version = "1.0.0"
+license = "MIT"
+description = "Email message building and SMTP STARTTLS delivery"
+
+[dependencies.net]
+path = "../net"
+
+[dependencies.tls]
+path = "../tls"

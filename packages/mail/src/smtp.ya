@@ -1,0 +1,162 @@
+// SMTP delivery over STARTTLS (phase 8).
+//
+// `send_starttls` speaks just enough SMTP to deliver one already-built
+// message: greeting, EHLO, STARTTLS upgrade, a second EHLO inside TLS,
+// MAIL/RCPT/DATA, QUIT. There is deliberately no plaintext path: a relay
+// built with `starttls = false` is refused, so delivery is never silently
+// downgraded. Verification is the TLS package's: the server certificate
+// must chain to `ca_file` and name the relay host.
+
+import message;
+import net;
+import tls;
+
+/// Why a send failed: the socket, the TLS session, or the server's reply.
+pub enum SendError {
+    Io,
+    Tls(tls.TlsError),
+    Rejected(string),
+}
+
+/// Render a send failure as a stable sentence.
+pub fn describe_send_error(SendError error) -> string {
+    return switch error {
+        case Io {
+            "socket failure"
+        }
+        case Tls(inner) {
+            "tls: " + tls.tls_describe(inner)
+        }
+        case Rejected(reason) {
+            "rejected: " + reason
+        }
+    };
+}
+
+fn reply_complete(string buffer, string code) -> bool {
+    return buffer.starts_with(code + " ") || buffer.contains("\r\n" + code + " ");
+}
+
+fn read_reply_socket(Socket peer, string code) -> Result[string, SendError] {
+    let buffer = "";
+    while true {
+        if reply_complete(buffer, code) {
+            return Ok(buffer);
+        }
+        const chunk = net.net_read(peer);
+        if let Ok(message) = chunk {
+            if let Some(text) = message {
+                buffer = buffer + text;
+            } else {
+                return Err(SendError.Io);
+            }
+        } else {
+            return Err(SendError.Io);
+        }
+    }
+    return Err(SendError.Io);
+}
+
+fn read_reply_tls(tls.Tls peer, string code) -> Result[string, SendError] {
+    let buffer = "";
+    while true {
+        if reply_complete(buffer, code) {
+            return Ok(buffer);
+        }
+        const chunk = tls.tls_read(peer);
+        if let Ok(message) = chunk {
+            if let Some(text) = message {
+                buffer = buffer + text;
+            } else {
+                return Err(SendError.Io);
+            }
+        } else {
+            if let Err(error) = chunk {
+                return Err(SendError.Tls(error));
+            }
+            return Err(SendError.Io);
+        }
+    }
+    return Err(SendError.Io);
+}
+
+fn write_socket(Socket peer, string text) -> Result[int, SendError] {
+    const sent = net.net_write(peer, text);
+    if let Ok(count) = sent {
+        return Ok(count);
+    }
+    return Err(SendError.Io);
+}
+
+fn write_tls(tls.Tls peer, string text) -> Result[int, SendError] {
+    const sent = tls.tls_write(peer, text);
+    if let Ok(count) = sent {
+        return Ok(count);
+    }
+    if let Err(error) = sent {
+        return Err(SendError.Tls(error));
+    }
+    return Err(SendError.Io);
+}
+
+/// Deliver `text` (a message built by `message.build`) to `to` through a
+/// STARTTLS relay. Answers the server's final `250` code on success.
+pub unsafe fn send_starttls(
+    message.Relay relay,
+    string from,
+    string to,
+    string text,
+    string ca_file,
+) -> Result[int, SendError] {
+    if !relay.starttls {
+        return Err(SendError.Rejected("relay does not request STARTTLS"));
+    }
+    if !from.contains("@") || !to.contains("@") {
+        return Err(SendError.Rejected("envelope address needs an @"));
+    }
+    const opened = net.net_connect(relay.host, relay.port);
+    if let Ok(socket) = opened {
+        net.net_set_timeout(socket, 10000);
+        read_reply_socket(socket, "220")?;
+        write_socket(socket, "EHLO localhost\r\n")?;
+        const features = read_reply_socket(socket, "250")?;
+        if !features.contains("STARTTLS") {
+            net.net_close(socket);
+            return Err(SendError.Rejected("server does not advertise STARTTLS"));
+        }
+        write_socket(socket, "STARTTLS\r\n")?;
+        read_reply_socket(socket, "220")?;
+        const tls_config = tls.TlsConfig {
+            ca_file: ca_file,
+            crl_file: "",
+            alpn: []string { "smtp" },
+        };
+        const secured = tls.tls_connect_fd(net.net_fd(socket), relay.host, tls_config);
+        if let Ok(peer) = secured {
+            // The descriptor is the TLS session's now; never close `socket`.
+            write_tls(peer, "EHLO localhost\r\n")?;
+            read_reply_tls(peer, "250")?;
+            write_tls(peer, "MAIL FROM:<" + from + ">\r\n")?;
+            read_reply_tls(peer, "250")?;
+            write_tls(peer, "RCPT TO:<" + to + ">\r\n")?;
+            read_reply_tls(peer, "250")?;
+            write_tls(peer, "DATA\r\n")?;
+            read_reply_tls(peer, "354")?;
+            let body = text.replace("\r\n", "\n");
+            body = body.replace("\n", "\r\n");
+            if !body.ends_with("\r\n") {
+                body = body + "\r\n";
+            }
+            write_tls(peer, body + ".\r\n")?;
+            read_reply_tls(peer, "250")?;
+            write_tls(peer, "QUIT\r\n");
+            tls.tls_close(peer);
+            return Ok(250);
+        }
+        if let Err(error) = secured {
+            return Err(SendError.Tls(error));
+        }
+        return Err(SendError.Io);
+    }
+    return Err(SendError.Io);
+}

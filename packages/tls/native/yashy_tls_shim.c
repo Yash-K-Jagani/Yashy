@@ -138,13 +138,17 @@ static int yashy_tls_split_alpn(yashy_tls_handle *handle, const char *csv) {
     return 0;
 }
 
-/** Connect and hand-shake. Returns an opaque handle, or 0 with
- * `yashy_tls_last_error()` set. `crl_file` may be "" (or NULL); `alpn_csv`
- * may be "" for no ALPN offer. */
-long long yashy_tls_connect(const char *host, long long port, const char *ca_file,
-                            const char *crl_file, const char *alpn_csv) {
+/** Client hand-shake core shared by `yashy_tls_connect` (which dials) and
+ * `yashy_tls_connect_fd` (which upgrades an already-connected socket, for
+ * STARTTLS). `fd_value < 0` means dial `host:port`; otherwise the descriptor
+ * is taken over (a failure closes it, `yashy_tls_close` closes it after a
+ * successful hand-shake). */
+static long long yashy_tls_connect_internal(long long fd_value, const char *host,
+                                            long long port, const char *ca_file,
+                                            const char *crl_file, const char *alpn_csv) {
     yashy_tls_error_code = TLS_OK;
-    if (host == NULL || host[0] == '\0' || ca_file == NULL || ca_file[0] == '\0' || port <= 0) {
+    if (host == NULL || host[0] == '\0' || ca_file == NULL || ca_file[0] == '\0' ||
+        (fd_value < 0 && port <= 0)) {
         yashy_tls_error_code = TLS_OTHER;
         return 0;
     }
@@ -162,6 +166,9 @@ long long yashy_tls_connect(const char *host, long long port, const char *ca_fil
     mbedtls_x509_crl_init(&handle->crl);
     mbedtls_x509_crt_init(&handle->cert);
     mbedtls_pk_init(&handle->pk);
+    if (fd_value >= 0) {
+        handle->fd.fd = (int)fd_value;
+    }
 
     int ret = mbedtls_ctr_drbg_seed(&handle->ctr, mbedtls_entropy_func, &handle->entropy, NULL, 0);
     if (ret != 0) {
@@ -201,12 +208,14 @@ long long yashy_tls_connect(const char *host, long long port, const char *ca_fil
         mbedtls_ssl_conf_alpn_protocols(&handle->conf, handle->alpn_list);
     }
 
-    char port_text[16];
-    snprintf(port_text, sizeof port_text, "%lld", port);
-    ret = mbedtls_net_connect(&handle->fd, host, port_text, MBEDTLS_NET_PROTO_TCP);
-    if (ret != 0) {
-        yashy_tls_error_code = TLS_IO;
-        goto fail;
+    if (fd_value < 0) {
+        char port_text[16];
+        snprintf(port_text, sizeof port_text, "%lld", port);
+        ret = mbedtls_net_connect(&handle->fd, host, port_text, MBEDTLS_NET_PROTO_TCP);
+        if (ret != 0) {
+            yashy_tls_error_code = TLS_IO;
+            goto fail;
+        }
     }
 
     ret = mbedtls_ssl_setup(&handle->ssl, &handle->conf);
@@ -233,6 +242,26 @@ long long yashy_tls_connect(const char *host, long long port, const char *ca_fil
 fail:
     yashy_tls_destroy(handle);
     return 0;
+}
+
+/** Connect and hand-shake. Returns an opaque handle, or 0 with
+ * `yashy_tls_last_error()` set. `crl_file` may be "" (or NULL); `alpn_csv`
+ * may be "" for no ALPN offer. */
+long long yashy_tls_connect(const char *host, long long port, const char *ca_file,
+                            const char *crl_file, const char *alpn_csv) {
+    return yashy_tls_connect_internal(-1, host, port, ca_file, crl_file, alpn_csv);
+}
+
+/** Hand-shake as a client on an already-connected socket (STARTTLS).
+ * Ownership transfers exactly as in `yashy_tls_accept_fd`. Verification is
+ * the same as `yashy_tls_connect`: chain to `ca_file`, hostname `host`. */
+long long yashy_tls_connect_fd(long long fd_value, const char *host, const char *ca_file,
+                               const char *crl_file, const char *alpn_csv) {
+    if (fd_value < 0) {
+        yashy_tls_error_code = TLS_OTHER;
+        return 0;
+    }
+    return yashy_tls_connect_internal(fd_value, host, 0, ca_file, crl_file, alpn_csv);
 }
 
 /** Hand-shake a server-side TLS session on an already-accepted socket.

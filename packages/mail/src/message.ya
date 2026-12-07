@@ -1,9 +1,9 @@
 // Email messages and an explicit relay capability.
 //
 // There is no default relay and no implicit `localhost:25` send: constructing
-// a `Relay` is the only way to name one. STARTTLS delivery against a local
-// fixture is carried forward (no TLS client exists in this checkout's pinned
-// packages); the message side is complete and testable on its own.
+// a `Relay` is the only way to name one. Delivery lives in `smtp.ya`
+// (`send_starttls`, over the `tls` package); this module is the message
+// side and is testable on its own.
 
 /// An explicit SMTP relay. A production build must name one; a test build may
 /// name only a local fixture.

@@ -1,0 +1,54 @@
+// One-shot STARTTLS send client for the mail tests.
+//
+// Usage: smtp_send <port>   (CA path in SMTP_CA)
+
+import message;
+import smtp;
+
+fn main() {
+    const arguments = args();
+    const port_text = switch arguments[0] {
+        case Some(value) {
+            value
+        }
+        case None {
+            "0"
+        }
+    };
+    defer {
+        arguments.free();
+    }
+    let int port = 0;
+    if let Some(value) = port_text.parse_i64() {
+        port = value;
+    }
+    const ca_file = switch getenv("SMTP_CA") {
+        case Some(value) {
+            value
+        }
+        case None {
+            ""
+        }
+    };
+    const built = message.build("a@example.com", "b@example.com", "Hello", "body text", "");
+    if let Some(text) = built {
+        const relayed = message.relay("localhost", port, true);
+        if let Some(relay) = relayed {
+            const sent = smtp.send_starttls(relay, "a@example.com", "b@example.com", text, ca_file);
+            if let Ok(code) = sent {
+                print("sent ${code}");
+            } else {
+                if let Err(error) = sent {
+                    print("send error ${smtp.describe_send_error(error)}");
+                }
+                exit(1);
+            }
+        } else {
+            print("send error bad relay");
+            exit(1);
+        }
+    } else {
+        print("send error bad message");
+        exit(1);
+    }
+}
