@@ -1,0 +1,56 @@
+// One HTTP/2 request over a verified TLS connection, for the h2 harness.
+//
+// Usage: http2_client <port>   (CA path in HTTP2_CA)
+
+import h2;
+import tls;
+
+fn main() {
+    const arguments = args();
+    const port_text = switch arguments[0] {
+        case Some(value) {
+            value
+        }
+        case None {
+            "0"
+        }
+    };
+    defer {
+        arguments.free();
+    }
+    let int port = 0;
+    if let Some(value) = port_text.parse_i64() {
+        port = value;
+    }
+    const ca_file = switch getenv("HTTP2_CA") {
+        case Some(value) {
+            value
+        }
+        case None {
+            ""
+        }
+    };
+    const config = tls.TlsConfig {
+        ca_file: ca_file,
+        crl_file: "",
+        alpn: []string { "h2", "http/1.1" },
+    };
+    const opened = tls.tls_connect("localhost", port, config);
+    if let Ok(peer) = opened {
+        print("negotiated ${tls.tls_negotiated(peer)}");
+        const answered = h2.request(peer, "GET", "/size/5", "localhost", "");
+        if let Ok(response) = answered {
+            print("h2 ${response.status} ${response.body}");
+        } else {
+            print("h2 error");
+            tls.tls_close(peer);
+            exit(1);
+        }
+        tls.tls_close(peer);
+    } else {
+        if let Err(error) = opened {
+            print("connect error ${tls.tls_describe(error)}");
+        }
+        exit(1);
+    }
+}

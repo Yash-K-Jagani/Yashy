@@ -276,14 +276,22 @@ the pending guard is the sum of the two allowances plus slack. The
 plain spellings keep the historical defaults (1 MiB headers, 10 MiB
 body); `limits.check` remains the guard for hand-rolled readers.
 
-**Dated exception (2026-11-24): HTTP/2 framing.** ALPN selection closed
-2026-12-07 with TLS above: `tls.tls_connect` offers the configured protocol
-list, `tls.tls_negotiated` reports the peer's choice, and the fixture server
-selects `h2` (`--test tls`). What remains is the HTTP/2 wire itself —
-frames and HPACK behind the same request/response types. Owner:
-TLS/runtime maintainer with the HTTP package maintainer. Closes when an
-HTTP/2 request/response runs end to end over the ALPN-selected connection
-with the types unchanged.
+**Dated exception (2026-11-24): HTTP/2 framing — closed 2026-12-07.** ALPN
+selection landed with TLS above: `tls.tls_connect` offers the configured
+protocol list, `tls.tls_negotiated` reports the peer's choice, and the
+fixture server selects `h2` (`--test tls`). The wire itself now ships in
+`packages/http/src/h2.ya`: frame encode/parse, HPACK encode and decode
+(indexed fields, literal with/without indexing, dynamic-table updates and
+eviction), a client `request` and a server loop behind
+`serve_tls` when `h2` negotiates — all behind the unchanged
+`http.Request`/`http.Response` types. `--test http2` runs the end-to-end
+shape over the ALPN-selected connection (negotiated `h2`, request/response
+round trip, zero leak report), and `--test https_load`/`http_framework`
+stay green on the HTTP/1.1 legs. Named limits, not hidden ones:
+Huffman-coded header strings are refused (`H2Error.Unsupported`) rather
+than misdecoded — encoders here never emit Huffman — and flow-control
+windows beyond the default are not tracked (bodies are buffered values
+under the server/client caps).
 
 **Dated exceptions (2026-11-24): server framework.** The framework ships path,
 query and JSON extractors plus middleware combinators and a zero-leak harness
@@ -372,7 +380,7 @@ pins at least two resolved loopback addresses in total
 Owner: net package maintainer (closed).
 
 **Phase 6 closed (2026-11-24).** Tasks 1-6 are landed with the exceptions
-above carried forward as owned follow-ups: HTTP/2 framing,
+above carried forward as owned follow-ups:
 hard pre-buffering caps, configurable slowloris limits, signal shutdown,
 the WebSocket handshake and raw high-bit bytes, the negative UTF-8 fixture,
 live SSE reconnect. Every row has a date, owner and closing condition; none blocks the phase.

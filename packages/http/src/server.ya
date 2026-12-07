@@ -19,6 +19,8 @@
 // `serve_tls`/`serve_tls_with` terminate TLS on each accepted socket
 // first; the request loop and its bounds are the same.
 
+import h2;
+
 import http;
 
 import net;
@@ -402,6 +404,234 @@ unsafe fn connection(
     serve_connection(Peer.Plain(peer), handler, config, 1000);
 }
 
+fn pseudo_value(string headers, string name) -> string {
+    // Pseudo-headers start with a colon, so the generic header lookup
+    // (which splits at the first colon) can never name one. Scan lines.
+    const lines = headers.lines();
+    let found = "";
+    for line in lines {
+        if line.starts_with(name + ":") {
+            const raw = line.slice(name.len() + 1, line.len());
+            found = raw.trim();
+        }
+    }
+    lines.free();
+    return found;
+}
+
+fn strip_pseudo(string headers) -> string {
+    let kept = "";
+    const lines = headers.lines();
+    for line in lines {
+        if line.len() > 0 && !line.starts_with(":") {
+            kept = kept + line + "\r\n";
+        }
+    }
+    lines.free();
+    return kept;
+}
+
+/// Answer one decoded HTTP/2 request. Returns false when the connection
+/// should close (a write failed).
+unsafe fn h2_dispatch(
+    tls.Tls peer,
+    fn (Request) -> Response handler,
+    int stream,
+    string method,
+    string path,
+    string headers,
+    string body,
+) -> bool {
+    const reply = handler(Request {
+        method: method,
+        target: path,
+        version: "HTTP/2.0",
+        headers: headers,
+        body: body,
+    });
+    let status = reply.status;
+    if status <= 99 || status > 999 {
+        status = 500;
+    }
+    let flags = 4;
+    if reply.body.len() == 0 {
+        flags = flags + 1;
+    }
+    const head = h2.encode_frame(1, flags, stream, h2.encode_response_headers(status, reply.headers));
+    if let Err(_) = tls.tls_write(peer, head) {
+        return false;
+    }
+    let offset = 0;
+    while offset < reply.body.len() {
+        let end = offset + 16384;
+        if end > reply.body.len() {
+            end = reply.body.len();
+        }
+        let data_flags = 0;
+        if end == reply.body.len() {
+            data_flags = 1;
+        }
+        const chunk = reply.body.slice(offset, end);
+        if let Err(_) = tls.tls_write(peer, h2.encode_frame(0, data_flags, stream, chunk)) {
+            return false;
+        }
+        offset = end;
+    }
+    return true;
+}
+
+/// Serve one HTTP/2 connection: client preface, SETTINGS exchange, then
+/// HEADERS/DATA requests dispatched to the same handler value the
+/// HTTP/1.1 loop uses. Bodies are buffered (the server's body cap
+/// applies); flow-control windows beyond the default are not tracked.
+unsafe fn serve_connection_h2(
+    tls.Tls peer,
+    fn (Request) -> Response handler,
+    ServerConfig config,
+) {
+    tls.tls_set_timeout(peer, 30000);
+    let pending = "";
+    while pending.len() < 24 {
+        const chunk = tls.tls_read(peer);
+        if let Ok(message) = chunk {
+            if let Some(text) = message {
+                pending = pending + text;
+            } else {
+                tls.tls_close(peer);
+                return;
+            }
+        } else {
+            tls.tls_close(peer);
+            return;
+        }
+    }
+    if !pending.starts_with("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") {
+        tls.tls_close(peer);
+        return;
+    }
+    pending = pending.slice(24, pending.len());
+    tls.tls_write(peer, h2.encode_frame(4, 0, 0, ""));
+    let decoder = h2.hpack_decoder();
+    let header_block = "";
+    let collecting = false;
+    let cur_stream = 0;
+    let cur_method = "";
+    let cur_path = "";
+    let cur_headers = "";
+    let cur_body = "";
+    let awaiting_body = false;
+    let body_cap = 10485760;
+    if config.max_body_bytes > 0 {
+        body_cap = config.max_body_bytes;
+    }
+    let active = true;
+    while active {
+        const parsed = h2.try_parse_frame(pending);
+        if let Err(_) = parsed {
+            break;
+        }
+        if let Ok(maybe) = parsed {
+            if let Some(frame) = maybe {
+                pending = pending.slice(frame.consumed, pending.len());
+                if frame.typ == 4 {
+                    if (frame.flags & 1) == 0 {
+                        tls.tls_write(peer, h2.encode_frame(4, 1, 0, ""));
+                    }
+                } else if frame.typ == 6 {
+                    if (frame.flags & 1) == 0 {
+                        tls.tls_write(peer, h2.encode_frame(6, 1, 0, frame.payload));
+                    }
+                } else if frame.typ == 1 {
+                    if collecting {
+                        break;
+                    }
+                    header_block = frame.payload;
+                    cur_stream = frame.stream;
+                    if (frame.flags & 4) != 0 {
+                        const decoded = decoder.decode(header_block);
+                        if let Err(_) = decoded {
+                            break;
+                        }
+                        if let Ok(text) = decoded {
+                            cur_method = pseudo_value(text, ":method");
+                            cur_path = pseudo_value(text, ":path");
+                            cur_headers = strip_pseudo(text);
+                        }
+                        header_block = "";
+                        if (frame.flags & 1) != 0 {
+                            if !h2_dispatch(peer, handler, cur_stream, cur_method, cur_path, cur_headers, "") {
+                                break;
+                            }
+                        } else {
+                            awaiting_body = true;
+                            cur_body = "";
+                        }
+                    } else {
+                        collecting = true;
+                    }
+                } else if frame.typ == 9 {
+                    if !collecting {
+                        break;
+                    }
+                    header_block = header_block + frame.payload;
+                    if (frame.flags & 4) != 0 {
+                        const decoded = decoder.decode(header_block);
+                        if let Err(_) = decoded {
+                            break;
+                        }
+                        if let Ok(text) = decoded {
+                            cur_method = pseudo_value(text, ":method");
+                            cur_path = pseudo_value(text, ":path");
+                            cur_headers = strip_pseudo(text);
+                        }
+                        header_block = "";
+                        collecting = false;
+                        if (frame.flags & 1) != 0 {
+                            if !h2_dispatch(peer, handler, cur_stream, cur_method, cur_path, cur_headers, "") {
+                                break;
+                            }
+                        } else {
+                            awaiting_body = true;
+                            cur_body = "";
+                        }
+                    }
+                } else if frame.typ == 0 {
+                    if !awaiting_body {
+                        break;
+                    }
+                    cur_body = cur_body + frame.payload;
+                    if cur_body.len() > body_cap {
+                        const head = h2.encode_frame(1, 5, cur_stream, h2.encode_response_headers(413, ""));
+                        tls.tls_write(peer, head);
+                        break;
+                    }
+                    if (frame.flags & 1) != 0 {
+                        awaiting_body = false;
+                        if !h2_dispatch(peer, handler, cur_stream, cur_method, cur_path, cur_headers, cur_body) {
+                            break;
+                        }
+                        cur_body = "";
+                    }
+                } else if frame.typ == 7 {
+                    break;
+                }
+                continue;
+            }
+        }
+        const chunk = tls.tls_read(peer);
+        if let Ok(message) = chunk {
+            if let Some(text) = message {
+                pending = pending + text;
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    tls.tls_close(peer);
+}
+
 /// Terminate TLS on one accepted socket, then serve it like a plain peer.
 /// `accept_fd` owns the descriptor from here: a failed hand-shake has
 /// already closed it, and `serve_connection` closes the TLS session (and
@@ -420,10 +650,14 @@ unsafe fn connection_tls(
     const tls_config_full = tls.AcceptConfig {
         cert_file: tls_config.cert_file,
         key_file: tls_config.key_file,
-        alpn: []string { "http/1.1" },
+        alpn: []string { "h2", "http/1.1" },
     };
     const opened = tls.tls_accept_fd(net_fd(peer), tls_config_full);
     if let Ok(secure) = opened {
+        if tls.tls_negotiated(secure) == "h2" {
+            serve_connection_h2(secure, handler, config);
+            return;
+        }
         // The first read gets the hand-shake's generous bound too: under a
         // connection burst a worker can be descheduled past the plain
         // path's 1 s initial timeout between accepting and reading, and
@@ -556,7 +790,8 @@ pub unsafe fn serve_with(
 
 /// Serve HTTPS: terminate TLS with the given PEM identity on every
 /// accepted connection, then run the same handler loop. ALPN offers
-/// `http/1.1` only, because that is the wire this server speaks.
+/// `h2` first: a negotiated `h2` runs the HTTP/2 loop (`h2.ya`), any
+/// other result runs HTTP/1.1 on the same connection and handler.
 pub unsafe fn serve_tls(
     string addr,
     fn (Request) -> Response handler,

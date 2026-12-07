@@ -1,0 +1,795 @@
+// HTTP/2 framing and HPACK for the HTTP package (phase 6 remainder).
+//
+// Frames and header blocks only: the request/response types are still
+// `http.Request`/`http.Response`, and ALPN is what selects this module
+// (`h2` when the TLS peer negotiates it). HPACK decoding supports indexed
+// fields, literal with/without indexing and dynamic-table updates;
+// Huffman-coded strings are refused with `Unsupported` rather than
+// misdecoded (encoders here never emit Huffman). Flow control beyond the
+// default windows is not tracked: bodies in this package are buffered
+// values already capped by the server/client limits.
+
+import http;
+import string;
+import tls;
+
+/// Why a framing or HPACK operation failed.
+pub enum H2Error {
+    Malformed,
+    Unsupported,
+    Io,
+}
+
+/// One HTTP/2 frame. `consumed` is the wire length for the streaming
+/// parsers (`9 + payload.len()`).
+pub struct Frame {
+    pub typ: int,
+    pub flags: int,
+    pub stream: int,
+    pub payload: string,
+    pub consumed: int,
+}
+
+fn byte(int value) -> string {
+    return string.from_byte(value);
+}
+
+fn number(string text, int index) -> int {
+    return text.byte_at(index).to_int();
+}
+
+/// Serialize one frame (the reserved stream-id bit is always zero).
+pub fn encode_frame(int typ, int flags, int stream, string payload) -> string {
+    const length = payload.len();
+    let out = byte((length >> 16) & 255) + byte((length >> 8) & 255) + byte(length & 255);
+    out = out + byte(typ) + byte(flags);
+    out = out + byte((stream >> 24) & 127) + byte((stream >> 16) & 255);
+    out = out + byte((stream >> 8) & 255) + byte(stream & 255);
+    return out + payload;
+}
+
+/// Parse one frame from a buffer that may hold more (or less) than it.
+/// `Ok(None)` means the buffer does not hold a whole frame yet.
+pub fn try_parse_frame(string buffer) -> Result[Option[Frame], H2Error] {
+    if buffer.len() < 9 {
+        const Option[Frame] waiting = None;
+        return Ok(waiting);
+    }
+    const length = (number(buffer, 0) << 16) + (number(buffer, 1) << 8) + number(buffer, 2);
+    if length > 16777215 {
+        return Err(H2Error.Malformed);
+    }
+    if buffer.len() < 9 + length {
+        const Option[Frame] waiting = None;
+        return Ok(waiting);
+    }
+    const stream = ((number(buffer, 5) & 127) << 24) + (number(buffer, 6) << 16)
+        + (number(buffer, 7) << 8) + number(buffer, 8);
+    return Ok(Some(Frame {
+        typ: number(buffer, 3),
+        flags: number(buffer, 4),
+        stream: stream,
+        payload: buffer.slice(9, 9 + length),
+        consumed: 9 + length,
+    }));
+}
+
+pub struct IntRead {
+    value: int,
+    next: int,
+    ok: bool,
+}
+
+pub struct StrRead {
+    text: string,
+    next: int,
+    ok: bool,
+}
+
+fn read_int(string block, int cursor, int prefix_bits) -> IntRead {
+    if cursor >= block.len() {
+        return IntRead { value: 0, next: cursor, ok: false };
+    }
+    const mask = (1 << prefix_bits) - 1;
+    let value = number(block, cursor) & mask;
+    let next = cursor + 1;
+    if value < mask {
+        return IntRead { value: value, next: next, ok: true };
+    }
+    let shift = 0;
+    while next < block.len() && shift < 28 {
+        const part = number(block, next);
+        next = next + 1;
+        value = value + (part & 127) * (1 << shift);
+        shift = shift + 7;
+        if (part & 128) == 0 {
+            return IntRead { value: value, next: next, ok: true };
+        }
+    }
+    return IntRead { value: 0, next: next, ok: false };
+}
+
+fn read_string(string block, int cursor) -> StrRead {
+    if cursor >= block.len() {
+        return StrRead { text: "", next: cursor, ok: false };
+    }
+    if (number(block, cursor) & 128) != 0 {
+        // Huffman-coded strings are refused, never misdecoded.
+        return StrRead { text: "", next: cursor, ok: false };
+    }
+    const length = read_int(block, cursor, 7);
+    if !length.ok {
+        return StrRead { text: "", next: cursor, ok: false };
+    }
+    const start = length.next;
+    const end = start + length.value;
+    if end > block.len() {
+        return StrRead { text: "", next: cursor, ok: false };
+    }
+    return StrRead {
+        text: block.slice(start, end),
+        next: end,
+        ok: true,
+    };
+}
+
+fn encode_int(int value, int prefix_bits, int first) -> string {
+    const mask = (1 << prefix_bits) - 1;
+    if value < mask {
+        return byte(first + value);
+    }
+    let out = byte(first + mask);
+    let rest = value - mask;
+    while rest >= 128 {
+        out = out + byte((rest % 128) + 128);
+        rest = rest / 128;
+    }
+    return out + byte(rest);
+}
+
+fn encode_string(string text) -> string {
+    return encode_int(text.len(), 7, 0) + text;
+}
+
+pub struct HpackEntry {
+    name: string,
+    value: string,
+    found: bool,
+}
+
+fn static_entry(int index) -> HpackEntry {
+    return switch index {
+        case 1 {
+            HpackEntry { name: ":authority", value: "", found: true }
+        }
+        case 2 {
+            HpackEntry { name: ":method", value: "GET", found: true }
+        }
+        case 3 {
+            HpackEntry { name: ":method", value: "POST", found: true }
+        }
+        case 4 {
+            HpackEntry { name: ":path", value: "/", found: true }
+        }
+        case 5 {
+            HpackEntry { name: ":path", value: "/index.html", found: true }
+        }
+        case 6 {
+            HpackEntry { name: ":scheme", value: "http", found: true }
+        }
+        case 7 {
+            HpackEntry { name: ":scheme", value: "https", found: true }
+        }
+        case 8 {
+            HpackEntry { name: ":status", value: "200", found: true }
+        }
+        case 9 {
+            HpackEntry { name: ":status", value: "204", found: true }
+        }
+        case 10 {
+            HpackEntry { name: ":status", value: "206", found: true }
+        }
+        case 11 {
+            HpackEntry { name: ":status", value: "304", found: true }
+        }
+        case 12 {
+            HpackEntry { name: ":status", value: "400", found: true }
+        }
+        case 13 {
+            HpackEntry { name: ":status", value: "404", found: true }
+        }
+        case 14 {
+            HpackEntry { name: ":status", value: "500", found: true }
+        }
+        case 15 {
+            HpackEntry { name: "accept-charset", value: "", found: true }
+        }
+        case 16 {
+            HpackEntry { name: "accept-encoding", value: "gzip, deflate", found: true }
+        }
+        case 17 {
+            HpackEntry { name: "accept-language", value: "", found: true }
+        }
+        case 18 {
+            HpackEntry { name: "accept-ranges", value: "", found: true }
+        }
+        case 19 {
+            HpackEntry { name: "accept", value: "", found: true }
+        }
+        case 20 {
+            HpackEntry { name: "access-control-allow-origin", value: "", found: true }
+        }
+        case 21 {
+            HpackEntry { name: "age", value: "", found: true }
+        }
+        case 22 {
+            HpackEntry { name: "allow", value: "", found: true }
+        }
+        case 23 {
+            HpackEntry { name: "authorization", value: "", found: true }
+        }
+        case 24 {
+            HpackEntry { name: "cache-control", value: "", found: true }
+        }
+        case 25 {
+            HpackEntry { name: "content-disposition", value: "", found: true }
+        }
+        case 26 {
+            HpackEntry { name: "content-encoding", value: "", found: true }
+        }
+        case 27 {
+            HpackEntry { name: "content-language", value: "", found: true }
+        }
+        case 28 {
+            HpackEntry { name: "content-length", value: "", found: true }
+        }
+        case 29 {
+            HpackEntry { name: "content-location", value: "", found: true }
+        }
+        case 30 {
+            HpackEntry { name: "content-range", value: "", found: true }
+        }
+        case 31 {
+            HpackEntry { name: "content-type", value: "", found: true }
+        }
+        case 32 {
+            HpackEntry { name: "cookie", value: "", found: true }
+        }
+        case 33 {
+            HpackEntry { name: "date", value: "", found: true }
+        }
+        case 34 {
+            HpackEntry { name: "etag", value: "", found: true }
+        }
+        case 35 {
+            HpackEntry { name: "expect", value: "", found: true }
+        }
+        case 36 {
+            HpackEntry { name: "expires", value: "", found: true }
+        }
+        case 37 {
+            HpackEntry { name: "from", value: "", found: true }
+        }
+        case 38 {
+            HpackEntry { name: "host", value: "", found: true }
+        }
+        case 39 {
+            HpackEntry { name: "if-match", value: "", found: true }
+        }
+        case 40 {
+            HpackEntry { name: "if-modified-since", value: "", found: true }
+        }
+        case 41 {
+            HpackEntry { name: "if-none-match", value: "", found: true }
+        }
+        case 42 {
+            HpackEntry { name: "if-range", value: "", found: true }
+        }
+        case 43 {
+            HpackEntry { name: "if-unmodified-since", value: "", found: true }
+        }
+        case 44 {
+            HpackEntry { name: "last-modified", value: "", found: true }
+        }
+        case 45 {
+            HpackEntry { name: "link", value: "", found: true }
+        }
+        case 46 {
+            HpackEntry { name: "location", value: "", found: true }
+        }
+        case 47 {
+            HpackEntry { name: "max-forwards", value: "", found: true }
+        }
+        case 48 {
+            HpackEntry { name: "proxy-authenticate", value: "", found: true }
+        }
+        case 49 {
+            HpackEntry { name: "proxy-authorization", value: "", found: true }
+        }
+        case 50 {
+            HpackEntry { name: "range", value: "", found: true }
+        }
+        case 51 {
+            HpackEntry { name: "referer", value: "", found: true }
+        }
+        case 52 {
+            HpackEntry { name: "refresh", value: "", found: true }
+        }
+        case 53 {
+            HpackEntry { name: "retry-after", value: "", found: true }
+        }
+        case 54 {
+            HpackEntry { name: "server", value: "", found: true }
+        }
+        case 55 {
+            HpackEntry { name: "set-cookie", value: "", found: true }
+        }
+        case 56 {
+            HpackEntry { name: "strict-transport-security", value: "", found: true }
+        }
+        case 57 {
+            HpackEntry { name: "transfer-encoding", value: "", found: true }
+        }
+        case 58 {
+            HpackEntry { name: "user-agent", value: "", found: true }
+        }
+        case 59 {
+            HpackEntry { name: "vary", value: "", found: true }
+        }
+        case 60 {
+            HpackEntry { name: "via", value: "", found: true }
+        }
+        case 61 {
+            HpackEntry { name: "www-authenticate", value: "", found: true }
+        }
+        default {
+            HpackEntry { name: "", value: "", found: false }
+        }
+    };
+}
+
+/// HPACK dynamic-table decoder state. Entries are stored oldest-first
+/// (append order); dynamic index 1 is the last element.
+pub struct HpackDecoder {
+    names: []string,
+    values: []string,
+    size: int,
+    max_size: int,
+}
+
+/// A fresh decoder with the default 4096-byte dynamic table.
+pub fn hpack_decoder() -> HpackDecoder {
+    return HpackDecoder {
+        names: []string {},
+        values: []string {},
+        size: 0,
+        max_size: 4096,
+    };
+}
+
+fn entry_size(string name, string value) -> int {
+    return name.len() + value.len() + 32;
+}
+
+fn entry_at(HpackDecoder decoder, int index) -> HpackEntry {
+    if index >= 1 && index <= 61 {
+        return static_entry(index);
+    }
+    if index < 62 {
+        return HpackEntry { name: "", value: "", found: false };
+    }
+    const dynamic_index = index - 62;
+    const count = decoder.names.len();
+    if dynamic_index >= count {
+        return HpackEntry { name: "", value: "", found: false };
+    }
+    const at = count - 1 - dynamic_index;
+    const name = switch decoder.names[at] {
+        case Some(text) {
+            text
+        }
+        default {
+            ""
+        }
+    };
+    const value = switch decoder.values[at] {
+        case Some(text) {
+            text
+        }
+        default {
+            ""
+        }
+    };
+    return HpackEntry { name: name, value: value, found: true };
+}
+
+impl HpackDecoder {
+    /// Decode one header block into `Name: value\r\n` lines (pseudo-headers
+    /// included, in wire order).
+    pub fn decode(self: *mut HpackDecoder, string block) -> Result[string, H2Error] {
+        let out = "";
+        let cursor = 0;
+        while cursor < block.len() {
+            const first = number(block, cursor);
+            if (first & 128) != 0 {
+                const read = read_int(block, cursor, 7);
+                if !read.ok {
+                    return Err(H2Error.Malformed);
+                }
+                const entry = entry_at(self[0], read.value);
+                if !entry.found {
+                    return Err(H2Error.Malformed);
+                }
+                out = out + entry.name + ": " + entry.value + "\r\n";
+                cursor = read.next;
+            } else if (first & 64) != 0 {
+                const read = read_int(block, cursor, 6);
+                if !read.ok {
+                    return Err(H2Error.Malformed);
+                }
+                let name = "";
+                cursor = read.next;
+                if read.value == 0 {
+                    const named = read_string(block, cursor);
+                    if !named.ok {
+                        return Err(H2Error.Unsupported);
+                    }
+                    name = named.text;
+                    cursor = named.next;
+                } else {
+                    const known = entry_at(self[0], read.value);
+                    if !known.found {
+                        return Err(H2Error.Malformed);
+                    }
+                    name = known.name;
+                }
+                const valued = read_string(block, cursor);
+                if !valued.ok {
+                    return Err(H2Error.Unsupported);
+                }
+                cursor = valued.next;
+                out = out + name + ": " + valued.text + "\r\n";
+                let names = self[0].names;
+                    let values = self[0].values;
+                    names.push(name);
+                    values.push(valued.text);
+                    self[0].names = names;
+                    self[0].values = values;
+                    self[0].size = self[0].size + entry_size(name, valued.text);
+                    while self[0].size > self[0].max_size {
+                        let current_names = self[0].names;
+                        if current_names.len() == 0 {
+                            break;
+                        }
+                        let current_values = self[0].values;
+                        const old_name = switch current_names[0] {
+                            case Some(text) {
+                                text
+                            }
+                            default {
+                                ""
+                            }
+                        };
+                        const old_value = switch current_values[0] {
+                            case Some(text) {
+                                text
+                            }
+                            default {
+                                ""
+                            }
+                        };
+                        self[0].size = self[0].size - entry_size(old_name, old_value);
+                        let kept_names = []string {};
+                        let kept_values = []string {};
+                        let index = 1;
+                        while index < current_names.len() {
+                            kept_names.push(switch current_names[index] {
+                                case Some(text) {
+                                    text
+                                }
+                                default {
+                                    ""
+                                }
+                            });
+                            kept_values.push(switch current_values[index] {
+                                case Some(text) {
+                                    text
+                                }
+                                default {
+                                    ""
+                                }
+                            });
+                            index = index + 1;
+                        }
+                        self[0].names = kept_names;
+                        self[0].values = kept_values;
+                        current_names.free();
+                        current_values.free();
+                    }
+            } else if (first & 32) != 0 {
+                const read = read_int(block, cursor, 5);
+                if !read.ok || read.value > 4096 {
+                    return Err(H2Error.Malformed);
+                }
+                self[0].max_size = read.value;
+                while self[0].size > self[0].max_size {
+                    let names = self[0].names;
+                    if names.len() == 0 {
+                        break;
+                    }
+                    let values = self[0].values;
+                    const old_name = switch names[0] {
+                        case Some(text) {
+                            text
+                        }
+                        default {
+                            ""
+                        }
+                    };
+                    const old_value = switch values[0] {
+                        case Some(text) {
+                            text
+                        }
+                        default {
+                            ""
+                        }
+                    };
+                    self[0].size = self[0].size - entry_size(old_name, old_value);
+                    let kept_names = []string {};
+                    let kept_values = []string {};
+                    let index = 1;
+                    while index < names.len() {
+                        kept_names.push(switch names[index] {
+                            case Some(text) {
+                                text
+                            }
+                            default {
+                                ""
+                            }
+                        });
+                        kept_values.push(switch values[index] {
+                            case Some(text) {
+                                text
+                            }
+                            default {
+                                ""
+                            }
+                        });
+                        index = index + 1;
+                    }
+                    self[0].names = kept_names;
+                    self[0].values = kept_values;
+                    names.free();
+                    values.free();
+                }
+                cursor = read.next;
+            } else {
+                const read = read_int(block, cursor, 4);
+                if !read.ok {
+                    return Err(H2Error.Malformed);
+                }
+                let name = "";
+                cursor = read.next;
+                if read.value == 0 {
+                    const named = read_string(block, cursor);
+                    if !named.ok {
+                        return Err(H2Error.Unsupported);
+                    }
+                    name = named.text;
+                    cursor = named.next;
+                } else {
+                    const known = entry_at(self[0], read.value);
+                    if !known.found {
+                        return Err(H2Error.Malformed);
+                    }
+                    name = known.name;
+                }
+                const valued = read_string(block, cursor);
+                if !valued.ok {
+                    return Err(H2Error.Unsupported);
+                }
+                cursor = valued.next;
+                out = out + name + ": " + valued.text + "\r\n";
+            }
+        }
+        return Ok(out);
+    }
+}
+
+fn encode_header_lines(string headers) -> string {
+    let out = "";
+    const lines = headers.lines();
+    for line in lines {
+        if line.len() > 0 && !line.starts_with(":") {
+            const colon = line.index_of(":");
+            if let Some(at) = colon {
+                const raw_name = line.slice(0, at);
+                const name = raw_name.trim();
+                const raw_value = line.slice(at + 1, line.len());
+                const value = raw_value.trim();
+                out = out + encode_int(0, 4, 0) + encode_string(name) + encode_string(value);
+            }
+        }
+    }
+    lines.free();
+    return out;
+}
+
+/// Encode a request header block: `:method`, `:scheme https`, `:path`,
+/// `:authority`, then the caller's regular headers as new-name literals.
+pub fn encode_request_headers(
+    string method,
+    string path,
+    string authority,
+    string headers,
+) -> string {
+    let out = "";
+    if method == "GET" {
+        out = out + byte(130);
+    } else if method == "POST" {
+        out = out + byte(131);
+    } else {
+        out = out + encode_int(2, 4, 0) + encode_string(method);
+    }
+    out = out + byte(135);
+    out = out + encode_int(4, 4, 0) + encode_string(path);
+    out = out + encode_int(1, 4, 0) + encode_string(authority);
+    return out + encode_header_lines(headers);
+}
+
+/// Encode a response header block: `:status`, then regular headers.
+pub fn encode_response_headers(int status, string headers) -> string {
+    let out = "";
+    if status == 200 {
+        out = out + byte(136);
+    } else {
+        out = out + encode_int(8, 4, 0) + encode_string(str_from_i64(status));
+    }
+    return out + encode_header_lines(headers);
+}
+
+fn failure() -> HttpError {
+    return HttpError.Failure;
+}
+
+fn pseudo_status(string headers) -> int {
+    const lines = headers.lines();
+    let status = 0;
+    for line in lines {
+        if line.starts_with(":status:") {
+            const raw = line.slice(8, line.len());
+            const value = raw.trim();
+            if let Some(number) = value.parse_i64() {
+                status = number;
+            }
+        }
+    }
+    lines.free();
+    return status;
+}
+
+/// Send one request over an `h2`-negotiated TLS connection and read its
+/// response. The connection preface and an empty SETTINGS frame go first;
+/// inbound SETTINGS/PING are acknowledged. One request per call.
+pub unsafe fn request(
+    tls.Tls peer,
+    string method,
+    string target,
+    string authority,
+    string body,
+) -> Result[Response, HttpError] {
+    const preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+    const settings = encode_frame(4, 0, 0, "");
+    if let Err(_) = tls.tls_write(peer, preface + settings) {
+        return Err(failure());
+    }
+    const block = encode_request_headers(method, target, authority, "");
+    let flags = 4;
+    if body.len() == 0 {
+        flags = flags + 1;
+    }
+    if let Err(_) = tls.tls_write(peer, encode_frame(1, flags, 1, block)) {
+        return Err(failure());
+    }
+    if body.len() > 0 {
+        if let Err(_) = tls.tls_write(peer, encode_frame(0, 1, 1, body)) {
+            return Err(failure());
+        }
+    }
+    let decoder = hpack_decoder();
+    let pending = "";
+    let header_block = "";
+    let collecting = false;
+    let status = 0;
+    let response_headers = "";
+    let response_body = "";
+    while true {
+        const parsed = try_parse_frame(pending);
+        if let Err(_) = parsed {
+            return Err(failure());
+        }
+        if let Ok(maybe) = parsed {
+            if let Some(frame) = maybe {
+                pending = pending.slice(frame.consumed, pending.len());
+                if frame.typ == 4 {
+                    if (frame.flags & 1) == 0 {
+                        tls.tls_write(peer, encode_frame(4, 1, 0, ""));
+                    }
+                } else if frame.typ == 6 {
+                    if (frame.flags & 1) == 0 {
+                        tls.tls_write(peer, encode_frame(6, 1, 0, frame.payload));
+                    }
+                } else if frame.typ == 1 {
+                    if collecting {
+                        return Err(failure());
+                    }
+                    header_block = frame.payload;
+                    if (frame.flags & 4) != 0 {
+                        const decoded = decoder.decode(header_block);
+                        if let Ok(text) = decoded {
+                            response_headers = text;
+                            status = pseudo_status(text);
+                        } else {
+                            return Err(failure());
+                        }
+                        header_block = "";
+                    } else {
+                        collecting = true;
+                    }
+                    if (frame.flags & 1) != 0 {
+                        break;
+                    }
+                } else if frame.typ == 9 {
+                    if !collecting {
+                        return Err(failure());
+                    }
+                    header_block = header_block + frame.payload;
+                    if (frame.flags & 4) != 0 {
+                        const decoded = decoder.decode(header_block);
+                        if let Ok(text) = decoded {
+                            response_headers = text;
+                            status = pseudo_status(text);
+                        } else {
+                            return Err(failure());
+                        }
+                        header_block = "";
+                        collecting = false;
+                    }
+                } else if frame.typ == 0 {
+                    response_body = response_body + frame.payload;
+                    if (frame.flags & 1) != 0 {
+                        break;
+                    }
+                } else if frame.typ == 7 {
+                    return Err(failure());
+                }
+                continue;
+            }
+        }
+        const chunk = tls.tls_read(peer);
+        if let Ok(message) = chunk {
+            if let Some(text) = message {
+                pending = pending + text;
+            } else {
+                return Err(failure());
+            }
+        } else {
+            return Err(failure());
+        }
+    }
+    // Strip pseudo-headers; the shared Response shape carries regular ones.
+    let kept = "";
+    const lines = response_headers.lines();
+    for line in lines {
+        if line.len() > 0 && !line.starts_with(":") {
+            kept = kept + line + "\r\n";
+        }
+    }
+    lines.free();
+    return Ok(Response {
+        status: status,
+        headers: kept,
+        body: response_body,
+        final_url: "",
+    });
+}
