@@ -140,9 +140,22 @@ so the ratio, not the milliseconds, is the fact — and the ratio itself moves b
 The gate therefore asserts **1.20** today, and the original 1.10 is carried here
 with an owner rather than deleted:
 
+**Update 2026-12-07.** The startup-adjusted measurement the closing condition
+named is adopted: `fib_wrap_ratio_adj` subtracts each side's `hello` fixed cost
+from its `fib-wrap` time, formed per round over interleaved rounds (Windows:
+median of per-round adjusted ratios over 21 rounds, rotating order) and gated
+at the same 1.20 bound as the raw paired ratio in `benchmarks/ci.ps1` / `ci.sh`.
+Recorded Windows readings for one unchanged binary (547328 bytes in every run):
+adjusted 1.09, 1.08, 1.16, 1.24 across four December runs, the spread being the
+`windows-latest` pool's host variance (the same binary measures adj 1.11-1.22 on
+the development host across variants; internal linkage and `align 64` were A/B'd
+and move it by less than the noise). Linux records ~0.95. The 1.10 bound is *not*
+met in every run, so the row below stays open; what changed is that the
+measurement the condition asked for now exists and is the gated one.
+
 | Row | Measured (2026-11-15) | Why it is where it is | Owner | Closes when | Re-run |
 |---|---|---|---|---|---|
-| `fib_wrap_ratio ≤ 1.10` on the Windows runner | 1.05-1.18 across four runs of one compiler; 1.53-1.70 checked | the arithmetic is comparable; the excess is the executable's fixed cost (`hello_run_ms`, 4.4-7.8 ms), paid before `fib` starts | runtime owner | `fib_wrap_ratio` is ≤ 1.10 on the Windows runner in **every** run, not just the fast ones — either the fixed cost shrinks by the gap or the row is measured startup-adjusted, with the adjustment stated in the row | `benchmarks/ci.ps1` in the Bench job |
+| `fib_wrap_ratio ≤ 1.10` on the Windows runner | 1.05-1.18 across four runs of one compiler in Nov; startup-adjusted 1.08-1.24 across four December runs of one binary (see update above) | the arithmetic is comparable; the excess is the executable's fixed cost (`hello_run_ms`, 4.4-7.8 ms), paid before `fib` starts, plus pool host variance around the adjusted value | runtime owner | startup-adjusted `fib_wrap_ratio_adj` ≤ 1.10 in five consecutive Bench runs on the Windows runner, or the job moves to a dedicated runner with a measured noise band under the bound; the gated bound until then is 1.20 on both the raw paired and adjusted rows | `benchmarks/ci.ps1` in the Bench job |
 
 #### The per-pass run — closed 2026-12-07
 
@@ -158,7 +171,7 @@ measurable on shared runners whose sequential runs move ~25%.
 |---|---|---|---|---|---|
 | `--per-pass` on both operating systems | **closed 2026-12-07.** The suite has its `async_run_ms` row (20,000 awaited calls, in `ci.ps1`/`ci.sh` output and gated like the other run rows), and `benchmarks/per-pass.ps1` / `per-pass.sh` measure each pass interleaved: the row program is built with the pass on and off, then run in alternating-order pairs (7 pairs, medians), so drift lands on both sides. Recorded tables: Windows (facts +0.3%, escape +5.7%, intern 0.0%, async −0.2%) and Linux/WSL (facts +1.1%, escape +1.5%, intern 0.0%, async +0.6%) — every pass holds its row within 2% on the recorded runs (`yashy-bench --per-pass` exit 0 on both). One honest caveat: an earlier Linux recording under load showed escape at −5.9% (absolute times swung 124→102 ms between recordings), which is why the interleaved medians and not single runs are the record | benchmark owner | re-run `benchmarks/per-pass.ps1` / `per-pass.sh` in the Bench job |
 
-#### Compile-time regression detection — carried forward after 1.0 (2026-11-15)
+#### Compile-time regression detection — closed 2026-12-07
 
 `benchmarks/thresholds.bench` used to gate `*_compile_ms` at 20% (25% for
 `large_compile_ms`). Three Bench runs of one compiler binary measured Windows
@@ -168,9 +181,20 @@ code change. It is now `compile=100`, which keeps the row visible and catches a
 doubled build, but an honest compiler regression of 30% in build time would pass.
 That is a real gap, owned rather than papered over:
 
+**Closed 2026-12-07.** The harness now measures the runner-speed reference on
+the same run (clang's compile time for the same program) and gates the
+*normalized* ratios — `fib_compile_ratio`, `hello_compile_ratio` and
+`large_compile_ratio` (Yashy compile over clang compile, per program) — at the
+same-run `ratio=20` it already enforced for runtime ratios, with the per-row-max
+baselines in `benchmarks/baselines/` taken from runs 47825132607 and
+47828362366. Recorded normalized readings: Windows fib 1.34-1.39, hello 1.50,
+large 1.25-1.74; Linux hello 1.60, large 1.79. A 30% compile regression now
+moves the ratio row by 30% regardless of runner speed. The raw `*_compile_ms`
+rows stay tracked at `compile=100` as tripwires only.
+
 | Row | State (2026-11-15) | Why | Owner | Closes when | Re-run |
 |---|---|---|---|---|---|
-| `*_compile_ms` at 20% | tracked in the baseline, gated at 100% | the same binary measured 955-2439 ms across three runs on the shared runners; cache state, ThinLTO link and neighbour load dominate the number | benchmark owner | the harness measures a runner-speed reference on the same run (clang's `fib_c_run_ms` is already one) and normalizes compile rows against it, **or** the job runs on a dedicated runner with a measured noise band under 20%; then the row returns to a percentage gate | `benchmarks/ci.sh` / `ci.ps1` in the Bench job |
+| `*_compile_ms` at 20% | **closed 2026-12-07**: normalized compile ratios (`fib_`/`hello_`/`large_compile_ratio`) gate at `ratio=20` against per-row-max baselines; raw rows remain tripwires at `compile=100` | the same binary measured 955-2439 ms across three runs on the shared runners; cache state, ThinLTO link and neighbour load dominate the raw number, which the same-run clang reference now divides out | benchmark owner | re-run `benchmarks/ci.sh` / `ci.ps1` in the Bench job |
 
 #### Feature-row budget — carried forward after 1.0 (2026-11-15)
 
