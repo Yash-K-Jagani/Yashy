@@ -736,7 +736,7 @@ pub(crate) fn runtime_cache_key(tool: &Path, triple: &str, opt: OptLevel, pic: b
 /// commits, so without this constant a developer's warm cache would serve IR
 /// from the previous codegen. Format 2 stores one text per source file instead
 /// of one text per program.
-const IR_CACHE_FORMAT: &str = "3";
+const IR_CACHE_FORMAT: &str = "4";
 
 /// The content-addressed store the emitted IR lives in.
 ///
@@ -2445,6 +2445,7 @@ pub fn compile_hir_timed(
         intern: options.intern,
         async_: options.async_,
         internal_functions: !(options.shared || options.static_library)
+            && !options.debug_info
             && !per_module_build(&options, sources.len()),
         target: options.target,
     };
@@ -2895,9 +2896,9 @@ fn link_arguments(
     // whose functions cannot be found is not a library. Name each program
     // function that reaches the HIR - which is every non-generic function
     // plus each instantiated monomorph - so the two targets offer the same
-    // surface. Runtime symbols stay private, which is the one deliberate
-    // difference: a consumer embeds the runtime through the archive, not by
-    // reaching into a Yashy DLL.
+    // surface. The bridge staging helpers are exported alongside (below);
+    // the rest of the runtime stays private: a consumer embeds it through
+    // the archive, not by reaching into a Yashy DLL.
     if options.shared && target.contains("msvc") {
         let mut exported: Vec<String> = Vec::new();
         for item in &hir.items {
@@ -2907,6 +2908,20 @@ fn link_arguments(
                     exported.push(symbol);
                 }
             }
+        }
+        // The bridge glue consumers dlopen this library and stage strings
+        // through the runtime's conversion helpers, so those five symbols
+        // are part of the cdylib surface too. The rest of the runtime stays
+        // private: a consumer embeds it through the archive, not by reaching
+        // into a Yashy DLL.
+        for symbol in [
+            "yashy_str_from_bytes",
+            "yashy_str_len",
+            "yashy_str_byte_at",
+            "yashy_str_take",
+            "yashy_str_release_value",
+        ] {
+            exported.push(symbol.to_string());
         }
         for symbol in exported {
             args.push(format!("-Wl,/EXPORT:{symbol}"));

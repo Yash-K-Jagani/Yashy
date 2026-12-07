@@ -916,11 +916,11 @@ impl Module {
 
         let mut params_ir = Vec::with_capacity(params.len());
         for (index, param) in params.iter().enumerate() {
-            // String parameters arrive by pointer to a caller-owned copy,
-            // exactly as at the definition (see `parameters` in fn_gen);
-            // the thunk forwards that pointer unchanged.
+            // String parameters arrive by value (`byval`) to a caller-owned
+            // copy, exactly as at the definition (see `parameters` in
+            // fn_gen); the thunk forwards that pointer unchanged.
             if matches!(param, TypeKind::Str) {
-                params_ir.push(format!("ptr %arg{index}"));
+                params_ir.push(format!("ptr byval(%yashy_str) %arg{index}"));
             } else {
                 params_ir.push(format!("{} %arg{index}", repr_type(param)));
             }

@@ -1876,10 +1876,10 @@ fn gen_indirect_call(
     for argument in args {
         let value = gen_expr(ctx, argument);
         if matches!(value.ty, TypeKind::Str) {
-            // String parameters arrive by pointer to a caller-owned copy,
-            // as at a direct call (see `gen_lowered_call`).
+            // String parameters arrive by value (`byval`), as at a direct
+            // call (see `gen_lowered_call`).
             call_args.push(format!(
-                "ptr {}",
+                "ptr byval(%yashy_str) {}",
                 crate::strings::stage_str(ctx, &value.value)
             ));
         } else {
@@ -2723,18 +2723,22 @@ fn gen_lowered_call(
     }
     // Runtime entry points keep their C pointer ABI. Stage a generated string
     // value in a slot at the boundary and load the struct back out when the
-    // result is a string. Program functions take the value directly, so
-    // nothing changes for them.
+    // result is a string. Program functions take the value by `byval` (see
+    // `parameters` in fn_gen), so nothing changes for them beyond spelling.
     let runtime_str = string_pointer_abi(symbol);
     let arg_list: Vec<String> = lowered
         .iter()
         .map(|v| {
             if matches!(v.ty, TypeKind::Str) {
-                // Runtime entry points keep their C pointer ABI, and program
-                // functions now take string parameters by pointer to a
-                // caller-owned copy (see `parameters` in fn_gen), so both
-                // stage the value into a slot and pass its address.
-                format!("ptr {}", crate::strings::stage_str(ctx, &v.value))
+                // Both stage the value into a slot and pass its address;
+                // program functions take it `byval`, runtime entry points
+                // keep their plain C pointer ABI.
+                let slot = crate::strings::stage_str(ctx, &v.value);
+                if runtime_str {
+                    format!("ptr {slot}")
+                } else {
+                    format!("ptr byval(%yashy_str) {slot}")
+                }
             } else {
                 format!("{} {}", repr_type(&v.ty), v.value)
             }

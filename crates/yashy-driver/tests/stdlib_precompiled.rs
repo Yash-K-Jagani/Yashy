@@ -81,10 +81,14 @@ fn hello_loads_no_stdlib_module() {
 #[test]
 fn a_warm_ir_cache_skips_emit_and_reproduces_the_binary() {
     let cache = work_dir("stdlib-ir-cache");
-    let dir = work_dir("stdlib-ir-out");
-    let first = exe(&dir, "first");
-    let second = exe(&dir, "second");
-    let from_source = exe(&dir, "from_source");
+    // One output name, three equal-length directories: the comparison below
+    // is between images, and a linker is allowed to pad a section by the
+    // length of an embedded build path (`first.yashy` vs `from_source.yashy`
+    // runtime-object paths differ by more than an alignment quantum on
+    // MSVC). Equal lengths keep that variable out of the comparison.
+    let first = exe(&work_dir("cache-cold"), "app");
+    let second = exe(&work_dir("cache-warm"), "app");
+    let from_source = exe(&work_dir("cache-src0"), "app");
 
     let cold = build(&cache, None, "examples/json-report/main.ya", &first, &[]);
     assert!(

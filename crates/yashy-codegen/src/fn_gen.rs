@@ -109,15 +109,18 @@ fn parameters(module: &Module, f: &HirFn) -> Vec<String> {
         .iter()
         .enumerate()
         .map(|(index, param)| {
-            // A string parameter crosses by pointer to a caller-owned copy:
-            // the opaque-pointer form C front ends emit for a by-value
-            // aggregate. The spill below loads it back to a value, so the
-            // body still sees the header by value. Passing the aggregate
-            // itself would lower per the backend's own classification,
-            // which a C caller does not share.
+            // A string parameter crosses by value, spelled the way a C front
+            // end spells it: `ptr byval(%yashy_str)` to a caller-owned copy.
+            // The `byval` attribute is what makes the backend lower it with
+            // the target ABI's own classification (stack on SysV, reference
+            // on Windows x64) instead of a register pointer a C caller does
+            // not share: without it, a C caller of an exported function
+            // passes the copy on the stack while the callee reads it from a
+            // register. The spill below loads it back to a value, so the
+            // body still sees the header by value.
             if matches!(param.ty.kind, TypeKind::Str) {
                 format!(
-                    "ptr{} %arg{index}",
+                    "ptr byval(%yashy_str){} %arg{index}",
                     attribute_text(facts.and_then(|facts| facts.get(index)))
                 )
             } else {
@@ -223,6 +226,12 @@ pub fn gen_extern_decl(module: &mut Module, d: &HirExternDecl) {
 /// The entry point is skipped: `main` is called by the operating system and
 /// never by another unit, and its emitted signature is the OS's `i32(i32,
 /// i8**)` rather than the Yashy one, so a declaration would be a lie.
+///
+/// Optimization attributes are deliberately left off — they describe the
+/// definition, and repeating them here would be a second place to keep in
+/// step. The one exception is `byval` on a string parameter: that is ABI,
+/// not advice, and a call through this declaration must spell the parameter
+/// the way the definition receives it.
 pub fn gen_fn_decl(module: &mut Module, f: &HirFn) {
     if f.name == "main" || f.name.starts_with("__yashy_test_") {
         return;
@@ -233,7 +242,7 @@ pub fn gen_fn_decl(module: &mut Module, f: &HirFn) {
         .iter()
         .map(|param| {
             if matches!(param.ty.kind, TypeKind::Str) {
-                "ptr".to_string()
+                "ptr byval(%yashy_str)".to_string()
             } else {
                 repr_type(&param.ty.kind)
             }

@@ -1025,7 +1025,7 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
                     facts,
                     intern,
                     async_,
-                    internal_functions: !(shared || static_library),
+                    internal_functions: !(shared || static_library) && !debug_info,
                     target,
                 };
                 let (_, notes) = timed(measured, "emit", || {
@@ -1060,7 +1060,7 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
                     facts,
                     intern,
                     async_,
-                    internal_functions: !(shared || static_library),
+                    internal_functions: !(shared || static_library) && !debug_info,
                     target,
                 };
                 let (_, notes) = timed(measured, "emit", || {
@@ -1111,7 +1111,7 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
                     facts,
                     intern,
                     async_,
-                    internal_functions: !(shared || static_library),
+                    internal_functions: !(shared || static_library) && !debug_info,
                     target,
                 };
                 let ir = timed(measured, "emit", || {

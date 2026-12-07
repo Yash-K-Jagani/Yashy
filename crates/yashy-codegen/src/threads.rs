@@ -124,8 +124,12 @@ pub fn gen_thread_spawn(ctx: &mut FnCtx<'_>, body: &HirExpr, args: &[HirExpr]) -
         lines.push(format!("  {value} = load {repr}, ptr {field}"));
         if matches!(parameter.kind, TypeKind::Str) {
             strings.push(value.clone());
+            // The callee takes the string by value (`byval`); the field
+            // pointer into the retained args struct is that copy.
+            call_args.push(format!("ptr byval(%yashy_str) {field}"));
+        } else {
+            call_args.push(format!("{repr} {value}"));
         }
-        call_args.push(format!("{repr} {value}"));
     }
     lines.push(format!("  call void @{callee}({})", call_args.join(", ")));
     for (index, value) in strings.iter().enumerate() {

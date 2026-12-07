@@ -824,7 +824,7 @@ pub fn gen_async_fn(module: &mut crate::module::Module, f: &HirFn) {
     let mut params = Vec::new();
     for (index, param) in f.params.iter().enumerate() {
         if matches!(param.ty.kind, TypeKind::Str) {
-            params.push(format!("ptr %arg{index}"));
+            params.push(format!("ptr byval(%yashy_str) %arg{index}"));
         } else {
             params.push(format!(
                 "{} %arg{index}",
