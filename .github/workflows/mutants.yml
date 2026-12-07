@@ -36,7 +36,11 @@ jobs:
         uses: taiki-e/install-action@cargo-mutants
 
       - name: Run mutation tests
-        run: cargo mutants --package yashy-mutate --jobs 2 --in-place
+        # Copy mode (the default) rather than `--in-place`: current
+        # cargo-mutants refuses `--in-place` together with `--jobs`, and a
+        # sequential campaign would not fit the 120-minute budget. The
+        # report still lands in `mutants.out/`.
+        run: cargo mutants --package yashy-mutate --jobs 2
 
       - name: Upload the mutant report
         if: always()
