@@ -214,6 +214,7 @@ hello_yashy="$build/hello-yashy"
 large_yashy="$build/large-yashy"
 wordcount_yashy="$build/wordcount-yashy"
 maps_yashy="$build/maps-yashy"
+async_yashy="$build/async-yashy"
 promote_yashy="$build/promote-yashy"
 promote_log="$build/promote-timings.txt"
 fib_out="$build/fib-yashy.out"
@@ -231,6 +232,7 @@ large_compile=$(measure_compile 'yashyc build large' "$yashyc" build "$bench/lar
 # compile cost is the compiler's, not the runtime's.
 run_checked 'yashyc build wordcount' "$yashyc" build "$bench/wordcount.ya" -o "$wordcount_yashy" --release ${no_opt_arg:+"$no_opt_arg"}
 run_checked 'yashyc build maps' "$yashyc" build "$bench/maps.ya" -o "$maps_yashy" --release ${no_opt_arg:+"$no_opt_arg"}
+run_checked 'yashyc build async_run' "$yashyc" build "$bench/async_run.ya" -o "$async_yashy" --release ${no_opt_arg:+"$no_opt_arg"}
 
 # The comparable-integer program: its compile row is not claimed, so the build
 # is untimed, but its run row is (see fib_wrap_ratio in the header).
@@ -239,9 +241,11 @@ run_checked 'yashyc build fib-wrap' "$yashyc" build "$bench/fib-wrap.ya" -o "$fi
 fib_run=$(measure_run 'yashyc fib' "$fib_out" "$fib_yashy")
 wordcount_out="$build/wordcount-yashy.out"
 maps_out="$build/maps-yashy.out"
+async_out="$build/async-yashy.out"
 large_out="$build/large-yashy.out"
 wordcount_run=$(measure_run 'yashyc wordcount' "$wordcount_out" "$wordcount_yashy")
 maps_run=$(measure_run 'yashyc maps' "$maps_out" "$maps_yashy")
+async_run=$(measure_run 'yashyc async_run' "$async_out" "$async_yashy")
 # large is already built for its compile row; its run row is the release
 # link's end-to-end time.
 large_run=$(measure_run 'yashyc large' "$large_out" "$large_yashy")
@@ -276,6 +280,10 @@ if [ "$(cat "$maps_out")" != '134999550000' ]; then
 fi
 if [ "$(cat "$large_out")" != '123255' ]; then
     say "yashyc large printed '$(cat "$large_out")', expected 123255"
+    exit 1
+fi
+if [ "$(cat "$async_out")" != '200010000' ]; then
+    say "yashyc async_run printed '$(cat "$async_out")', expected 200010000"
     exit 1
 fi
 
@@ -339,6 +347,7 @@ say "large compile ms: $large_compile"
 say "fib run ms: $fib_run"
 say "wordcount run ms: $wordcount_run"
 say "maps run ms: $maps_run"
+say "async run ms: $async_run"
 say "release run ms: $large_run"
 say "fib binary bytes: $fib_bytes"
 say "hello binary bytes: $hello_bytes"
@@ -379,6 +388,7 @@ emit_block() {
     printf 'large_compile_ms=%s\n' "$large_compile"
     printf 'wordcount_run_ms=%s\n' "$wordcount_run"
     printf 'maps_run_ms=%s\n' "$maps_run"
+    printf 'async_run_ms=%s\n' "$async_run"
     printf 'release_run_ms=%s\n' "$large_run"
     if [ -n "$promoted_sites" ]; then
         printf 'promoted_stack=%s\n' "$promoted_stack"

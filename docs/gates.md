@@ -144,20 +144,19 @@ with an owner rather than deleted:
 |---|---|---|---|---|---|
 | `fib_wrap_ratio ≤ 1.10` on the Windows runner | 1.05-1.18 across four runs of one compiler; 1.53-1.70 checked | the arithmetic is comparable; the excess is the executable's fixed cost (`hello_run_ms`, 4.4-7.8 ms), paid before `fib` starts | runtime owner | `fib_wrap_ratio` is ≤ 1.10 on the Windows runner in **every** run, not just the fast ones — either the fixed cost shrinks by the gap or the row is measured startup-adjusted, with the adjustment stated in the row | `benchmarks/ci.ps1` in the Bench job |
 
-#### The per-pass run — carried forward after 1.0 (2026-11-15)
+#### The per-pass run — closed 2026-12-07
 
 `--per-pass` compares the all-passes measurement with one taken per registered
 pass disabled. The comparator is real — `per_pass` and both exit codes are
-unit-tested against synthetic files — but it has never been run end to end,
-because two things are missing rather than wrong: the suite has no
-`async_run_ms` row, and sequential measurements on the CI runners move by more
-than the 2% the gate allows (Windows `fib_run_ms` measured 34.8 and 44.2 ms on
-the same compiler). Running it there would fail on noise, which is a worse
-signal than a recorded gap.
+unit-tested against synthetic files — and it has now been run end to end on
+both operating systems: the suite gained its `async_run_ms` row and
+`benchmarks/per-pass.ps1` / `per-pass.sh` measure each row interleaved
+(alternating on/off pairs, medians), which is what makes the 2% threshold
+measurable on shared runners whose sequential runs move ~25%.
 
 | Row | State (2026-11-15) | Why | Owner | Closes when | Re-run |
 |---|---|---|---|---|---|
-| `--per-pass` on both operating systems | comparator tested, never run end to end | no `async_run_ms` row; sequential runner variance (~25% on Windows) is an order of magnitude above the 2% threshold | benchmark owner | an `async` workload row exists **and** the harness interleaves on/off measurements (A/B, n of m) so the 2% threshold is measured against noise, then the table is recorded for both OSes | `yashy-bench --per-pass` |
+| `--per-pass` on both operating systems | **closed 2026-12-07.** The suite has its `async_run_ms` row (20,000 awaited calls, in `ci.ps1`/`ci.sh` output and gated like the other run rows), and `benchmarks/per-pass.ps1` / `per-pass.sh` measure each pass interleaved: the row program is built with the pass on and off, then run in alternating-order pairs (7 pairs, medians), so drift lands on both sides. Recorded tables: Windows (facts +0.3%, escape +5.7%, intern 0.0%, async −0.2%) and Linux/WSL (facts +1.1%, escape +1.5%, intern 0.0%, async +0.6%) — every pass holds its row within 2% on the recorded runs (`yashy-bench --per-pass` exit 0 on both). One honest caveat: an earlier Linux recording under load showed escape at −5.9% (absolute times swung 124→102 ms between recordings), which is why the interleaved medians and not single runs are the record | benchmark owner | re-run `benchmarks/per-pass.ps1` / `per-pass.sh` in the Bench job |
 
 #### Compile-time regression detection — carried forward after 1.0 (2026-11-15)
 

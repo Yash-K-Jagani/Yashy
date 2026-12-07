@@ -1,0 +1,23 @@
+// The async row's workload: one awaited call per iteration, so the run
+// time is dominated by task poll/suspend machinery (the `async` pass).
+// Prints the closed-form sum for n = 20,000: n*(n+1)/2 with each step
+// adding (i + 1), i.e. 200010000.
+
+async fn step(int x) -> int {
+    return x + 1;
+}
+
+async fn run() -> int {
+    let total = 0;
+    let int i = 0;
+    while i < 20000 {
+        let int stepped = step(i).await;
+        total = total + stepped;
+        i = i + 1;
+    }
+    return total;
+}
+
+fn main() {
+    print(block_on(run()));
+}

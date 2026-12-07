@@ -148,6 +148,7 @@ $helloYashy = Join-Path $build "hello-yashy$exe"
 $largeYashy = Join-Path $build "large-yashy$exe"
 $wordcountYashy = Join-Path $build "wordcount-yashy$exe"
 $mapsYashy = Join-Path $build "maps-yashy$exe"
+$asyncYashy = Join-Path $build "async-yashy$exe"
 $promoteYashy = Join-Path $build "promote-yashy$exe"
 
 $fibPair = Measure-Median-Pair {
@@ -168,6 +169,7 @@ $largeCompile = Measure-Median {
 # the plan gates the run row only.
 Invoke-Tool $yashyc (@('build', "$bench\wordcount.ya", '-o', $wordcountYashy, '--release') + $noOptArgs) 'yashyc build wordcount'
 Invoke-Tool $yashyc (@('build', "$bench\maps.ya", '-o', $mapsYashy, '--release') + $noOptArgs) 'yashyc build maps'
+Invoke-Tool $yashyc (@('build', "$bench\async_run.ya", '-o', $asyncYashy, '--release') + $noOptArgs) 'yashyc build async_run'
 # The comparable-integer program: its compile row is not claimed, so the build
 # is untimed, but its run row is (see fib_wrap_ratio in the header).
 Invoke-Tool $yashyc (@('build', "$bench\fib-wrap.ya", '-o', $fibWrapYashy, '--release') + $noOptArgs) 'yashyc build fib-wrap'
@@ -196,6 +198,15 @@ $mapsRun = Measure-Median {
         throw "yashyc maps failed (exit $LASTEXITCODE):`n$runOut"
     }
     $script:mapsOut = $runOut
+} $Runs
+
+$asyncOut = ''
+$asyncRun = Measure-Median {
+    $runOut = (& $asyncYashy 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) {
+        throw "yashyc async_run failed (exit $LASTEXITCODE):`n$runOut"
+    }
+    $script:asyncOut = $runOut
 } $Runs
 
 # The ~1,000-line program is already built for its compile row; its run row is
@@ -300,6 +311,9 @@ if ($mapsOut -ne '134999550000') {
 if ($largeOut -ne '123255') {
     throw "yashyc large printed '$largeOut', expected 123255"
 }
+if ($asyncOut -ne '200010000') {
+    throw "yashyc async_run printed '$asyncOut', expected 200010000"
+}
 
 $fibBytes = (Get-Item $fibYashy).Length
 $helloBytes = (Get-Item $helloYashy).Length
@@ -310,6 +324,7 @@ $largeCompileText = Format-Ms $largeCompile
 $fibRunText = Format-Ms $fibRun
 $wordcountRunText = Format-Ms $wordcountRun
 $mapsRunText = Format-Ms $mapsRun
+$asyncRunText = Format-Ms $asyncRun
 $largeRunText = Format-Ms $largeRun
 
 Write-Output "fib output: $yashyOut"
@@ -322,6 +337,7 @@ Write-Output ("large compile ms: {0}" -f $largeCompileText)
 Write-Output ("fib run ms: {0}" -f $fibRunText)
 Write-Output ("wordcount run ms: {0}" -f $wordcountRunText)
 Write-Output ("maps run ms: {0}" -f $mapsRunText)
+Write-Output ("async run ms: {0}" -f $asyncRunText)
 Write-Output ("release run ms: {0}" -f $largeRunText)
 Write-Output "fib binary bytes: $fibBytes"
 Write-Output "hello binary bytes: $helloBytes"
@@ -374,6 +390,7 @@ if ($Output) {
         "large_compile_ms=$largeCompileText"
         "wordcount_run_ms=$wordcountRunText"
         "maps_run_ms=$mapsRunText"
+        "async_run_ms=$asyncRunText"
         "release_run_ms=$largeRunText"
     )
     if ($promotedSites -ne '') {
