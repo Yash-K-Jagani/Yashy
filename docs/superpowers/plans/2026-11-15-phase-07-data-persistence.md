@@ -184,13 +184,17 @@ used that way.
   values. The renamed `packages/db/tests/query_test.ya` pins the injection
   corpus. `db_codec.ya` round-trips int, text, `Option[string]` and a four-field
   record in declaration order, and refuses an unknown version. Both harnesses
-  report zero leaks. `derive(Encode)`/`derive(Decode)` now synthesize
-  self-contained codec methods over `int` fields (Phase 4, `8951382`), and
-  `crates/yashy-driver/tests/codec_derive.rs` pins the round trip and the
-  malformed-wire error paths. The explicit `codec` functions remain for
+  report zero leaks. `derive(Encode)`/`derive(Decode)` synthesize codec
+  methods over `int` fields (Phase 4, `8951382`), generating the `codec`
+  wire form — calling `codec.encode_int`/`codec.decode_int` per field when
+  the module imports `codec`, the identical bytes inline otherwise
+  (2026-12-07) — and
+  `crates/yashy-driver/tests/codec_derive.rs` pins the round trip in both
+  spellings and the malformed-wire error paths. The explicit `codec` functions remain for
   `string`/`Option` fields. A derived `decode` now answers
-  `Result[T, codec.CodecError]` with the builtin `BadField` and `BadFieldCount`
-  variants, registered by the checker and emitted by the backend alongside
+  `Result[T, codec.CodecError]` with `BadField(index)` naming the failed
+  field and `BadFieldCount` for trailing bytes,
+  registered by the checker and emitted by the backend alongside
   `io.Error`; `crates/yashy-driver/tests/codec_derive.rs` switches on both.
 - [x] **Step 2: Values never become SQL.** The builder has no `raw` escape
   hatch in safe code; an identifier is a `Table`/`Column` value, not a string;

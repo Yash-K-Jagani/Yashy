@@ -447,12 +447,19 @@ reads. The bounded pool gained its hooks: timeout policy
 caller's clock, `health_check`, and the JSON `exit_report` — all pinned
 in `packages/db/tests/interface.ya`.
 
-**Dated exception (2026-11-24): compiler derives for codecs.** The `Encode`
-and `Decode` derives from Phase 4 and a typed `CodecError` are not wired to the
-`codec.ya` functions; the package uses explicit encode/decode functions with
-string reasons. Owner: language owner with the db maintainer. Closes when a
-derive generates calls into the codec and a typed error names the field that
-failed.
+**Dated exception (2026-11-24): compiler derives for codecs — closed
+2026-12-07.** `derive(Encode)`/`derive(Decode)` now generate the `codec`
+wire form (version byte, then `<len>:<digits>` per int field, declaration
+order): a module that imports `codec` gets bodies calling
+`codec.encode_int`/`codec.decode_int` per field, and any other module gets
+the identical bytes spelled inline, so the wire form never depends on an
+unasked-for package. `codec.CodecError.BadField` carries the zero-based
+index of the field that failed (`BadFieldCount` covers trailing bytes), so
+a decode failure names its field as a typed value. `--test codec_derive`
+pins the round trip in both spellings, the malformed-wire refusals, and
+the field index (a corrupt second field reports `BadField(1)`). The
+explicit `codec` functions keep string reasons for `string`/`Option`
+fields, which the int-only derive still refuses by name.
 
 **Dated exceptions (2026-11-24): Redis — closed 2026-12-06.** The loopback
 client is green, and the three rows owned then have landed: a multi-command
@@ -523,7 +530,7 @@ coverage in CI. Owner: db/runtime maintainer.
 builder, codecs, migrations, pool and shop example are landed with green
 zero-leak harnesses, and the PostgreSQL and MySQL/MariaDB connectors landed on
 2026-12-07. The carried-forward rows are the Docker two-OS matrix, TLS/ALPN,
-compiler codec derives, migration/CLI and pool hooks, the
+migration/CLI and pool hooks, the
 shop tutorial chapter, and the rows specific to SQLite and Redis. Each has a
 date, owner and closing condition above; none blocks the phase.
 
@@ -1380,7 +1387,7 @@ dropped:
   enforces `clock` and `proc` grants as well as filesystem and environment,
   and `allowed-builders` refuses a provenance statement from an unknown builder.
 - Phase 7 codecs: `derive(Decode)` answers with a typed
-  `codec.CodecError` (`BadField`, `BadFieldCount`); the explicit string/Option
+  `codec.CodecError` (`BadField(index)`, `BadFieldCount`); the explicit string/Option
   codecs still use string errors.
 - Phase 14: self-host differential, reproducible bootstrap, normative spec,
   conformance suite, release/tag gates, channels, advisory feed,

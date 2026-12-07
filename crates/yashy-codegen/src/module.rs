@@ -336,7 +336,11 @@ impl Module {
             .iter()
             .map(|name| VariantRepr {
                 name: (*name).to_string(),
-                fields: Vec::new(),
+                fields: if *name == "BadField" {
+                    vec![(None, TypeKind::I64)]
+                } else {
+                    Vec::new()
+                },
             })
             .collect();
         module.define_enum("codec.CodecError", codec_variants, false);

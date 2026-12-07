@@ -532,91 +532,463 @@ fn expand_enum(
     }
 }
 
-/// Build an `Encode`/`Decode` pair over the struct's `int` fields.
-///
-/// The wire form is the field values in declaration order, separated by `:`.
-/// `Encode` calls `str_from_i64` on each field; `Decode` splits the wire, parses
-/// each part with `parse_i64`, and builds the struct only when every part is a
-/// whole number. Neither method depends on a package, so a derive works in a
-/// project that has no codec dependency.
-fn codec_methods(name: &str, fields: &[FieldDef], span: Span) -> Vec<Item> {
-    let mut wire = Expr::Literal(
-        Literal::Str(StringLit {
-            bytes: Vec::new(),
-            value: String::new(),
-        }),
-        span,
-    );
-    for (index, field_def) in fields.iter().enumerate() {
-        if index > 0 {
-            wire = binary(BinOp::Add, wire, text(":".to_string(), span), span);
-        }
-        let value = call(
-            "str_from_i64",
-            vec![field(ident_expr("self", span), &field_def.name, span)],
+/// A `codec.CodecError.BadField(index)` construction: the typed error that
+/// names the zero-based field which failed to decode.
+fn bad_field(index: usize, span: Span) -> Expr {
+    Expr::Call {
+        callee: vec![
+            "codec".to_string(),
+            "CodecError".to_string(),
+            "BadField".to_string(),
+        ],
+        type_args: Vec::new(),
+        args: vec![CallArg {
+            name: None,
+            value: integer(index as i64, span),
             span,
-        );
-        wire = binary(BinOp::Add, wire, value, span);
+        }],
+        unsafe_call: false,
+        span,
     }
-    let encode = method(
-        "encode",
-        vec![receiver(span)],
-        "string",
-        returning(wire, span),
-        span,
-    );
+}
 
-    let parts = Stmt::Let {
-        name: "parts".to_string(),
-        ty: Some(TypeExpr::Slice(
-            Box::new(TypeExpr::Name("string".to_string(), span)),
-            span,
-        )),
-        init: Expr::MethodCall {
-            receiver: Box::new(ident_expr("wire", span)),
-            method: "split".to_string(),
-            args: vec![text(":".to_string(), span)],
-            span,
-        },
+fn bad_field_count(span: Span) -> Expr {
+    codec_error("BadFieldCount", span)
+}
+
+fn err_return(error: Expr, span: Span) -> Stmt {
+    Stmt::Return(Some(call("Err", vec![error], span)), span)
+}
+
+fn method_call(receiver: Expr, method_name: &str, args: Vec<Expr>, span: Span) -> Expr {
+    Expr::MethodCall {
+        receiver: Box::new(receiver),
+        method: method_name.to_string(),
+        args,
         span,
-    };
-    let count_stmt = Stmt::If {
+    }
+}
+
+fn call_path(path: &[&str], args: Vec<Expr>, span: Span) -> Expr {
+    Expr::Call {
+        callee: path.iter().map(|part| part.to_string()).collect(),
+        type_args: Vec::new(),
+        args: args
+            .into_iter()
+            .map(|value| CallArg {
+                name: None,
+                value,
+                span,
+            })
+            .collect(),
+        unsafe_call: false,
+        span,
+    }
+}
+
+fn let_stmt(name: &str, init: Expr, span: Span) -> Stmt {
+    Stmt::Let {
+        name: name.to_string(),
+        ty: None,
+        init,
+        span,
+    }
+}
+
+fn const_stmt(name: &str, init: Expr, span: Span) -> Stmt {
+    Stmt::Const {
+        name: name.to_string(),
+        ty: None,
+        init,
+        span,
+    }
+}
+
+fn assign_stmt(name: &str, value: Expr, span: Span) -> Stmt {
+    Stmt::Assign {
+        target: ident_expr(name, span),
+        value,
+        span,
+    }
+}
+
+/// One guard: `if cond { return Err(error) }` with no else.
+fn guard(cond: Expr, error: Expr, span: Span) -> Stmt {
+    Stmt::If {
         init: None,
-        cond: binary(
-            BinOp::Ne,
-            Expr::MethodCall {
-                receiver: Box::new(ident_expr("parts", span)),
-                method: "len".to_string(),
-                args: Vec::new(),
-                span,
-            },
-            integer(fields.len() as i64, span),
-            span,
-        ),
+        cond,
         then_block: Block {
-            stmts: returning(
-                call("Err", vec![codec_error("BadFieldCount", span)], span),
-                span,
-            ),
+            stmts: vec![err_return(error, span)],
             span,
         },
         else_block: None,
         span,
+    }
+}
+
+/// `if let Some(binding) = value { then } else { return Err(error) }`.
+fn if_let_some_or(binding: &str, value: Expr, then: Vec<Stmt>, error: Expr, span: Span) -> Stmt {
+    Stmt::IfLet {
+        pattern: Pattern::TupleVariant {
+            path: vec!["Some".to_string()],
+            args: vec![Pattern::Binding {
+                name: binding.to_string(),
+                span,
+            }],
+            span,
+        },
+        value,
+        then_block: Block { stmts: then, span },
+        else_block: Some(Block {
+            stmts: vec![err_return(error, span)],
+            span,
+        }),
+        span,
+    }
+}
+
+/// Build an `Encode`/`Decode` pair over the struct's `int` fields, in the
+/// `codec` package's wire form: a version byte (1) then, per field, the
+/// field's own encoding (`<len>:<digits>` for an int), in declaration
+/// order. When the program imports `codec`, the generated bodies call
+/// `codec.encode_int`/`codec.decode_int` per field; otherwise they spell
+/// the same bytes inline, so the wire form is identical either way and a
+/// derive never depends on a package it did not ask for. A decode failure
+/// names its field: `BadField(index)`, and trailing bytes are
+/// `BadFieldCount`.
+fn codec_methods(name: &str, fields: &[FieldDef], span: Span, codec_imported: bool) -> Vec<Item> {
+    let encode = if codec_imported {
+        let mut wire = text(String::new(), span);
+        for field_def in fields {
+            let encoded = call_path(
+                &["codec", "encode_int"],
+                vec![field(ident_expr("self", span), &field_def.name, span)],
+                span,
+            );
+            wire = binary(BinOp::Add, wire, encoded, span);
+        }
+        method(
+            "encode",
+            vec![receiver(span)],
+            "string",
+            returning(wire, span),
+            span,
+        )
+    } else {
+        let mut stmts = vec![let_stmt("wire", text(String::new(), span), span)];
+        for (index, field_def) in fields.iter().enumerate() {
+            let digits = format!("digits_{index}");
+            stmts.push(const_stmt(
+                &digits,
+                call(
+                    "str_from_i64",
+                    vec![field(ident_expr("self", span), &field_def.name, span)],
+                    span,
+                ),
+                span,
+            ));
+            let length = call(
+                "str_from_i64",
+                vec![method_call(
+                    ident_expr(&digits, span),
+                    "len",
+                    Vec::new(),
+                    span,
+                )],
+                span,
+            );
+            let mut value = binary(BinOp::Add, text("\u{1}".to_string(), span), length, span);
+            value = binary(BinOp::Add, value, text(":".to_string(), span), span);
+            value = binary(BinOp::Add, value, ident_expr(&digits, span), span);
+            stmts.push(assign_stmt(
+                "wire",
+                binary(BinOp::Add, ident_expr("wire", span), value, span),
+                span,
+            ));
+        }
+        stmts.push(Stmt::Return(Some(ident_expr("wire", span)), span));
+        method("encode", vec![receiver(span)], "string", stmts, span)
     };
 
-    // Build the nested if-lets from the inside out: the innermost body
-    // constructs the struct, and each enclosing layer binds one parsed field.
-    let mut body = returning(
-        call(
+    let mut stmts = vec![let_stmt("offset", integer(0, span), span)];
+    for index in 0..fields.len() {
+        stmts.push(let_stmt(&format!("field_{index}"), integer(0, span), span));
+    }
+    for index in 0..fields.len() {
+        let bad = || bad_field(index, span);
+        // Guards: a field must start inside the wire, at a version byte.
+        stmts.push(guard(
+            binary(
+                BinOp::Ge,
+                ident_expr("offset", span),
+                method_call(ident_expr("wire", span), "len", Vec::new(), span),
+                span,
+            ),
+            bad(),
+            span,
+        ));
+        stmts.push(const_stmt(
+            &format!("version_{index}"),
+            method_call(
+                ident_expr("wire", span),
+                "byte_at",
+                vec![ident_expr("offset", span)],
+                span,
+            ),
+            span,
+        ));
+        stmts.push(guard(
+            binary(
+                BinOp::Ne,
+                method_call(
+                    ident_expr(&format!("version_{index}"), span),
+                    "to_int",
+                    Vec::new(),
+                    span,
+                ),
+                integer(1, span),
+                span,
+            ),
+            bad(),
+            span,
+        ));
+        let rest = format!("rest_{index}");
+        stmts.push(const_stmt(
+            &rest,
+            method_call(
+                ident_expr("wire", span),
+                "slice",
+                vec![
+                    binary(
+                        BinOp::Add,
+                        ident_expr("offset", span),
+                        integer(1, span),
+                        span,
+                    ),
+                    method_call(ident_expr("wire", span), "len", Vec::new(), span),
+                ],
+                span,
+            ),
+            span,
+        ));
+        let colon = format!("colon_{index}");
+        stmts.push(const_stmt(
+            &colon,
+            method_call(
+                ident_expr(&rest, span),
+                "index_of",
+                vec![text(":".to_string(), span)],
+                span,
+            ),
+            span,
+        ));
+        // Innermost success path, wrapped outward in if-lets whose else
+        // branches name this field.
+        let end_name = format!("end_{index}");
+        let field_wire = format!("fieldwire_{index}");
+        let mut inner: Vec<Stmt> = Vec::new();
+        if codec_imported {
+            let decoded_name = format!("decoded_{index}");
+            inner.push(const_stmt(
+                &decoded_name,
+                call_path(
+                    &["codec", "decode_int"],
+                    vec![ident_expr(&field_wire, span)],
+                    span,
+                ),
+                span,
+            ));
+            inner.push(Stmt::IfLet {
+                pattern: Pattern::TupleVariant {
+                    path: vec!["Ok".to_string()],
+                    args: vec![Pattern::Binding {
+                        name: format!("value_{index}"),
+                        span,
+                    }],
+                    span,
+                },
+                value: ident_expr(&decoded_name, span),
+                then_block: Block {
+                    stmts: vec![
+                        assign_stmt(
+                            &format!("field_{index}"),
+                            ident_expr(&format!("value_{index}"), span),
+                            span,
+                        ),
+                        assign_stmt("offset", ident_expr(&end_name, span), span),
+                    ],
+                    span,
+                },
+                else_block: Some(Block {
+                    stmts: vec![err_return(bad(), span)],
+                    span,
+                }),
+                span,
+            });
+        } else {
+            let digits_name = format!("digits_{index}");
+            inner.push(const_stmt(
+                &digits_name,
+                method_call(
+                    ident_expr(&field_wire, span),
+                    "slice",
+                    vec![
+                        binary(
+                            BinOp::Add,
+                            ident_expr(&format!("rel_{index}"), span),
+                            integer(2, span),
+                            span,
+                        ),
+                        method_call(ident_expr(&field_wire, span), "len", Vec::new(), span),
+                    ],
+                    span,
+                ),
+                span,
+            ));
+            inner.push(const_stmt(
+                &format!("parsed_{index}"),
+                method_call(
+                    ident_expr(&digits_name, span),
+                    "parse_i64",
+                    Vec::new(),
+                    span,
+                ),
+                span,
+            ));
+            inner.push(if_let_some_or(
+                &format!("value_{index}"),
+                ident_expr(&format!("parsed_{index}"), span),
+                vec![
+                    assign_stmt(
+                        &format!("field_{index}"),
+                        ident_expr(&format!("value_{index}"), span),
+                        span,
+                    ),
+                    assign_stmt("offset", ident_expr(&end_name, span), span),
+                ],
+                bad(),
+                span,
+            ));
+        }
+        // End-of-field arithmetic and the slice every decoder reads.
+        let mut with_end: Vec<Stmt> = Vec::new();
+        with_end.push(const_stmt(
+            &end_name,
+            binary(
+                BinOp::Add,
+                binary(
+                    BinOp::Add,
+                    binary(
+                        BinOp::Add,
+                        ident_expr("offset", span),
+                        integer(1, span),
+                        span,
+                    ),
+                    ident_expr(&format!("rel_{index}"), span),
+                    span,
+                ),
+                binary(
+                    BinOp::Add,
+                    integer(1, span),
+                    ident_expr(&format!("size_{index}"), span),
+                    span,
+                ),
+                span,
+            ),
+            span,
+        ));
+        with_end.push(guard(
+            binary(
+                BinOp::Or,
+                binary(
+                    BinOp::Le,
+                    ident_expr(&format!("size_{index}"), span),
+                    integer(0, span),
+                    span,
+                ),
+                binary(
+                    BinOp::Gt,
+                    ident_expr(&end_name, span),
+                    method_call(ident_expr("wire", span), "len", Vec::new(), span),
+                    span,
+                ),
+                span,
+            ),
+            bad(),
+            span,
+        ));
+        with_end.push(const_stmt(
+            &field_wire,
+            method_call(
+                ident_expr("wire", span),
+                "slice",
+                vec![ident_expr("offset", span), ident_expr(&end_name, span)],
+                span,
+            ),
+            span,
+        ));
+        with_end.extend(inner);
+        // Size parsing wraps the end/slice/decode body: `head = rest[..rel]`,
+        // `parsed_size = head.parse_i64()`, then the body under
+        // `if let Some(size)`.
+        let size_iflet = if_let_some_or(
+            &format!("size_{index}"),
+            ident_expr(&format!("parsed_size_{index}"), span),
+            with_end,
+            bad(),
+            span,
+        );
+        let mut with_size: Vec<Stmt> = Vec::new();
+        with_size.push(const_stmt(
+            &format!("head_{index}"),
+            method_call(
+                ident_expr(&rest, span),
+                "slice",
+                vec![integer(0, span), ident_expr(&format!("rel_{index}"), span)],
+                span,
+            ),
+            span,
+        ));
+        with_size.push(const_stmt(
+            &format!("parsed_size_{index}"),
+            method_call(
+                ident_expr(&format!("head_{index}"), span),
+                "parse_i64",
+                Vec::new(),
+                span,
+            ),
+            span,
+        ));
+        with_size.push(size_iflet);
+        stmts.push(if_let_some_or(
+            &format!("rel_{index}"),
+            ident_expr(&colon, span),
+            with_size,
+            bad(),
+            span,
+        ));
+    }
+    stmts.push(guard(
+        binary(
+            BinOp::Ne,
+            ident_expr("offset", span),
+            method_call(ident_expr("wire", span), "len", Vec::new(), span),
+            span,
+        ),
+        bad_field_count(span),
+        span,
+    ));
+    stmts.push(Stmt::Return(
+        Some(call(
             "Ok",
             vec![Expr::StructLit {
                 path: vec![name.to_string()],
                 fields: fields
                     .iter()
                     .enumerate()
-                    .map(|(index, field)| {
+                    .map(|(index, field_def)| {
                         (
-                            field.name.clone(),
+                            field_def.name.clone(),
                             ident_expr(&format!("field_{index}"), span),
                             span,
                         )
@@ -626,52 +998,13 @@ fn codec_methods(name: &str, fields: &[FieldDef], span: Span) -> Vec<Item> {
                 span,
             }],
             span,
-        ),
+        )),
         span,
-    );
-    let bad_field = || returning(call("Err", vec![codec_error("BadField", span)], span), span);
-    let if_let_some = |binding: &str, value: Expr, then: Vec<Stmt>| -> Vec<Stmt> {
-        vec![Stmt::IfLet {
-            pattern: Pattern::TupleVariant {
-                path: vec!["Some".to_string()],
-                args: vec![Pattern::Binding {
-                    name: binding.to_string(),
-                    span,
-                }],
-                span,
-            },
-            value,
-            then_block: Block { stmts: then, span },
-            else_block: Some(Block {
-                stmts: bad_field(),
-                span,
-            }),
-            span,
-        }]
-    };
-    for index in (0..fields.len()).rev() {
-        let part = format!("part_{index}");
-        let binding = format!("field_{index}");
-        let parsed = Expr::MethodCall {
-            receiver: Box::new(ident_expr(&part, span)),
-            method: "parse_i64".to_string(),
-            args: Vec::new(),
-            span,
-        };
-        body = if_let_some(&binding, parsed, body);
-        let indexed = Expr::Index {
-            base: Box::new(ident_expr("parts", span)),
-            index: Box::new(integer(index as i64, span)),
-            span,
-        };
-        body = if_let_some(&part, indexed, body);
-    }
-    let mut stmts = vec![parts, count_stmt];
-    stmts.extend(body);
-    // A final unreachable return satisfies the checker's control-flow walk: an
-    // if-let with an else that returns is sound, but the walk does not prove it.
+    ));
+    // A final unreachable return satisfies the checker's control-flow walk,
+    // as it did for the previous split-based decoder.
     stmts.push(Stmt::Return(
-        Some(call("Err", vec![codec_error("BadField", span)], span)),
+        Some(call("Err", vec![bad_field(0, span)], span)),
         span,
     ));
     let decode = method_typed(
@@ -692,10 +1025,14 @@ fn codec_methods(name: &str, fields: &[FieldDef], span: Span) -> Vec<Item> {
     );
     vec![encode, decode]
 }
-
 /// Return the program with one synthesized impl per derive name. Errors name
 /// the field that could not be handled; the caller reports them at the clause.
 pub fn expand(program: &Program) -> Result<Program, Vec<(Span, String)>> {
+    // A module that imports `codec` gets derived bodies that call it;
+    // any other module gets the identical wire form spelled inline.
+    let codec_imported = program.items.iter().any(|item| {
+        matches!(item, Item::Import { path, .. } if path.last().is_some_and(|last| last == "codec"))
+    });
     let mut errors = Vec::new();
     let mut added = Vec::new();
     for item in &program.items {
@@ -886,7 +1223,7 @@ pub fn expand(program: &Program) -> Result<Program, Vec<(Span, String)>> {
                                 ));
                                 continue;
                             }
-                            let mut methods = codec_methods(name, fields, *span);
+                            let mut methods = codec_methods(name, fields, *span, codec_imported);
                             let chosen = if derive == "Encode" {
                                 vec![methods.remove(0)]
                             } else {

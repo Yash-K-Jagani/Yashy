@@ -16660,11 +16660,20 @@ fn builtin_enums() -> HashMap<String, EnumSig> {
         .iter()
         .map(|name| VariantDef {
             name: (*name).to_string(),
-            fields: Vec::new(),
+            // `BadField` carries the zero-based index of the field that
+            // failed to decode, so a caller can name it in a diagnostic.
+            fields: if *name == "BadField" {
+                vec![VariantField::Positional {
+                    ty: TypeExpr::Name("int".to_string(), Span::new(0, 0)),
+                    span: Span::new(0, 0),
+                }]
+            } else {
+                Vec::new()
+            },
             span: Span::new(0, 0),
         })
         .collect();
-    let codec_payloads = vec![Vec::new(); codec_variants.len()];
+    let codec_payloads = vec![vec![TypeKind::I64], Vec::new()];
     enums.insert(
         "codec.CodecError".to_string(),
         EnumSig {

@@ -7,17 +7,27 @@ mod common;
 use std::process::Command;
 
 fn run(name: &str, body: &str) -> (String, String, bool) {
-    let dir = common::work_dir(name);
     let source = format!(
         "struct Pair derive(Encode, Decode) {{ a: int, b: int }}\nfn main() {{\n{body}\n}}\n"
     );
-    common::write(&dir, "main.ya", &source);
+    run_source(name, &source)
+}
+
+fn run_source(name: &str, source: &str) -> (String, String, bool) {
+    let dir = common::work_dir(name);
+    common::write(&dir, "main.ya", source);
     let exe = dir.join(format!("main{}", std::env::consts::EXE_SUFFIX));
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let paths = common::search_path(&[
+        root.join("crates/yashy-stdlib/yashy"),
+        root.join("packages/db/src"),
+    ]);
     let build = Command::new(common::yashyc())
         .arg("build")
         .arg(dir.join("main.ya"))
         .arg("-o")
         .arg(&exe)
+        .env("YASHY_PATH", &paths)
         .current_dir(&dir)
         .output()
         .expect("the compiler must run");
@@ -45,7 +55,8 @@ fn a_derived_codec_round_trips() {
                 };";
     let (stdout, stderr, ok) = run("codec-derive-roundtrip", body);
     assert!(ok, "{stderr}");
-    assert_eq!(stdout, "42:-7\n42:-7\n");
+    // The codec wire form: a version byte then `<len>:<digits>` per field.
+    assert_eq!(stdout, "\u{1}2:42\u{1}2:-7\n42:-7\n");
 }
 
 #[test]
@@ -66,13 +77,54 @@ fn a_malformed_wire_names_the_typed_codec_error() {
                     case Err(error) { \
                         switch error { \
                             case codec.CodecError.BadFieldCount { print(\"count\"); } \
-                            case codec.CodecError.BadField { print(\"field\"); } \
+                            case BadField(index) { print(\"field ${index}\"); } \
                         } \
                     } \
                 };";
     let (stdout, stderr, ok) = run("codec-derive-typed-error", body);
     assert!(ok, "{stderr}");
-    assert_eq!(stdout, "count\n");
+    assert_eq!(stdout, "field 0\n");
+}
+
+#[test]
+fn a_bad_second_field_names_its_index() {
+    let body = "let p = Pair { a: 42, b: -7 }; \
+                let encoded = p.encode(); \
+                let wire = encoded.slice(0, 5) + string.from_byte(1) + \"3:xyz\"; \
+                switch Pair::decode(wire) { \
+                    case Ok(_) { print(\"unexpected\"); } \
+                    case Err(error) { \
+                        switch error { \
+                            case codec.CodecError.BadFieldCount { print(\"count\"); } \
+                            case BadField(index) { print(\"field ${index}\"); } \
+                        } \
+                    } \
+                };";
+    let source = format!(
+        "import string;\nstruct Pair derive(Encode, Decode) {{ a: int, b: int }}\nfn main() {{\n{body}\n}}\n"
+    );
+    let (stdout, stderr, ok) = run_source("codec-derive-bad-second", &source);
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "field 1\n");
+}
+
+#[test]
+fn a_codec_imported_derive_calls_into_the_codec() {
+    let source = "import codec;\n\
+        struct Pair derive(Encode, Decode) { a: int, b: int }\n\
+        fn main() {\n\
+            let p = Pair { a: 42, b: -7 };\n\
+            let wire = p.encode();\n\
+            print(wire);\n\
+            switch Pair::decode(wire) {\n\
+                case Ok(q) { print(str_from_i64(q.a) + \":\" + str_from_i64(q.b)); }\n\
+                case Err(_) { print(\"bad\"); }\n\
+            };\n\
+        }\n";
+    let (stdout, stderr, ok) = run_source("codec-derive-imported", source);
+    assert!(ok, "{stderr}");
+    // Identical bytes to the self-contained spelling: same wire form.
+    assert_eq!(stdout, "\u{1}2:42\u{1}2:-7\n42:-7\n");
 }
 
 #[test]
