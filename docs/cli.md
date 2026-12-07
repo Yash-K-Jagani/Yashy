@@ -1812,6 +1812,17 @@ glob in its file name — `link "native/mbedtls/library/*.c"` — to compile
 every matching vendored source in name order. This is how `packages/tls`
 builds its pinned mbedTLS; see its `VENDOR.md`.
 
+`libs = ["pq"]` names a system library by stem. The driver links the first
+matching file in a declared `lib-dirs` entry (`libpq.dll.a`, `libpq.so`,
+`libpq.lib`, `pq.lib`, `libpq.a` on a GNU target; `pq.lib`/`libpq.lib` on
+MSVC) and otherwise falls back to the linker's own search (`-lpq`, or
+`/DEFAULTLIB:pq.lib`). A `[native]` entry may name the environment variable
+that locates the dependency — `lib-dirs = ["${YASHY_POSTGRES_HOME}/lib"]` —
+so the manifest does not commit one machine's install directory; the
+expansion happens once at manifest load, and an unset variable is an error
+at the table line rather than an empty include path. `packages/postgres` and
+`packages/mysql` use all three.
+
 ```text
 yashyc sbom [dir] --format spdx-json
 yashyc verify-package <tarball> [--registry <dir>]

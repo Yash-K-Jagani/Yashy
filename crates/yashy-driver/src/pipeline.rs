@@ -1710,6 +1710,27 @@ fn expand_link_glob(resolved: &Path) -> Vec<PathBuf> {
 pub fn native_dirs(sources: &SourceMap) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut includes: Vec<PathBuf> = Vec::new();
     let mut lib_dirs: Vec<PathBuf> = Vec::new();
+    for (root, native) in native_tables(sources) {
+        for entry in &native.include {
+            let resolved = root.join(entry);
+            if !includes.contains(&resolved) {
+                includes.push(resolved);
+            }
+        }
+        for entry in &native.lib_dirs {
+            let resolved = root.join(entry);
+            if !lib_dirs.contains(&resolved) {
+                lib_dirs.push(resolved);
+            }
+        }
+    }
+    (includes, lib_dirs)
+}
+
+/// Every package's `[native]` table that takes part in this build, beside the
+/// package root its relative paths resolve against, in first-seen order.
+fn native_tables(sources: &SourceMap) -> Vec<(PathBuf, yashy_manifest::NativeDeps)> {
+    let mut tables: Vec<(PathBuf, yashy_manifest::NativeDeps)> = Vec::new();
     let mut roots: std::collections::BTreeMap<PathBuf, Option<yashy_manifest::NativeDeps>> =
         std::collections::BTreeMap::new();
     for index in 0..sources.len() {
@@ -1728,17 +1749,8 @@ pub fn native_dirs(sources: &SourceMap) -> (Vec<PathBuf>, Vec<PathBuf>) {
                 )
                 .clone();
             if let Some(native) = native {
-                for entry in &native.include {
-                    let resolved = root.join(entry);
-                    if !includes.contains(&resolved) {
-                        includes.push(resolved);
-                    }
-                }
-                for entry in &native.lib_dirs {
-                    let resolved = root.join(entry);
-                    if !lib_dirs.contains(&resolved) {
-                        lib_dirs.push(resolved);
-                    }
+                if !tables.iter().any(|(seen, _)| *seen == root) {
+                    tables.push((root.clone(), native));
                 }
             }
             if root.join("yashy.toml").is_file() {
@@ -1747,7 +1759,68 @@ pub fn native_dirs(sources: &SourceMap) -> (Vec<PathBuf>, Vec<PathBuf>) {
             dir = current.parent();
         }
     }
-    (includes, lib_dirs)
+    tables
+}
+
+/// The linker arguments for every library a package's `[native]` table names.
+///
+/// A stem (`pq`) is resolved to the first matching file in a declared
+/// `lib-dirs` entry — the spellings a GNU linker and an MSVC linker each
+/// accept — and falls back to the linker's own search (`-lpq`, or
+/// `/DEFAULTLIB:pq.lib` on MSVC). An exact file name or path is passed as
+/// written. Resolving against the declared directories is what lets the same
+/// manifest name a system library on either platform.
+pub fn native_libraries(sources: &SourceMap, target: &str, lib_dirs: &[PathBuf]) -> Vec<String> {
+    let mut flags: Vec<String> = Vec::new();
+    for (_root, native) in native_tables(sources) {
+        for name in &native.libs {
+            for flag in library_flags(name, lib_dirs, target) {
+                if !flags.contains(&flag) {
+                    flags.push(flag);
+                }
+            }
+        }
+    }
+    flags
+}
+
+fn library_flags(name: &str, lib_dirs: &[PathBuf], target: &str) -> Vec<String> {
+    let path = Path::new(name);
+    if path.is_absolute() || name.contains('/') || name.contains('\\') {
+        return vec![display(path)];
+    }
+    let msvc = target.contains("msvc");
+    let candidates: Vec<PathBuf> = if msvc {
+        vec![
+            PathBuf::from(format!("{name}.lib")),
+            PathBuf::from(format!("lib{name}.lib")),
+        ]
+    } else {
+        // Import libraries win over a static archive of the same name: a
+        // Windows install that ships both wants the DLL's import library, and
+        // on Unix the shared object is the library the program was built
+        // against. A static-only install still resolves through `.a`.
+        vec![
+            PathBuf::from(format!("lib{name}.dll.a")),
+            PathBuf::from(format!("lib{name}.so")),
+            PathBuf::from(format!("lib{name}.lib")),
+            PathBuf::from(format!("{name}.lib")),
+            PathBuf::from(format!("lib{name}.a")),
+        ]
+    };
+    for dir in lib_dirs {
+        for candidate in &candidates {
+            let full = dir.join(candidate);
+            if full.is_file() {
+                return vec![display(&full)];
+            }
+        }
+    }
+    if msvc {
+        vec![format!("-Wl,/DEFAULTLIB:{name}.lib")]
+    } else {
+        vec![format!("-l{name}")]
+    }
 }
 
 /// The libraries a platform needs whether or not a program names them.
@@ -2924,6 +2997,10 @@ fn link_arguments(
     // calls `sqrt` would not find it. The `link` directives come first so a
     // failure quotes the user's intent before the platform defaults.
     let mut libraries = link_directives(hir);
+    // A system library a package names (`[native] libs`) links like a
+    // `link` directive: after the objects that reference it, before the
+    // platform defaults.
+    libraries.extend(native_libraries(sources, target, &native_lib_dirs));
     // On Windows the math functions live in the CRT: there is no separate `m`
     // library to name, and MSVC has no `m.lib` for `-lm` to resolve against.
     // Dropping the flag here is what lets one source file say `link "m"` for
@@ -3702,9 +3779,9 @@ fn write_or_report(path: &Path, bytes: &[u8], entry_name: &str) -> Result<(), Ve
 #[cfg(test)]
 mod tests {
     use super::{
-        cached_runtime_object, clear_profiles, expand_link_glob, fast_linker_flags,
+        cached_runtime_object, clear_profiles, display, expand_link_glob, fast_linker_flags,
         first_meaningful_line, fnv1a, instrumented_output, merge_profiles, missing_library,
-        native_dirs, opaque_pointers_args_for, parse_clang_major, pgo_dir,
+        native_dirs, native_libraries, opaque_pointers_args_for, parse_clang_major, pgo_dir,
         platform_library_flags, reproducible_linker_flags, runtime_cache_dir,
         runtime_cache_key, sanitizer_flags, BuildOptions, CpuTarget, OptLevel, FNV_OFFSET_BASIS,
     };
@@ -4257,6 +4334,52 @@ mod tests {
         let (includes, lib_dirs) = native_dirs(&sources);
         assert_eq!(includes, vec![dir.join("native/mbedtls/include")]);
         assert_eq!(lib_dirs, vec![dir.join("native/lib")]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_package_native_table_names_system_libraries() {
+        // A system dependency is linked by stem (`pq`), and the declared
+        // library directory decides which file that is: the exact `.lib` an
+        // MSVC linker wants, or the GNU spelling. Without a match the
+        // linker's own search names the stem.
+        let dir = std::env::temp_dir().join(format!("yashy-native-libs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).expect("the test must make its fixture");
+        fs::create_dir_all(dir.join("native/lib")).expect("the test must make its fixture");
+        fs::write(dir.join("native/lib/libpq.lib"), "").expect("the fixture library must write");
+        fs::write(
+            dir.join("yashy.toml"),
+            "[package]\nname = \"pg\"\nversion = \"1.0.0\"\n\n\
+             [native]\nlib-dirs = [\"native/lib\"]\nlibs = [\"pq\"]\n",
+        )
+        .expect("the fixture manifest must write");
+        let mut sources = yashy_common::SourceMap::new();
+        sources.add_file(
+            dir.join("src").join("pg.ya").to_string_lossy().into_owned(),
+            "fn main() {}\n".to_string(),
+        );
+
+        let (_, lib_dirs) = native_dirs(&sources);
+        let resolved = display(&dir.join("native/lib").join("libpq.lib"));
+        assert_eq!(
+            native_libraries(&sources, "x86_64-pc-windows-msvc", &lib_dirs),
+            vec![resolved.clone()]
+        );
+        assert_eq!(
+            native_libraries(&sources, "x86_64-unknown-linux-gnu", &lib_dirs),
+            vec![resolved]
+        );
+        // No declared directory holds it: fall back to the linker's search.
+        assert_eq!(
+            native_libraries(&sources, "x86_64-unknown-linux-gnu", &[]),
+            vec!["-lpq".to_string()]
+        );
+        assert_eq!(
+            native_libraries(&sources, "x86_64-pc-windows-msvc", &[]),
+            vec!["-Wl,/DEFAULTLIB:pq.lib".to_string()]
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

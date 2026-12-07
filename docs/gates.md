@@ -456,14 +456,39 @@ and the in-memory CRUD matrix is green. Four rows remain owned:
 | WAL mode opt-in | **closed 2026-12-06.** `journal_mode(db, mode)` whitelists the mode and answers what SQLite reports; `packages/sqlite/tests/wal.ya` pins `wal` persisting across a reopen | — | — |
 | Shared `db.Value` results | **closed 2026-12-06.** sqlite maps its column tags into `db.value.Value` (`column_value`) and builds the shared `db.row.Row` (`row`), with `column_name`/`column_double` shim entries; `packages/sqlite/tests/values.ya` pins int/float/text/blob/null through `--test sqlite` | — | — |
 
-**Dated exception (2026-11-24): PostgreSQL and MySQL (Task 3).** Neither host
-has libpq or MariaDB development headers, and the `link` convention cannot
-build a multi-header C library or find a system library that is not installed.
-A wire-protocol client written in Yashy would be a homegrown driver, which the
-plan forbids. Owner: db/runtime maintainer. Closes when native dependencies
-can carry include paths and a pinned libpq/MariaDB connector builds, with
-Docker fixtures for the CRUD, unique/serialization/deadlock and TLS-negative
-rows on both operating systems.
+**Dated exception (2026-11-24): PostgreSQL and MySQL (Task 3) — closed
+2026-12-07 except the Docker two-OS matrix.** The `[native]` table now carries
+system libraries (`libs = ["pq"]`) and expands `${YASHY_POSTGRES_HOME}` /
+`${YASHY_MARIADB_HOME}` at manifest load, so a host install can be named
+without committing one machine's path.
+
+`packages/postgres` vendors and pins the libpq headers (`NATIVE.lock`,
+`--test native_pins`), binds parameters through libpq, and carries the server's
+SQLSTATE as a typed error (`23505` unique, `40001` serialization, `40P01`
+deadlock, `57014` canceled), mapping results into `db.value`/`db.row`.
+`--test postgres` starts a throwaway `initdb`/`pg_ctl` cluster — no Docker —
+and runs CRUD, a unique violation, a serialization conflict that must retry, a
+threaded deadlock, a statement timeout, a rollback, a verified
+`sslmode=verify-full` connection and a refused mismatched hostname, all under a
+zero leak report.
+
+`packages/mysql` vendors and pins the MariaDB Connector/C headers, prepares
+`?` statements (text and binary, NUL-safe), and carries the numeric code and
+SQLSTATE as a typed error (`1062` duplicate, `1205` lock wait, `1213`
+deadlock, `1969` statement timeout). `--test mysql` starts a throwaway
+`mariadb-install-db`/`mariadbd` server with the TLS fixtures' certificate and
+runs CRUD, a duplicate key, a rollback, a lock wait timeout, a threaded
+deadlock, a `max_statement_time` cancellation, a verified TLS connection and a
+wrong-CA refusal (`2026`), all under a zero leak report. One limitation is
+named rather than papered over: the connector's Windows schannel backend
+verifies the certificate chain but not the hostname, so the connector asserts
+the chain and not the name; a TLS backend that checks the name would tighten
+that and is a follow-up, not a claim.
+
+Both rows above are recorded on Windows x86-64; a host without the server skips
+with one diagnostic line. What remains, and keeps this entry open: the Docker
+fixture matrix on both operating systems the plan names, so Linux gets the same
+coverage in CI. Owner: db/runtime maintainer.
 
 ### Phase 7 — patterns and named arguments
 
@@ -479,7 +504,8 @@ rows on both operating systems.
 
 **Phase 7 closed (2026-11-24).** The `db` interface, SQLite, Redis, query
 builder, codecs, migrations, pool and shop example are landed with green
-zero-leak harnesses. The carried-forward rows are PostgreSQL/MySQL, TLS/ALPN,
+zero-leak harnesses, and the PostgreSQL and MySQL/MariaDB connectors landed on
+2026-12-07. The carried-forward rows are the Docker two-OS matrix, TLS/ALPN,
 the 50-client load, compiler codec derives, migration/CLI and pool hooks, the
 shop tutorial chapter, and the rows specific to SQLite and Redis. Each has a
 date, owner and closing condition above; none blocks the phase.

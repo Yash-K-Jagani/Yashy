@@ -1,0 +1,4 @@
+# Native dependency pins for the postgres package. See VENDOR.md.
+# Format: name=version:sha256 over the vendored files concatenated in
+# path order (paths relative to packages/postgres/, LF-normalised).
+libpq-headers=19:c505e643b72ede1864195b14e4a0819261faf0202e937d1e68c3f08dbf8f2bab

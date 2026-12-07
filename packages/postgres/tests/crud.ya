@@ -1,0 +1,269 @@
+// PostgreSQL CRUD, error classification and TLS against a live server.
+//
+// The server is started by the Rust harness (`--test postgres`) and its
+// connection strings arrive in the environment. The program covers the
+// Task 3 matrix the plan names: connect, CRUD with bound parameters, a
+// unique violation, a serializable transaction that must retry, a statement
+// timeout, a rolled-back transaction, TLS verification and a TLS refusal.
+// Every handle is released and the leak report must read zero.
+
+import postgres;
+import row;
+import value;
+import sync;
+import atomic;
+
+fn connection_string(string name, string fallback) -> string {
+    if let Some(text) = getenv(name) {
+        return text;
+    }
+    return fallback;
+}
+
+fn expect_ok(Result[int, postgres.Error] result, string what) -> int {
+    if let Ok(changed) = result {
+        return changed;
+    }
+    panic(what);
+}
+
+fn run(int db, string sql) {
+    const outcome = postgres.exec(db, sql);
+    if let Err(error) = outcome {
+        panic("postgres: " + postgres.message(error));
+    }
+}
+
+/// One racer: lock `first`, meet the other at the barrier, then ask for
+/// `second`. The server sees the cycle and aborts exactly one transaction
+/// with `40P01`; the count records that.
+fn deadlock_round(Barrier gate, AtomicI64 observed, string first, string second) {
+    const local = connection_string("YASHY_PG_CONNINFO",
+        "host=127.0.0.1 port=5432 user=postgres dbname=postgres sslmode=disable");
+    const opened = postgres.connect(local);
+    if let Ok(db) = opened {
+        run(db, "BEGIN");
+        run(db, first);
+        gate.wait();
+        const blocked = postgres.exec(db, second);
+        if let Err(error) = blocked {
+            if postgres.is_deadlock(error) {
+                observed.fetch_add(1, Ordering.SeqCst);
+            }
+        }
+        run(db, "ROLLBACK");
+        postgres.close(db);
+    }
+}
+
+fn deadlock_ab(Barrier gate, AtomicI64 observed) {
+    deadlock_round(gate, observed,
+        "UPDATE pg_item SET count = count + 1 WHERE name = 'dl_a'",
+        "UPDATE pg_item SET count = count + 1 WHERE name = 'dl_b'");
+}
+
+fn deadlock_ba(Barrier gate, AtomicI64 observed) {
+    deadlock_round(gate, observed,
+        "UPDATE pg_item SET count = count + 1 WHERE name = 'dl_b'",
+        "UPDATE pg_item SET count = count + 1 WHERE name = 'dl_a'");
+}
+
+fn main() {
+    const library_version = postgres.version();
+    assert(library_version.len() > 0);
+
+    const local = connection_string("YASHY_PG_CONNINFO",
+        "host=127.0.0.1 port=5432 user=postgres dbname=postgres sslmode=disable");
+    const opened = postgres.connect(local);
+    let int db = 0;
+    if let Ok(handle) = opened {
+        db = handle;
+    } else {
+        panic("postgres: could not connect");
+    }
+
+    assert(expect_ok(postgres.exec(db, "DROP TABLE IF EXISTS pg_item"), "drop") >= 0);
+    assert(expect_ok(postgres.exec(db, "CREATE TABLE pg_item (id serial PRIMARY KEY, name text UNIQUE NOT NULL, count int NOT NULL, price numeric(10,2) NOT NULL, active bool NOT NULL, blob bytea)"), "create") == 0);
+    assert(expect_ok(postgres.exec(db, "INSERT INTO pg_item (name, count, price, active) VALUES ('tea', 3, 9.50, true)"), "insert") == 1);
+
+    // Bound parameters, one-based, exactly as the driver names them.
+    const insertion = postgres.prepare(db, "INSERT INTO pg_item (name, count, price, active, blob) VALUES ($1, $2, $3, $4, $5)");
+    if let Ok(stmt) = insertion {
+        assert(postgres.bind_text(stmt, 1, "coffee").matches (Ok(_)));
+        assert(postgres.bind_int(stmt, 2, 5).matches (Ok(_)));
+        assert(postgres.bind_text(stmt, 3, "4.25").matches (Ok(_)));
+        assert(postgres.bind_text(stmt, 4, "false").matches (Ok(_)));
+        assert(postgres.bind_text(stmt, 5, "\\x00ff").matches (Ok(_)));
+        assert(postgres.execute(stmt).matches (Ok(_)));
+        postgres.finalize(stmt);
+    } else {
+        panic("postgres: could not prepare an insert");
+    }
+
+    // A duplicate key is a typed error, not a message to search. It is not
+    // retryable; a serialization failure is.
+    const duplicate = postgres.exec(db, "INSERT INTO pg_item (name, count, price, active) VALUES ('tea', 1, 1.00, true)");
+    let bool unique_refused = false;
+    if let Err(error) = duplicate {
+        unique_refused = postgres.is_unique_violation(error) && !postgres.is_retryable(error);
+    }
+    assert(unique_refused);
+
+    // Read back every kind through both the cell accessors and the shared
+    // `db.row` model.
+    const selected = postgres.query(db, "SELECT name, count, price, active, blob FROM pg_item ORDER BY name");
+    if let Ok(rows) = selected {
+        assert(postgres.row_count(rows) == 2);
+        assert(postgres.columns(rows) == 5);
+        assert(postgres.column_name(rows, 0) == "name");
+        assert(postgres.column_oid(rows, 3) == 16);
+        assert(postgres.cell_type(rows, 0, 0) == 3);
+        assert(postgres.cell_text(rows, 0, 0) == "coffee");
+        assert(postgres.cell_type(rows, 0, 1) == 1);
+        assert(postgres.cell_int(rows, 0, 1) == 5);
+        assert(postgres.cell_type(rows, 0, 2) == 2);
+        assert(postgres.cell_double(rows, 0, 2) == 4.25);
+        assert(postgres.cell_text(rows, 0, 3) == "f");
+        assert(postgres.cell_type(rows, 0, 4) == 4);
+        const blob = postgres.cell_bytes(rows, 0, 4);
+        assert(blob.len() == 2);
+
+        const shared = postgres.row(rows, 0);
+        assert(row.column_count(shared) == 5);
+        const active = row.get(shared, "active");
+        if let Ok(cell) = active {
+            if let Some(flag) = cell {
+                assert(value.as_bool(flag).matches (Ok(false)));
+            } else {
+                panic("postgres: active came back null");
+            }
+        } else {
+            panic("postgres: active column is missing");
+        }
+        const count = row.get(shared, "count");
+        if let Ok(cell) = count {
+            if let Some(number) = cell {
+                assert(value.as_int(number).matches (Ok(5)));
+            } else {
+                panic("postgres: count came back null");
+            }
+        } else {
+            panic("postgres: count column is missing");
+        }
+        row.free_row(shared);
+        postgres.free_rows(rows);
+    } else {
+        panic("postgres: could not select");
+    }
+
+    // A rolled-back transaction leaves no row behind.
+    assert(expect_ok(postgres.exec(db, "BEGIN"), "begin") == 0);
+    assert(expect_ok(postgres.exec(db, "INSERT INTO pg_item (name, count, price, active) VALUES ('juice', 1, 1.00, true)"), "insert") == 1);
+    assert(expect_ok(postgres.exec(db, "ROLLBACK"), "rollback") == 0);
+    const counted = postgres.query(db, "SELECT count(*) FROM pg_item");
+    if let Ok(rows) = counted {
+        assert(postgres.cell_int(rows, 0, 0) == 2);
+        postgres.free_rows(rows);
+    } else {
+        panic("postgres: could not count");
+    }
+
+    // A real deadlock: two threads take the two row locks in opposite order.
+    // The server's detector must abort exactly one with `40P01`, which is
+    // retryable; the other completes.
+    assert(expect_ok(postgres.exec(db, "INSERT INTO pg_item (name, count, price, active) VALUES ('dl_a', 0, 0.00, true)"), "insert dl_a") == 1);
+    assert(expect_ok(postgres.exec(db, "INSERT INTO pg_item (name, count, price, active) VALUES ('dl_b', 0, 0.00, true)"), "insert dl_b") == 1);
+    const gate = sync.barrier(2);
+    const observed = atomic.atomic_i64(0);
+    const left = thread_spawn(deadlock_ab, gate, observed);
+    const right = thread_spawn(deadlock_ba, gate, observed);
+    thread_join(left);
+    thread_join(right);
+    assert(observed.load(Ordering.SeqCst) == 1);
+    assert(expect_ok(postgres.exec(db, "DELETE FROM pg_item WHERE name LIKE 'dl_%'"), "drop deadlock rows") == 2);
+
+    // Two serializable transactions: the second committer must observe
+    // `40001` and retry. The read establishes the older snapshot.
+    const first = postgres.connect(local);
+    const second = postgres.connect(local);
+    if let Ok(a) = first {
+        if let Ok(b) = second {
+            assert(expect_ok(postgres.exec(a, "BEGIN ISOLATION LEVEL SERIALIZABLE"), "begin a") == 0);
+            const snapshot = postgres.query(a, "SELECT count FROM pg_item WHERE name = 'tea'");
+            if let Ok(rows) = snapshot {
+                postgres.free_rows(rows);
+            }
+            assert(expect_ok(postgres.exec(b, "BEGIN ISOLATION LEVEL SERIALIZABLE"), "begin b") == 0);
+            assert(expect_ok(postgres.exec(b, "UPDATE pg_item SET count = count + 1 WHERE name = 'tea'"), "update b") == 1);
+            assert(expect_ok(postgres.exec(b, "COMMIT"), "commit b") == 0);
+
+            let bool retryable = false;
+            const conflict = postgres.exec(a, "UPDATE pg_item SET count = count + 1 WHERE name = 'tea'");
+            if let Err(error) = conflict {
+                retryable = postgres.is_serialization_failure(error) && postgres.is_retryable(error);
+            } else {
+                // Some builds surface the conflict at commit instead.
+                const committed = postgres.exec(a, "COMMIT");
+                if let Err(error) = committed {
+                    retryable = postgres.is_serialization_failure(error);
+                }
+            }
+            assert(retryable);
+            assert(expect_ok(postgres.exec(a, "ROLLBACK"), "rollback a") >= 0);
+            postgres.close(a);
+            postgres.close(b);
+        } else {
+            panic("postgres: could not open the second serializable connection");
+        }
+    } else {
+        panic("postgres: could not open the first serializable connection");
+    }
+
+    // A statement timeout cancels the query (`57014`) and leaves the
+    // connection usable.
+    assert(expect_ok(postgres.exec(db, "SET statement_timeout = '50ms'"), "timeout") == 0);
+    const slow = postgres.exec(db, "SELECT pg_sleep(1)");
+    let bool canceled = false;
+    if let Err(error) = slow {
+        canceled = postgres.is_query_canceled(error) && !postgres.is_retryable(error);
+    }
+    assert(canceled);
+    assert(expect_ok(postgres.exec(db, "SET statement_timeout = 0"), "timeout reset") == 0);
+
+    // TLS: a verified connection reports `t`; a hostname that the server
+    // certificate does not name is refused before any statement runs.
+    const tls = getenv("YASHY_PG_TLS_CONNINFO");
+    if let Some(conninfo) = tls {
+        const secured = postgres.connect(conninfo);
+        if let Ok(handle) = secured {
+            const ssl = postgres.query(handle, "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()");
+            if let Ok(rows) = ssl {
+                assert(postgres.row_count(rows) == 1);
+                assert(postgres.cell_text(rows, 0, 0) == "t");
+                postgres.free_rows(rows);
+            } else {
+                panic("postgres: could not read pg_stat_ssl");
+            }
+            postgres.close(handle);
+        } else {
+            if let Err(error) = secured {
+                panic("postgres: verified TLS connect failed: " + postgres.message(error));
+            }
+            panic("postgres: verified TLS connect failed");
+        }
+    }
+    const bad_tls = getenv("YASHY_PG_TLS_BAD_CONNINFO");
+    if let Some(conninfo) = bad_tls {
+        const refused = postgres.connect(conninfo);
+        let bool refused_with_message = false;
+        if let Err(error) = refused {
+            const text = postgres.message(error);
+            refused_with_message = text.len() > 0;
+        }
+        assert(refused_with_message);
+    }
+
+    assert(expect_ok(postgres.exec(db, "DROP TABLE pg_item"), "drop") == 0);
+    postgres.close(db);
+    print("postgres-ok");
+}

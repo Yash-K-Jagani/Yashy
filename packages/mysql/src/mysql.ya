@@ -1,0 +1,361 @@
+// MySQL and MariaDB through the host's MariaDB Connector/C (phase 7, Task 3).
+//
+// The connector owns the wire protocol, authentication and TLS; this
+// package's C shim is the boundary that turns Yashy strings into connector
+// arguments and a row into the shared `db.value` / `db.row` model. A program
+// never sees a raw pointer: it gets integer handles, and every failure is a
+// value carrying the server's message, numeric error code and SQLSTATE, so a
+// duplicate key (`1062`/`23000`) or a deadlock (`1213`/`40001`) is a
+// comparison, not a string search.
+//
+// The headers and the library are the host's install, located by `[native]`
+// in `yashy.toml` through `YASHY_MARIADB_HOME`; nothing machine-specific is
+// committed. TLS is the caller's policy: pass a CA file and `verify = true`
+// to require a verified server, or the empty string to allow a plaintext
+// connection explicitly.
+
+import row;
+import value;
+
+extern "C" link "../native/yashy_my_shim.c" {
+    unsafe fn c_connect(string host, int port, string user, string password, string database, string ca_file, bool verify) -> int link_name "yashy_my_connect";
+    unsafe fn c_close(int db) link_name "yashy_my_close";
+    unsafe fn c_exec(int db, string sql) -> int link_name "yashy_my_exec";
+    unsafe fn c_query(int db, string sql) -> int link_name "yashy_my_query";
+    unsafe fn c_prepare(int db, string sql) -> int link_name "yashy_my_prepare";
+    unsafe fn c_bind_text(int stmt, int index, string value) -> int link_name "yashy_my_bind_text";
+    unsafe fn c_bind_bytes(int stmt, int index, string value) -> int link_name "yashy_my_bind_bytes";
+    unsafe fn c_bind_int(int stmt, int index, int value) -> int link_name "yashy_my_bind_int";
+    unsafe fn c_bind_null(int stmt, int index) -> int link_name "yashy_my_bind_null";
+    unsafe fn c_execute(int stmt) -> int link_name "yashy_my_execute";
+    unsafe fn c_stmt_affected(int stmt) -> int link_name "yashy_my_stmt_affected";
+    unsafe fn c_finalize(int stmt) link_name "yashy_my_finalize";
+    unsafe fn c_result_finalize(int result) link_name "yashy_my_result_finalize";
+    unsafe fn c_row_count(int result) -> int link_name "yashy_my_row_count";
+    unsafe fn c_column_count(int result) -> int link_name "yashy_my_column_count";
+    unsafe fn c_column_name(int result, int column) -> string link_name "yashy_my_column_name";
+    unsafe fn c_cell_type(int result, int row, int column) -> int link_name "yashy_my_cell_type";
+    unsafe fn c_cell_text(int result, int row, int column) -> string link_name "yashy_my_cell_text";
+    unsafe fn c_cell_bytes(int result, int row, int column) -> string link_name "yashy_my_cell_bytes";
+    unsafe fn c_cell_int(int result, int row, int column) -> int link_name "yashy_my_cell_int";
+    unsafe fn c_cell_unsigned(int result, int row, int column) -> int link_name "yashy_my_cell_unsigned";
+    unsafe fn c_cell_double(int result, int row, int column) -> float link_name "yashy_my_cell_double";
+    unsafe fn c_ssl_cipher(int db) -> string link_name "yashy_my_ssl_cipher";
+    unsafe fn c_error_message() -> string link_name "yashy_my_error_message";
+    unsafe fn c_error_state() -> string link_name "yashy_my_error_state";
+    unsafe fn c_error_code() -> int link_name "yashy_my_error_code";
+    unsafe fn c_version() -> string link_name "yashy_my_version";
+}
+
+/// A failed operation, as the server described it. `code` is the connector's
+/// numeric error code (`0` when the server was never reached) and `sqlstate`
+/// is the five-character SQLSTATE.
+pub struct Error {
+    message: string,
+    sqlstate: string,
+    code: int,
+}
+
+/// The server's message.
+pub fn message(Error error) -> string {
+    return error.message;
+}
+
+/// The five-character SQLSTATE code, or the empty string.
+pub fn sqlstate(Error error) -> string {
+    return error.sqlstate;
+}
+
+/// The connector's numeric error code, or `0`.
+pub fn numeric_code(Error error) -> int {
+    return error.code;
+}
+
+/// A duplicate key (`1062`).
+pub fn is_duplicate_key(Error error) -> bool {
+    return error.code == 1062;
+}
+
+/// A deadlock (`1213`): the transaction can be retried.
+pub fn is_deadlock(Error error) -> bool {
+    return error.code == 1213;
+}
+
+/// A lock wait timeout (`1205`): the transaction can be retried.
+pub fn is_lock_wait_timeout(Error error) -> bool {
+    return error.code == 1205;
+}
+
+/// A statement interrupted by `KILL QUERY` (`1317`).
+pub fn is_query_interrupted(Error error) -> bool {
+    return error.code == 1317;
+}
+
+/// A statement stopped by `max_statement_time` (`1969`).
+pub fn is_statement_timeout(Error error) -> bool {
+    return error.code == 1969;
+}
+
+/// Whether retrying the transaction is the expected response.
+pub fn is_retryable(Error error) -> bool {
+    return is_deadlock(error) || is_lock_wait_timeout(error);
+}
+
+fn failure() -> Error {
+    return Error {
+        message: c_error_message(), sqlstate: c_error_state(), code: c_error_code()
+    };
+}
+
+/// The connector version the program is linked against.
+pub fn version() -> string {
+    return c_version();
+}
+
+/// The negotiated TLS cipher, or the empty string on a plaintext connection.
+pub fn ssl_cipher(int db) -> string {
+    return c_ssl_cipher(db);
+}
+
+/// Connect. An empty `ca_file` is an explicitly plaintext connection; with a
+/// CA file the connector verifies the server's certificate, and `verify`
+/// also requires the hostname to match.
+pub fn connect(string host, int port, string user, string password, string database, string ca_file, bool verify) -> Result[int, Error] {
+    const int handle = c_connect(host, port, user, password, database, ca_file, verify);
+    if handle == 0 {
+        return Err(failure());
+    }
+    return Ok(handle);
+}
+
+/// Close a connection. Prepared statements and result sets opened on it must
+/// be released first; handles are integers, so no library pointer survives.
+pub fn close(int db) {
+    c_close(db);
+}
+
+/// Run a statement with no result rows and answer the affected row count.
+/// DDL answers 0.
+pub fn exec(int db, string sql) -> Result[int, Error] {
+    const int changed = c_exec(db, sql);
+    if changed < 0 {
+        return Err(failure());
+    }
+    return Ok(changed);
+}
+
+/// A result set. Rows are addressed by position; release the handle with
+/// `free_rows` exactly once.
+pub struct Rows {
+    id: int,
+}
+
+/// Run a statement that returns rows (a `SELECT`, `SHOW`, or
+/// `INSERT ... RETURNING` where the server supports it).
+pub fn query(int db, string sql) -> Result[Rows, Error] {
+    const int id = c_query(db, sql);
+    if id == 0 {
+        return Err(failure());
+    }
+    return Ok(Rows { id: id });
+}
+
+/// A prepared statement: the SQL is parsed and planned once, and bound
+/// parameters are values, never text spliced into the statement.
+pub struct Statement {
+    id: int,
+    db: int,
+}
+
+/// Prepare a statement. Placeholders are `?`, as MySQL writes them.
+pub fn prepare(int db, string sql) -> Result[Statement, Error] {
+    const int id = c_prepare(db, sql);
+    if id == 0 {
+        return Err(failure());
+    }
+    return Ok(Statement { id: id, db: db });
+}
+
+/// Bind a text parameter, one-based.
+pub fn bind_text(Statement statement, int index, string value) -> Result[int, Error] {
+    if c_bind_text(statement.id, index, value) != 0 {
+        return Err(failure());
+    }
+    return Ok(index);
+}
+
+/// Bind a binary parameter (a `BLOB` column). The value's bytes are copied
+/// with its length, so a NUL byte is data, not a terminator.
+pub fn bind_bytes(Statement statement, int index, string value) -> Result[int, Error] {
+    if c_bind_bytes(statement.id, index, value) != 0 {
+        return Err(failure());
+    }
+    return Ok(index);
+}
+
+/// Bind an integer parameter, one-based.
+pub fn bind_int(Statement statement, int index, int value) -> Result[int, Error] {
+    if c_bind_int(statement.id, index, value) != 0 {
+        return Err(failure());
+    }
+    return Ok(index);
+}
+
+/// Bind an explicit NULL, so a missing value is never a sentinel.
+pub fn bind_null(Statement statement, int index) -> Result[int, Error] {
+    if c_bind_null(statement.id, index) != 0 {
+        return Err(failure());
+    }
+    return Ok(index);
+}
+
+/// Execute a prepared statement that returns rows. A statement with no result
+/// set answers an empty `Rows`, so `free_rows` stays unconditional.
+pub fn execute(Statement statement) -> Result[Rows, Error] {
+    const int id = c_execute(statement.id);
+    if id < 0 {
+        return Err(failure());
+    }
+    return Ok(Rows { id: id });
+}
+
+/// Execute a prepared statement that changes rows and answer the affected
+/// count (`0` for a statement that matched nothing).
+pub fn execute_update(Statement statement) -> Result[int, Error] {
+    const int id = c_execute(statement.id);
+    if id < 0 {
+        return Err(failure());
+    }
+    if id > 0 {
+        const wrapped = Rows { id: id };
+        free_rows(wrapped);
+    }
+    return Ok(c_stmt_affected(statement.id));
+}
+
+/// Release a prepared statement.
+pub fn finalize(Statement statement) {
+    c_finalize(statement.id);
+}
+
+/// The number of rows in a result set.
+pub fn row_count(Rows rows) -> int {
+    return c_row_count(rows.id);
+}
+
+/// The number of columns in a result set.
+pub fn columns(Rows rows) -> int {
+    return c_column_count(rows.id);
+}
+
+/// The declared name of one column.
+pub fn column_name(Rows rows, int column) -> string {
+    return c_column_name(rows.id, column);
+}
+
+/// The shared `db.value` kind of one cell: 1 int, 2 float, 3 text, 4 bytes,
+/// 5 null.
+pub fn cell_type(Rows rows, int index, int column) -> int {
+    return c_cell_type(rows.id, index, column);
+}
+
+/// One cell as text. A null is the empty string and `cell_type` says so.
+pub fn cell_text(Rows rows, int index, int column) -> string {
+    return c_cell_text(rows.id, index, column);
+}
+
+/// One cell as raw bytes (a `BLOB` column).
+pub fn cell_bytes(Rows rows, int index, int column) -> string {
+    return c_cell_bytes(rows.id, index, column);
+}
+
+/// One cell as a signed integer.
+pub fn cell_int(Rows rows, int index, int column) -> int {
+    return c_cell_int(rows.id, index, column);
+}
+
+/// One cell as an unsigned integer (`BIGINT UNSIGNED` above `i64::MAX`).
+pub fn cell_unsigned(Rows rows, int index, int column) -> int {
+    return c_cell_unsigned(rows.id, index, column);
+}
+
+/// One cell as a float.
+pub fn cell_double(Rows rows, int index, int column) -> float {
+    return c_cell_double(rows.id, index, column);
+}
+
+/// One cell as the shared `db.value.Value`.
+pub fn value(Rows rows, int index, int column) -> value.Value {
+    const tag = cell_type(rows, index, column);
+    if tag == 1 {
+        return value.int_value(cell_int(rows, index, column));
+    }
+    if tag == 2 {
+        return value.float_value(cell_double(rows, index, column));
+    }
+    if tag == 3 {
+        return value.text(cell_text(rows, index, column));
+    }
+    if tag == 4 {
+        return value.bytes(cell_bytes(rows, index, column));
+    }
+    return value.null();
+}
+
+/// One row as the shared `db.row.Row`. The caller owns the row's arrays:
+/// release it with `db.row.free_row` exactly once.
+pub fn row(Rows rows, int index) -> row.Row {
+    let []string names = []string {};
+    let []int kinds = []int {};
+    let []int numbers = []int {};
+    let []float reals = []float {};
+    let []string texts = []string {};
+    let []bool flags = []bool {};
+    const count = columns(rows);
+    let int column = 0;
+    while column < count {
+        names.push(column_name(rows, column));
+        const tag = cell_type(rows, index, column);
+        if tag == 1 {
+            kinds.push(1);
+            numbers.push(cell_int(rows, index, column));
+            reals.push(0.0);
+            texts.push("");
+            flags.push(false);
+        } else if tag == 2 {
+            kinds.push(2);
+            numbers.push(0);
+            reals.push(cell_double(rows, index, column));
+            texts.push("");
+            flags.push(false);
+        } else if tag == 3 || tag == 4 {
+            let string text = "";
+            if tag == 4 {
+                text = cell_bytes(rows, index, column);
+            } else {
+                text = cell_text(rows, index, column);
+            }
+            kinds.push(tag);
+            numbers.push(0);
+            reals.push(0.0);
+            texts.push(text);
+            flags.push(false);
+        } else {
+            kinds.push(0);
+            numbers.push(0);
+            reals.push(0.0);
+            texts.push("");
+            flags.push(false);
+        }
+        column = column + 1;
+    }
+    return row.make_row(names, kinds, numbers, reals, texts, flags);
+}
+
+/// Release a result set. A handle of `0` (a statement with no rows) is a
+/// no-op, so release is unconditional.
+pub fn free_rows(Rows rows) {
+    if rows.id > 0 {
+        c_result_finalize(rows.id);
+    }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "mysql"
+version = "1.0.0"
+license = "LGPL-2.1-only"
+description = "MySQL and MariaDB through the host's MariaDB Connector/C, with typed errors"
+
+# The headers are vendored and pinned; the connector itself is the host's
+# install, so its directory comes from the environment rather than a committed
+# path (see VENDOR.md).
+[native]
+include = ["native/include"]
+lib-dirs = ["${YASHY_MARIADB_HOME}/lib"]
+libs = ["mariadb"]

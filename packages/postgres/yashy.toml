@@ -1,0 +1,14 @@
+[package]
+name = "postgres"
+version = "1.0.0"
+license = "PostgreSQL"
+description = "PostgreSQL through the host's libpq, with SQLSTATE-classified errors"
+
+# The vendored libpq headers are relative to this package. The library is the
+# host's install, so its directory comes from the environment rather than a
+# committed path; `yashyc` reads `YASHY_POSTGRES_HOME` from the build
+# environment (see VENDOR.md).
+[native]
+include = ["native/include"]
+lib-dirs = ["${YASHY_POSTGRES_HOME}/lib"]
+libs = ["pq"]

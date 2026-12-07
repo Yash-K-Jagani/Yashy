@@ -1,0 +1,5 @@
+# Native dependency pins for the mysql package. See VENDOR.md.
+# Format: name=version:sha256 over the vendored files concatenated in
+# path order (paths relative to packages/mysql/, sorted by file name and
+# LF-normalised).
+mariadb-headers=3.4:5587743b00bbb190c82b7515fed746db1698acb54800a89b0fb056a5c8656895

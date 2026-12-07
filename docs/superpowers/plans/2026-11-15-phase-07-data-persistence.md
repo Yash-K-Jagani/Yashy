@@ -111,12 +111,20 @@ used that way.
 - Create: `packages/postgres/` (libpq wrapper), `packages/mysql/` (MariaDB connector wrapper)
 - Test: `packages/postgres/tests/`, `packages/mysql/tests/` (fixtures via Docker in CI; skipped with a diagnostic when unavailable)
 
-> **Closed with a carried-forward exception (2026-11-24).** Neither host has
-> the libpq or MariaDB development headers, and no local database fixture is
-> available. Under the compiler's `link` convention a driver must either ship
-> a single C source or name a library the linker can find; neither condition
-> holds. The whole task is an owned exception in `docs/gates.md`; no partial or
-> homegrown wire protocol is shipped.
+> **PostgreSQL and MySQL closed 2026-12-07, except the Docker matrix.** The
+> `[native]` manifest table learned `libs` and `${ENV}` expansion for a host
+> install, so `packages/postgres` wraps the host's libpq and `packages/mysql`
+> wraps the host's MariaDB Connector/C: both vendor and pin their headers
+> (`NATIVE.lock`), bind parameters, and carry the server's error classification
+> as typed values (PostgreSQL SQLSTATE `23505`/`40001`/`40P01`/`57014`; MySQL
+> numeric `1062`/`1205`/`1213`/`1969`) so a retry decision is a comparison.
+> `--test postgres` starts a throwaway `initdb`/`pg_ctl` cluster and
+> `--test mysql` a throwaway `mariadb-install-db`/`mariadbd` server (no
+> Docker); each runs the CRUD/unique/serialization-or-lock/deadlock/timeout
+> matrix with a threaded deadlock, proves verified TLS and a TLS refusal, and
+> requires a zero leak report. The connector's schannel backend verifies the
+> certificate chain but not the hostname, which is named in `docs/gates.md`
+> rather than claimed. The Docker two-OS matrix remains the dated exception.
 
 - [x] **Step 1: Write the failing test.** Connect over TCP and TLS; run the
   CRUD matrix; a unique violation, a serialization failure and a deadlock each
@@ -126,8 +134,9 @@ used that way.
   that requests TLS verifies the server; `sslmode=disable` exists for a local
   fixture and is reported. Credentials come from the environment or a secret
   source, never a checked-in default.
-- [x] **Step 3: Commit.** No PostgreSQL/MySQL code shipped; the whole task is
-  carried forward with the dated exception below.
+- [x] **Step 3: Commit.** Both halves shipped (`packages/postgres`,
+  `packages/mysql`, `--test postgres`, `--test mysql`, `--test native_pins`);
+  the Docker two-OS matrix is the dated exception in `docs/gates.md`.
 
 ### Task 4: Redis
 
@@ -277,8 +286,9 @@ used that way.
 
 **Phase 7 closes on 2026-11-24** with the carried-forward rows above as owned
 post-implementation follow-ups, not blocking work in this plan. Tasks 1, 2, 4,
-5, 6 and 7 landed code; Task 3 (PostgreSQL/MySQL) is carried forward in full.
-Every open row has a date, owner and closing condition in `docs/gates.md`.
+5, 6 and 7 landed code, and Task 3 (PostgreSQL/MySQL) landed on 2026-12-07 with
+the Docker two-OS matrix carried forward. Every open row has a date, owner and
+closing condition in `docs/gates.md`.
 
 ## Gates
 

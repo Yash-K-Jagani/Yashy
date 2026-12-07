@@ -61,17 +61,23 @@ pub struct Manifest {
 ///
 /// A package that vendors C sources (`extern "C" link "..."`) declares the
 /// compiler search paths those sources need here, rather than every consumer
-/// finding them by hand: a vendored library's headers under `include`, and
+/// finding them by hand: a vendored library's headers under `include`,
 /// directories holding the libraries its shim links against under
-/// `lib-dirs`. Both lists are relative to the package root; an absolute
-/// entry is taken as written. The driver adds them to the one clang
-/// invocation that compiles the program's link inputs.
+/// `lib-dirs`, and the library names themselves under `libs`. The two path
+/// lists are relative to the package root; an absolute entry is taken as
+/// written, and `${NAME}` expands an environment variable so a system
+/// dependency's install directory need not be committed. The driver adds
+/// them to the one clang invocation that compiles the program's link inputs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NativeDeps {
     /// Directories added as `-I` when link-input C sources are compiled.
     pub include: Vec<String>,
     /// Directories added as `-L` when the program links.
     pub lib_dirs: Vec<String>,
+    /// Libraries linked by name (`pq`, or an exact file such as
+    /// `libpq.lib`). A stem is resolved to the first matching file in a
+    /// declared `lib-dirs` entry, and falls back to the linker's own search.
+    pub libs: Vec<String>,
 }
 
 /// The `[workspace]` table. Members are paths relative to the root.
@@ -290,19 +296,74 @@ fn parse_native(root: &toml::Table, document: &Document) -> Result<Option<Native
             ("lib-dirs", Value::Array(items)) => {
                 native.lib_dirs = string_array(items, "native.lib-dirs", document)?;
             }
+            ("libs", Value::Array(items)) => {
+                native.libs = string_array(items, "native.libs", document)?;
+            }
             (key, _) => {
                 let location = document.location(&format!("native.{key}"));
                 return Err(ParseError {
                     line: location.line,
                     column: location.column,
                     message: format!(
-                        "`{key}` is not a native field; expected `include` or `lib-dirs`"
+                        "`{key}` is not a native field; expected `include`, `lib-dirs` or `libs`"
                     ),
                 });
             }
         }
     }
+    // A `[native]` path may name the environment variable that locates a
+    // system dependency (`"${YASHY_POSTGRES_HOME}/lib"`), so the package does
+    // not commit one machine's install directory. Every entry expands here,
+    // once, so the driver only ever sees a concrete path.
+    for (field, entries) in [
+        ("native.include", &mut native.include),
+        ("native.lib-dirs", &mut native.lib_dirs),
+        ("native.libs", &mut native.libs),
+    ] {
+        for entry in entries.iter_mut() {
+            *entry = expand_env(entry, field, document)?;
+        }
+    }
     Ok(Some(native))
+}
+
+/// Expand `${NAME}` references to environment variables.
+///
+/// The syntax is deliberately one form: a `$` not followed by `{` is literal,
+/// and an unset variable is an error naming the field, never an empty path
+/// that compiles against the wrong directory.
+fn expand_env(text: &str, field: &str, document: &Document) -> Result<String, ParseError> {
+    expand_env_with(text, |name| std::env::var(name).ok()).map_err(|name| {
+        let location = document.location(field);
+        ParseError {
+            line: location.line,
+            column: location.column,
+            message: format!("`{field}` names environment variable `{name}`, which is not set"),
+        }
+    })
+}
+
+/// The pure half of [`expand_env`], so a test can supply the lookup.
+fn expand_env_with(text: &str, lookup: impl Fn(&str) -> Option<String>) -> Result<String, String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else {
+            // An unterminated reference is literal text, not a panic.
+            out.push_str(&rest[start..]);
+            return Ok(out);
+        };
+        let name = &after[..end];
+        let Some(value) = lookup(name) else {
+            return Err(name.to_string());
+        };
+        out.push_str(&value);
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
 }
 
 /// Parse `[features]`: each feature names dependencies or other features.
@@ -877,6 +938,46 @@ assert = { }
         let error = Manifest::parse(&format!("{base}edition = \"2026\"\n"))
             .expect_err("an unknown edition is refused");
         assert!(error.message.contains("unknown edition"), "{}", error.message);
+    }
+
+    #[test]
+    fn native_paths_expand_environment_references() {
+        assert_eq!(
+            expand_env_with("${HOME}/lib", |name| (name == "HOME")
+                .then(|| "/opt/pg".into()))
+            .expect("a set variable expands"),
+            "/opt/pg/lib"
+        );
+        assert_eq!(
+            expand_env_with("native/lib", |_| None).expect("plain paths pass through"),
+            "native/lib"
+        );
+        assert_eq!(
+            expand_env_with("$HOME/lib", |_| None).expect("a bare $ is literal"),
+            "$HOME/lib"
+        );
+        assert_eq!(
+            expand_env_with("${A}${B}", |name| Some(name.to_lowercase())).expect("two references"),
+            "ab"
+        );
+        let missing =
+            expand_env_with("${PG_HOME}/lib", |_| None).expect_err("an unset variable is an error");
+        assert_eq!(missing, "PG_HOME");
+    }
+
+    #[test]
+    fn an_unset_native_environment_variable_is_reported_at_the_table() {
+        let error = Manifest::parse(
+            "[package]\nname = \"pg\"\nversion = \"1.0.0\"\n\n\
+             [native]\nlib-dirs = [\"${YASHY_TEST_MISSING_POSTGRES_HOME}/lib\"]\n",
+        )
+        .expect_err("an unset variable must be refused");
+        assert!(
+            error.message.contains("YASHY_TEST_MISSING_POSTGRES_HOME"),
+            "the error names the variable: {}",
+            error.message
+        );
+        assert_eq!(error.line, 6);
     }
 
     #[test]

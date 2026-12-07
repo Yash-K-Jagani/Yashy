@@ -98,12 +98,13 @@ fn every_invalid_manifest_is_e1800_at_the_named_line() {
 fn a_native_table_names_the_vendored_search_paths() {
     let manifest = Manifest::parse(
         "[package]\nname = \"tls\"\nversion = \"1.0.0\"\n\n\
-         [native]\ninclude = [\"native/mbedtls/include\"]\nlib-dirs = [\"native/lib\"]\n",
+         [native]\ninclude = [\"native/mbedtls/include\"]\nlib-dirs = [\"native/lib\"]\nlibs = [\"pq\"]\n",
     )
     .expect("a native table must parse");
     let native = manifest.native.expect("the native table is present");
     assert_eq!(native.include, ["native/mbedtls/include"]);
     assert_eq!(native.lib_dirs, ["native/lib"]);
+    assert_eq!(native.libs, ["pq"]);
 
     // A misspelled field is an error at its line, not a silently skipped
     // include directory that fails later inside clang.

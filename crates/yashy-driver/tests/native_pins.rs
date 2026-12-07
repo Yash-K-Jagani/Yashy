@@ -149,6 +149,134 @@ fn tls_vendored_sources_are_referenced_by_link_clauses() {
     );
 }
 
+/// The libpq headers `packages/postgres` compiles against, in pin order.
+const POSTGRES_HEADERS: [&str; 2] = ["native/include/libpq-fe.h", "native/include/postgres_ext.h"];
+
+#[test]
+fn postgres_native_lock_matches_the_vendored_headers() {
+    let lock = root().join("packages/postgres/NATIVE.lock");
+    let text = std::fs::read_to_string(&lock)
+        .unwrap_or_else(|error| panic!("{} must be readable: {error}", lock.display()));
+    let mut rows = 0;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (id, pinned) = line
+            .split_once('=')
+            .unwrap_or_else(|| panic!("malformed pin row: {line}"));
+        assert_eq!(id, "libpq-headers");
+        let (_version, expected) = pinned
+            .split_once(':')
+            .unwrap_or_else(|| panic!("malformed pin row: {line}"));
+        let mut all = Vec::new();
+        for relative in POSTGRES_HEADERS {
+            all.extend(bytes(&root().join("packages/postgres").join(relative)));
+        }
+        let actual = yashy_manifest::lock::sha256_hex(&all);
+        assert_eq!(
+            actual, expected,
+            "libpq-headers: VENDOR.md and NATIVE.lock disagree"
+        );
+        rows += 1;
+    }
+    assert_eq!(rows, 1);
+}
+
+#[test]
+fn postgres_shim_links_through_the_native_table() {
+    let module = root().join("packages/postgres/src/postgres.ya");
+    let text = std::fs::read_to_string(&module).expect("the postgres module must be readable");
+    assert!(
+        text.contains("native/yashy_pg_shim.c"),
+        "the module must link its shim"
+    );
+    let manifest = root().join("packages/postgres/yashy.toml");
+    let text = std::fs::read_to_string(&manifest).expect("the postgres manifest must be readable");
+    for needle in [
+        "native/include",
+        "${YASHY_POSTGRES_HOME}/lib",
+        "libs = [\"pq\"]",
+    ] {
+        assert!(text.contains(needle), "the manifest must name {needle}");
+    }
+}
+
+/// The MariaDB Connector/C headers `packages/mysql` compiles against, in the
+/// order the pin hashes them: every `.h` under `native/include`, by name.
+fn mysql_headers() -> Vec<String> {
+    let dir = root().join("packages/mysql/native/include");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|error| panic!("{} must be readable: {error}", dir.display()))
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.ends_with(".h").then_some(name)
+        })
+        .collect();
+    names.sort();
+    assert!(
+        !names.is_empty(),
+        "the mysql package must vendor its headers"
+    );
+    names
+        .into_iter()
+        .map(|name| format!("native/include/{name}"))
+        .collect()
+}
+
+#[test]
+fn mysql_native_lock_matches_the_vendored_headers() {
+    let lock = root().join("packages/mysql/NATIVE.lock");
+    let text = std::fs::read_to_string(&lock)
+        .unwrap_or_else(|error| panic!("{} must be readable: {error}", lock.display()));
+    let mut rows = 0;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (id, pinned) = line
+            .split_once('=')
+            .unwrap_or_else(|| panic!("malformed pin row: {line}"));
+        assert_eq!(id, "mariadb-headers");
+        let (_version, expected) = pinned
+            .split_once(':')
+            .unwrap_or_else(|| panic!("malformed pin row: {line}"));
+        let mut all = Vec::new();
+        for relative in mysql_headers() {
+            all.extend(bytes(&root().join("packages/mysql").join(relative)));
+        }
+        let actual = yashy_manifest::lock::sha256_hex(&all);
+        assert_eq!(
+            actual, expected,
+            "mariadb-headers: VENDOR.md and NATIVE.lock disagree"
+        );
+        rows += 1;
+    }
+    assert_eq!(rows, 1);
+}
+
+#[test]
+fn mysql_shim_links_through_the_native_table() {
+    let module = root().join("packages/mysql/src/mysql.ya");
+    let text = std::fs::read_to_string(&module).expect("the mysql module must be readable");
+    assert!(
+        text.contains("native/yashy_my_shim.c"),
+        "the module must link its shim"
+    );
+    let manifest = root().join("packages/mysql/yashy.toml");
+    let text = std::fs::read_to_string(&manifest).expect("the mysql manifest must be readable");
+    for needle in [
+        "native/include",
+        "${YASHY_MARIADB_HOME}/lib",
+        "libs = [\"mariadb\"]",
+    ] {
+        assert!(text.contains(needle), "the manifest must name {needle}");
+    }
+}
+
 #[test]
 fn every_pinned_source_is_referenced_by_a_link_clause() {
     let module = root().join("crates/yashy-stdlib/yashy/crypto.ya");

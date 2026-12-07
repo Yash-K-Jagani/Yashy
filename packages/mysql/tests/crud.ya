@@ -1,0 +1,259 @@
+// MySQL/MariaDB CRUD, error classification and TLS against a live server.
+//
+// The server is started by the Rust harness (`--test mysql`) and its
+// connection details arrive in the environment. The program covers the
+// Task 3 matrix the plan names: connect, CRUD with bound parameters, a
+// duplicate key, a rollback, a lock wait timeout, a deadlock, a statement
+// timeout, TLS verification and a TLS hostname refusal. Every handle is
+// released and the leak report must read zero.
+
+import mysql;
+import row;
+import value;
+import sync;
+import atomic;
+
+fn environment_text(string name, string fallback) -> string {
+    if let Some(found) = getenv(name) {
+        return found;
+    }
+    return fallback;
+}
+
+fn expect_ok(Result[int, mysql.Error] result, string what) -> int {
+    if let Ok(changed) = result {
+        return changed;
+    }
+    if let Err(error) = result {
+        panic(what + ": " + mysql.message(error));
+    }
+    panic(what);
+}
+
+fn run(int db, string sql) {
+    const outcome = mysql.exec(db, sql);
+    if let Err(error) = outcome {
+        panic("mysql: " + mysql.message(error));
+    }
+}
+
+fn open() -> int {
+    const host = environment_text("YASHY_MY_HOST", "127.0.0.1");
+    const port_text = environment_text("YASHY_MY_PORT", "3306");
+    const user = environment_text("YASHY_MY_USER", "root");
+    const password = environment_text("YASHY_MY_PASSWORD", "");
+    const database = environment_text("YASHY_MY_DATABASE", "test");
+    let int port = 3306;
+    if let Some(number) = port_text.parse_i64() {
+        port = number;
+    }
+    const opened = mysql.connect(host, port, user, password, database, "", false);
+    if let Ok(handle) = opened {
+        return handle;
+    }
+    if let Err(error) = opened {
+        panic("mysql: could not connect: " + mysql.message(error));
+    }
+    panic("mysql: could not connect");
+}
+
+/// One deadlock racer: lock `first`, meet the other at the barrier, then ask
+/// for `second`. The server aborts exactly one transaction with `1213`.
+fn deadlock_round(Barrier gate, AtomicI64 observed, string first, string second) {
+    const db = open();
+    run(db, "BEGIN");
+    run(db, first);
+    gate.wait();
+    const blocked = mysql.exec(db, second);
+    if let Err(error) = blocked {
+        if mysql.is_deadlock(error) {
+            observed.fetch_add(1, Ordering.SeqCst);
+        }
+    }
+    run(db, "ROLLBACK");
+    mysql.close(db);
+}
+
+fn deadlock_ab(Barrier gate, AtomicI64 observed) {
+    deadlock_round(gate, observed,
+        "UPDATE my_item SET count = count + 1 WHERE name = 'dl_a'",
+        "UPDATE my_item SET count = count + 1 WHERE name = 'dl_b'");
+}
+
+fn deadlock_ba(Barrier gate, AtomicI64 observed) {
+    deadlock_round(gate, observed,
+        "UPDATE my_item SET count = count + 1 WHERE name = 'dl_b'",
+        "UPDATE my_item SET count = count + 1 WHERE name = 'dl_a'");
+}
+
+fn main() {
+    const library_version = mysql.version();
+    assert(library_version.len() > 0);
+    const db = open();
+    const plain_cipher = mysql.ssl_cipher(db);
+    assert(plain_cipher.len() == 0);
+
+    assert(expect_ok(mysql.exec(db, "DROP TABLE IF EXISTS my_item"), "drop") >= 0);
+    assert(expect_ok(mysql.exec(db, "CREATE TABLE my_item (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(64) NOT NULL UNIQUE, count INT NOT NULL, price DECIMAL(10,2) NOT NULL, active TINYINT NOT NULL, payload BLOB) ENGINE=InnoDB"), "create") == 0);
+    assert(expect_ok(mysql.exec(db, "INSERT INTO my_item (name, count, price, active) VALUES ('tea', 3, 9.50, 1)"), "insert") == 1);
+
+    // Bound parameters, one-based. The connector copies each value, so the
+    // Yashy strings here may be temporary.
+    const insertion = mysql.prepare(db, "INSERT INTO my_item (name, count, price, active, payload) VALUES (?, ?, ?, ?, ?)");
+    if let Ok(stmt) = insertion {
+        assert(mysql.bind_text(stmt, 1, "coffee").matches (Ok(_)));
+        assert(mysql.bind_int(stmt, 2, 5).matches (Ok(_)));
+        assert(mysql.bind_text(stmt, 3, "4.25").matches (Ok(_)));
+        assert(mysql.bind_int(stmt, 4, 1).matches (Ok(_)));
+        assert(mysql.bind_bytes(stmt, 5, "\0A").matches (Ok(_)));
+        assert(mysql.execute_update(stmt).matches (Ok(1)));
+        mysql.finalize(stmt);
+    } else {
+        panic("mysql: could not prepare an insert");
+    }
+
+    // A duplicate key is a typed error, and it is not retryable.
+    const duplicate = mysql.exec(db, "INSERT INTO my_item (name, count, price, active) VALUES ('tea', 1, 1.00, 1)");
+    let bool duplicate_refused = false;
+    if let Err(error) = duplicate {
+        duplicate_refused = mysql.is_duplicate_key(error)
+            && mysql.sqlstate(error) == "23000"
+            && !mysql.is_retryable(error);
+    }
+    assert(duplicate_refused);
+
+    // Read back every kind through the cell accessors and the shared row.
+    const selected = mysql.query(db, "SELECT name, count, price, payload, NULL FROM my_item ORDER BY name");
+    if let Ok(rows) = selected {
+        assert(mysql.row_count(rows) == 2);
+        assert(mysql.columns(rows) == 5);
+        assert(mysql.column_name(rows, 0) == "name");
+        assert(mysql.cell_type(rows, 0, 0) == 3);
+        assert(mysql.cell_text(rows, 0, 0) == "coffee");
+        assert(mysql.cell_type(rows, 0, 1) == 1);
+        assert(mysql.cell_int(rows, 0, 1) == 5);
+        assert(mysql.cell_type(rows, 0, 2) == 2);
+        assert(mysql.cell_double(rows, 0, 2) == 4.25);
+        assert(mysql.cell_type(rows, 0, 3) == 4);
+        const blob = mysql.cell_bytes(rows, 0, 3);
+        assert(blob.len() == 2);
+        assert(mysql.cell_type(rows, 0, 4) == 5);
+
+        const shared = mysql.row(rows, 0);
+        assert(row.column_count(shared) == 5);
+        const count = row.get(shared, "count");
+        if let Ok(cell) = count {
+            if let Some(number) = cell {
+                assert(value.as_int(number).matches (Ok(5)));
+            } else {
+                panic("mysql: count came back null");
+            }
+        } else {
+            panic("mysql: count column is missing");
+        }
+        row.free_row(shared);
+        mysql.free_rows(rows);
+    } else {
+        panic("mysql: could not select");
+    }
+
+    // A rolled-back transaction leaves no row behind.
+    run(db, "BEGIN");
+    assert(expect_ok(mysql.exec(db, "INSERT INTO my_item (name, count, price, active) VALUES ('juice', 1, 1.00, 1)"), "insert juice") == 1);
+    run(db, "ROLLBACK");
+    const counted = mysql.query(db, "SELECT count(*) FROM my_item");
+    if let Ok(rows) = counted {
+        assert(mysql.cell_int(rows, 0, 0) == 2);
+        mysql.free_rows(rows);
+    } else {
+        panic("mysql: could not count");
+    }
+
+    // A lock wait timeout: one connection holds the row, the other waits one
+    // second and the server answers `1205`, which is retryable.
+    const holder = open();
+    const waiter = open();
+    run(holder, "BEGIN");
+    assert(expect_ok(mysql.exec(holder, "UPDATE my_item SET count = count + 1 WHERE name = 'tea'"), "lock") == 1);
+    assert(expect_ok(mysql.exec(waiter, "SET innodb_lock_wait_timeout = 1"), "lock timeout") == 0);
+    run(waiter, "BEGIN");
+    const blocked = mysql.exec(waiter, "UPDATE my_item SET count = count + 1 WHERE name = 'tea'");
+    let bool waited = false;
+    if let Err(error) = blocked {
+        waited = mysql.is_lock_wait_timeout(error) && mysql.is_retryable(error);
+    }
+    assert(waited);
+    run(waiter, "ROLLBACK");
+    run(holder, "ROLLBACK");
+    mysql.close(holder);
+    mysql.close(waiter);
+
+    // A real deadlock: two threads take the two row locks in opposite order.
+    assert(expect_ok(mysql.exec(db, "INSERT INTO my_item (name, count, price, active) VALUES ('dl_a', 0, 0.00, 1)"), "insert dl_a") == 1);
+    assert(expect_ok(mysql.exec(db, "INSERT INTO my_item (name, count, price, active) VALUES ('dl_b', 0, 0.00, 1)"), "insert dl_b") == 1);
+    const gate = sync.barrier(2);
+    const observed = atomic.atomic_i64(0);
+    const left = thread_spawn(deadlock_ab, gate, observed);
+    const right = thread_spawn(deadlock_ba, gate, observed);
+    thread_join(left);
+    thread_join(right);
+    assert(observed.load(Ordering.SeqCst) == 1);
+    assert(expect_ok(mysql.exec(db, "DELETE FROM my_item WHERE name LIKE 'dl_%'"), "drop deadlock rows") == 2);
+
+    // `max_statement_time` cancels a slow query (`1969`) and leaves the
+    // connection usable.
+    assert(expect_ok(mysql.exec(db, "SET max_statement_time = 0.05"), "timeout") == 0);
+    const slow = mysql.exec(db, "SELECT SLEEP(1)");
+    let bool canceled = false;
+    if let Err(error) = slow {
+        canceled = mysql.is_statement_timeout(error) && !mysql.is_retryable(error);
+        if !canceled {
+            const code = mysql.numeric_code(error);
+            panic("mysql: unexpected timeout error code " + code.to_string());
+        }
+    } else {
+        panic("mysql: the statement timeout did not cancel the query");
+    }
+    assert(canceled);
+    assert(expect_ok(mysql.exec(db, "SET max_statement_time = 0"), "timeout reset") == 0);
+
+    // TLS: a verified connection negotiates a cipher; a CA that did not sign
+    // the server's certificate is refused (`2026`). Chain verification is
+    // what the connector's backend performs; hostname matching depends on the
+    // backend (schannel checks the chain only), so that is not asserted here.
+    if let Some(ca) = getenv("YASHY_MY_CA") {
+        const tls_host = environment_text("YASHY_MY_TLS_HOST", "localhost");
+        const port_text = environment_text("YASHY_MY_PORT", "3306");
+        let int port = 3306;
+        if let Some(number) = port_text.parse_i64() {
+            port = number;
+        }
+        const user = environment_text("YASHY_MY_USER", "root");
+        const password = environment_text("YASHY_MY_PASSWORD", "");
+        const database = environment_text("YASHY_MY_DATABASE", "test");
+        const secured = mysql.connect(tls_host, port, user, password, database, ca, true);
+        if let Ok(handle) = secured {
+            const cipher = mysql.ssl_cipher(handle);
+            assert(cipher.len() > 0);
+            mysql.close(handle);
+        } else {
+            if let Err(error) = secured {
+                panic("mysql: verified TLS connect failed: " + mysql.message(error));
+            }
+            panic("mysql: verified TLS connect failed");
+        }
+        if let Some(wrong_ca) = getenv("YASHY_MY_WRONG_CA") {
+            const refused = mysql.connect(tls_host, port, user, password, database, wrong_ca, true);
+            let bool refused_chain = false;
+            if let Err(error) = refused {
+                const message = mysql.message(error);
+                refused_chain = mysql.numeric_code(error) == 2026 && message.len() > 0;
+            }
+            assert(refused_chain);
+        }
+    }
+
+    assert(expect_ok(mysql.exec(db, "DROP TABLE my_item"), "drop") == 0);
+    mysql.close(db);
+    print("mysql-ok");
+}

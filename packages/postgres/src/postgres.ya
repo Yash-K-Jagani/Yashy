@@ -1,0 +1,323 @@
+// PostgreSQL through the host's libpq (phase 7, Task 3).
+//
+// The wire protocol, TLS and authentication are libpq's job; this package's
+// C shim is the boundary that turns Yashy strings into libpq arguments and a
+// row into the shared `db.value` / `db.row` model. A program never sees a raw
+// pointer: it gets integer handles, and every failure is a value carrying the
+// server's message and SQLSTATE (`23505` unique violation, `40001`
+// serialization failure, `40P01` deadlock, `57014` query canceled), so a
+// retry decision is a comparison, not a string search.
+//
+// The headers are vendored and pinned (`VENDOR.md`, `NATIVE.lock`); the
+// library is the host's libpq, located by `[native]` in `yashy.toml`. TLS is
+// the caller's policy in the connection string: `sslmode=verify-full` with
+// `sslrootcert` verifies the server, and `sslmode=disable` must be asked for
+// explicitly.
+
+import row;
+import value;
+
+extern "C" link "../native/yashy_pg_shim.c" {
+    unsafe fn c_connect(string conninfo) -> int link_name "yashy_pg_connect";
+    unsafe fn c_close(int db) link_name "yashy_pg_close";
+    unsafe fn c_exec(int db, string sql) -> int link_name "yashy_pg_exec";
+    unsafe fn c_query(int db, string sql) -> int link_name "yashy_pg_query";
+    unsafe fn c_prepare(int db, string sql) -> int link_name "yashy_pg_prepare";
+    unsafe fn c_bind_text(int stmt, int index, string value) -> int link_name "yashy_pg_bind_text";
+    unsafe fn c_bind_int(int stmt, int index, int value) -> int link_name "yashy_pg_bind_int";
+    unsafe fn c_bind_null(int stmt, int index) -> int link_name "yashy_pg_bind_null";
+    unsafe fn c_execute(int stmt) -> int link_name "yashy_pg_execute";
+    unsafe fn c_finalize(int stmt) link_name "yashy_pg_finalize";
+    unsafe fn c_result_finalize(int result) link_name "yashy_pg_result_finalize";
+    unsafe fn c_row_count(int result) -> int link_name "yashy_pg_row_count";
+    unsafe fn c_column_count(int result) -> int link_name "yashy_pg_column_count";
+    unsafe fn c_column_name(int result, int column) -> string link_name "yashy_pg_column_name";
+    unsafe fn c_column_oid(int result, int column) -> int link_name "yashy_pg_column_oid";
+    unsafe fn c_cell_type(int result, int row, int column) -> int link_name "yashy_pg_cell_type";
+    unsafe fn c_cell_text(int result, int row, int column) -> string link_name "yashy_pg_cell_text";
+    unsafe fn c_cell_bytes(int result, int row, int column) -> string link_name "yashy_pg_cell_bytes";
+    unsafe fn c_cell_int(int result, int row, int column) -> int link_name "yashy_pg_cell_int";
+    unsafe fn c_cell_double(int result, int row, int column) -> float link_name "yashy_pg_cell_double";
+    unsafe fn c_error_message() -> string link_name "yashy_pg_error_message";
+    unsafe fn c_error_state() -> string link_name "yashy_pg_error_state";
+    unsafe fn c_version() -> string link_name "yashy_pg_version";
+}
+
+/// A failed operation, as the server described it. `sqlstate` is the
+/// five-character SQLSTATE code; an empty string means the failure happened
+/// before the server saw the statement (a refused connection, for instance).
+pub struct Error {
+    message: string,
+    sqlstate: string,
+}
+
+/// The server's message.
+pub fn message(Error error) -> string {
+    return error.message;
+}
+
+/// The five-character SQLSTATE code, or the empty string.
+pub fn sqlstate(Error error) -> string {
+    return error.sqlstate;
+}
+
+/// A unique-constraint violation (`23505`).
+pub fn is_unique_violation(Error error) -> bool {
+    return error.sqlstate == "23505";
+}
+
+/// A serialization failure (`40001`): the transaction can be retried.
+pub fn is_serialization_failure(Error error) -> bool {
+    return error.sqlstate == "40001";
+}
+
+/// A detected deadlock (`40P01`): the transaction can be retried.
+pub fn is_deadlock(Error error) -> bool {
+    return error.sqlstate == "40P01";
+}
+
+/// A statement canceled by `statement_timeout` (`57014`).
+pub fn is_query_canceled(Error error) -> bool {
+    return error.sqlstate == "57014";
+}
+
+/// Whether retrying the transaction is the expected response.
+pub fn is_retryable(Error error) -> bool {
+    return is_serialization_failure(error) || is_deadlock(error);
+}
+
+fn failure() -> Error {
+    return Error {
+        message: c_error_message(), sqlstate: c_error_state()
+    };
+}
+
+/// The libpq version the program is linked against.
+pub fn version() -> string {
+    return c_version();
+}
+
+/// Connect with a libpq connection string, for example
+/// `"host=127.0.0.1 port=5432 user=app dbname=app sslmode=verify-full sslrootcert=ca.crt"`.
+/// A refused connection is an error value, never a zero handle.
+pub fn connect(string conninfo) -> Result[int, Error] {
+    const int handle = c_connect(conninfo);
+    if handle == 0 {
+        return Err(failure());
+    }
+    return Ok(handle);
+}
+
+/// Close a connection. Prepared statements and results opened on it must be
+/// released first; handles are integers, so no library pointer survives.
+pub fn close(int db) {
+    c_close(db);
+}
+
+/// Run a statement with no result rows and answer the affected row count.
+/// DDL answers 0.
+pub fn exec(int db, string sql) -> Result[int, Error] {
+    const int changed = c_exec(db, sql);
+    if changed < 0 {
+        return Err(failure());
+    }
+    return Ok(changed);
+}
+
+/// A result set. Rows are addressed by position; release the handle with
+/// `free_rows` exactly once.
+pub struct Rows {
+    id: int,
+}
+
+/// Run a statement that returns rows (a `SELECT`, `INSERT ... RETURNING`,
+/// `SHOW`, or `PRAGMA`-shaped command).
+pub fn query(int db, string sql) -> Result[Rows, Error] {
+    const int id = c_query(db, sql);
+    if id == 0 {
+        return Err(failure());
+    }
+    return Ok(Rows { id: id });
+}
+
+/// A prepared statement: the SQL is parsed and planned once, and bound
+/// parameters are values, never text spliced into the statement.
+pub struct Statement {
+    id: int,
+    db: int,
+}
+
+/// Prepare a statement. Placeholders are `$1`, `$2`, ... as PostgreSQL
+/// writes them.
+pub fn prepare(int db, string sql) -> Result[Statement, Error] {
+    const int id = c_prepare(db, sql);
+    if id == 0 {
+        return Err(failure());
+    }
+    return Ok(Statement { id: id, db: db });
+}
+
+/// Bind a text parameter, one-based (`$1` is index 1).
+pub fn bind_text(Statement statement, int index, string value) -> Result[int, Error] {
+    if c_bind_text(statement.id, index, value) != 0 {
+        return Err(failure());
+    }
+    return Ok(index);
+}
+
+/// Bind an integer parameter, one-based.
+pub fn bind_int(Statement statement, int index, int value) -> Result[int, Error] {
+    if c_bind_int(statement.id, index, value) != 0 {
+        return Err(failure());
+    }
+    return Ok(index);
+}
+
+/// Bind an explicit NULL, so a missing value is never a sentinel.
+pub fn bind_null(Statement statement, int index) -> Result[int, Error] {
+    if c_bind_null(statement.id, index) != 0 {
+        return Err(failure());
+    }
+    return Ok(index);
+}
+
+/// Execute a prepared statement and answer its result set.
+pub fn execute(Statement statement) -> Result[Rows, Error] {
+    const int id = c_execute(statement.id);
+    if id == 0 {
+        return Err(failure());
+    }
+    return Ok(Rows { id: id });
+}
+
+/// Release a prepared statement.
+pub fn finalize(Statement statement) {
+    c_finalize(statement.id);
+}
+
+/// The number of rows in a result set.
+pub fn row_count(Rows rows) -> int {
+    return c_row_count(rows.id);
+}
+
+/// The number of columns in a result set.
+pub fn columns(Rows rows) -> int {
+    return c_column_count(rows.id);
+}
+
+/// The declared name of one column.
+pub fn column_name(Rows rows, int column) -> string {
+    return c_column_name(rows.id, column);
+}
+
+/// The PostgreSQL type OID of one column (`16` is `bool`).
+pub fn column_oid(Rows rows, int column) -> int {
+    return c_column_oid(rows.id, column);
+}
+
+/// The shared `db.value` kind of one cell: 1 int, 2 float, 3 text, 4 bytes,
+/// 5 null.
+pub fn cell_type(Rows rows, int index, int column) -> int {
+    return c_cell_type(rows.id, index, column);
+}
+
+/// One cell as text. A null is the empty string and `cell_type` says so.
+pub fn cell_text(Rows rows, int index, int column) -> string {
+    return c_cell_text(rows.id, index, column);
+}
+
+/// One cell as raw bytes (a `bytea` column is unescaped).
+pub fn cell_bytes(Rows rows, int index, int column) -> string {
+    return c_cell_bytes(rows.id, index, column);
+}
+
+/// One cell as an integer.
+pub fn cell_int(Rows rows, int index, int column) -> int {
+    return c_cell_int(rows.id, index, column);
+}
+
+/// One cell as a float.
+pub fn cell_double(Rows rows, int index, int column) -> float {
+    return c_cell_double(rows.id, index, column);
+}
+
+/// One cell as the shared `db.value.Value`.
+pub fn value(Rows rows, int index, int column) -> value.Value {
+    const tag = cell_type(rows, index, column);
+    if tag == 1 {
+        return value.int_value(cell_int(rows, index, column));
+    }
+    if tag == 2 {
+        return value.float_value(cell_double(rows, index, column));
+    }
+    if tag == 3 {
+        return value.text(cell_text(rows, index, column));
+    }
+    if tag == 4 {
+        return value.bytes(cell_bytes(rows, index, column));
+    }
+    return value.null();
+}
+
+/// One row as the shared `db.row.Row`. The caller owns the row's arrays:
+/// release it with `db.row.free_row` exactly once. PostgreSQL's `bool` cells
+/// arrive as `t`/`f` and are mapped by the row builder's flag slot.
+pub fn row(Rows rows, int index) -> row.Row {
+    let []string names = []string {};
+    let []int kinds = []int {};
+    let []int numbers = []int {};
+    let []float reals = []float {};
+    let []string texts = []string {};
+    let []bool flags = []bool {};
+    const count = columns(rows);
+    let int column = 0;
+    while column < count {
+        names.push(column_name(rows, column));
+        const tag = cell_type(rows, index, column);
+        const oid = column_oid(rows, column);
+        if tag == 1 && oid == 16 {
+            kinds.push(5);
+            numbers.push(0);
+            reals.push(0.0);
+            texts.push("");
+            flags.push(cell_text(rows, index, column) == "t");
+        } else if tag == 1 {
+            kinds.push(1);
+            numbers.push(cell_int(rows, index, column));
+            reals.push(0.0);
+            texts.push("");
+            flags.push(false);
+        } else if tag == 2 {
+            kinds.push(2);
+            numbers.push(0);
+            reals.push(cell_double(rows, index, column));
+            texts.push("");
+            flags.push(false);
+        } else if tag == 3 || tag == 4 {
+            let string text = "";
+            if tag == 4 {
+                text = cell_bytes(rows, index, column);
+            } else {
+                text = cell_text(rows, index, column);
+            }
+            kinds.push(tag);
+            numbers.push(0);
+            reals.push(0.0);
+            texts.push(text);
+            flags.push(false);
+        } else {
+            kinds.push(0);
+            numbers.push(0);
+            reals.push(0.0);
+            texts.push("");
+            flags.push(false);
+        }
+        column = column + 1;
+    }
+    return row.make_row(names, kinds, numbers, reals, texts, flags);
+}
+
+/// Release a result set.
+pub fn free_rows(Rows rows) {
+    c_result_finalize(rows.id);
+}
