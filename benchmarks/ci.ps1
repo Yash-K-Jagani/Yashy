@@ -102,35 +102,46 @@ function Measure-Median-Pair {
     param([scriptblock]$Left, [scriptblock]$Right, [int]$Samples)
     & $Left | Out-Null
     & $Right | Out-Null
-    $left = New-Object System.Collections.Generic.List[double]
-    $right = New-Object System.Collections.Generic.List[double]
+    $leftTimes = New-Object System.Collections.Generic.List[double]
+    $rightTimes = New-Object System.Collections.Generic.List[double]
     for ($i = 0; $i -lt $Samples; $i++) {
         if ($i % 2 -eq 0) {
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             & $Left
             $watch.Stop()
-            $left.Add($watch.Elapsed.TotalMilliseconds)
+            $leftTimes.Add($watch.Elapsed.TotalMilliseconds)
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             & $Right
             $watch.Stop()
-            $right.Add($watch.Elapsed.TotalMilliseconds)
+            $rightTimes.Add($watch.Elapsed.TotalMilliseconds)
         } else {
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             & $Right
             $watch.Stop()
-            $right.Add($watch.Elapsed.TotalMilliseconds)
+            $rightTimes.Add($watch.Elapsed.TotalMilliseconds)
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             & $Left
             $watch.Stop()
-            $left.Add($watch.Elapsed.TotalMilliseconds)
+            $leftTimes.Add($watch.Elapsed.TotalMilliseconds)
         }
     }
-    $leftSorted = @($left | Sort-Object)
-    $rightSorted = @($right | Sort-Object)
+    $leftSorted = @($leftTimes | Sort-Object)
+    $rightSorted = @($rightTimes | Sort-Object)
     @(
         $leftSorted[[int][math]::Floor($leftSorted.Count / 2)]
         $rightSorted[[int][math]::Floor($rightSorted.Count / 2)]
     )
+}
+
+# One timed run, output checked against $Expected.
+function Measure-OnceMs {
+    param([string]$ExePath, [string]$Expected, [string]$Step)
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $runOut = (& $ExePath 2>&1 | Out-String).Trim()
+    $watch.Stop()
+    if ($LASTEXITCODE -ne 0) { throw "$Step failed (exit $LASTEXITCODE):`n$runOut" }
+    if ($runOut -ne $Expected) { throw "$Step printed '$runOut', expected $Expected" }
+    return $watch.Elapsed.TotalMilliseconds
 }
 
 # Two medians as one ratio, two decimals, culture-invariant so the measurement
@@ -144,6 +155,7 @@ function Format-Ratio {
 $fibYashy = Join-Path $build "fib-yashy$exe"
 $fibWrapYashy = Join-Path $build "fib-wrap-yashy$exe"
 $fibC = Join-Path $build "fib-c$exe"
+$helloC = Join-Path $build "hello-c$exe"
 $helloYashy = Join-Path $build "hello-yashy$exe"
 $largeYashy = Join-Path $build "large-yashy$exe"
 $wordcountYashy = Join-Path $build "wordcount-yashy$exe"
@@ -160,6 +172,9 @@ $fibCompile = $fibPair[0]
 $cCompile = $fibPair[1]
 $helloCompile = Measure-Median {
     Invoke-Tool $yashyc (@('build', "$bench\hello.ya", '-o', $helloYashy, '--release') + $noOptArgs) 'yashyc build hello'
+} $Runs
+$helloCCompile = Measure-Median {
+    Invoke-Tool 'clang' @('-O2', "$bench\hello.c", '-o', $helloC) 'clang build hello'
 } $Runs
 $largeCompile = Measure-Median {
     Invoke-Tool $yashyc (@('build', "$bench\large.ya", '-o', $largeYashy, '--release') + $noOptArgs) 'yashyc build large'
@@ -257,8 +272,48 @@ try {
     throw "the C row is required: it is the denominator of fib_wrap_ratio`n$($_.Exception.Message)"
 }
 
+# The C fixed cost, for the startup-adjusted fib ratio below.
+$cHelloRun = Measure-Median {
+    $runOut = (& $helloC 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) {
+        throw "clang hello failed (exit $LASTEXITCODE):`n$runOut"
+    }
+    $script:cHelloOut = $runOut
+} $Runs
+
 $fibCheckedRatio = Format-Ratio $fibRun $cRun
 $fibWrapRatio = Format-Ratio $fibWrapRun $cRun
+# Startup-adjusted, per-round paired: each round runs all four binaries
+# (rotating order), forms (fibY-helloY)/(fibC-helloC) for that round, and
+# the median round ratio is the row. The adjustment is stated here and in
+# docs/gates.md, per the follow-up's closing condition.
+$adjSamples = [Math]::Max($Runs, 7)
+$miniSpecs = @(
+    @('fibY', $fibWrapYashy, '9227465'),
+    @('fibC', $fibC, '9227465'),
+    @('helloY', $helloYashy, 'hello, world'),
+    @('helloC', $helloC, 'hello, world')
+)
+$adjRatios = New-Object System.Collections.Generic.List[double]
+for ($round = 0; $round -lt $adjSamples; $round++) {
+    $roundTimes = @{}
+    for ($k = 0; $k -lt 4; $k++) {
+        $spec = $miniSpecs[($k + $round) % 4]
+        $roundTimes[$spec[0]] = Measure-OnceMs $spec[1] $spec[2] "startup-adjusted $($spec[0]) round $round"
+    }
+    $denominator = $roundTimes['fibC'] - $roundTimes['helloC']
+    if ($denominator -gt 0) {
+        $adjRatios.Add(($roundTimes['fibY'] - $roundTimes['helloY']) / $denominator)
+    }
+}
+$adjSorted = @($adjRatios | Sort-Object)
+$adjMedian = $adjSorted[[int][math]::Floor($adjSorted.Count / 2)]
+$fibWrapAdj = $adjMedian.ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)
+Write-Output ("startup-adjusted rounds: {0}" -f ($adjRatios -join ', '))
+# Compile rows normalized by the same-run clang compile reference, so the
+# percentage gate measures this compiler against the runner, not the runner.
+$helloCompileRatio = Format-Ratio $helloCompile $helloCCompile
+$largeCompileRatio = Format-Ratio $largeCompile $cCompile
 
 # The promotion row. `--timings` writes the pass counts to stderr; the build is
 # counted, then the program is run once so a promotion that changed an answer
@@ -298,6 +353,9 @@ if ($fibWrapOut -ne '9227465') {
 }
 if ($helloOut -ne 'hello, world') {
     throw "yashyc hello printed '$helloOut', expected 'hello, world'"
+}
+if ($cHelloOut -ne 'hello, world') {
+    throw "clang hello printed '$cHelloOut', expected 'hello, world'"
 }
 if ($yashyOut -ne $cOut) {
     throw "fib outputs differ: yashyc='$yashyOut' c='$cOut'"
@@ -350,6 +408,7 @@ Write-Output ("hello run ms: {0} (the executable's fixed cost)" -f $helloRunText
 Write-Output ("fib-wrap run ms: {0}" -f $fibWrapRunText)
 Write-Output ("fib vs C: {0} x (checked arithmetic; not a gate)" -f $fibCheckedRatio)
 Write-Output ("fib-wrap vs C: {0} x (limit 1.20; 1.10 is the owned follow-up)" -f $fibWrapRatio)
+Write-Output ("fib-wrap vs C, startup-adjusted: {0} x (limit 1.10)" -f $fibWrapAdj)
 if ($promotedSites -ne '') {
     Write-Output ("promoted sites: {0} (stack {1}, arena {2}; expected 1)" -f $promotedSites, $promotedStack, $promotedArena)
 } else {
@@ -384,6 +443,9 @@ if ($Output) {
         "fib_wrap_run_ms=$fibWrapRunText"
         "fib_checked_ratio=$fibCheckedRatio"
         "fib_wrap_ratio=$fibWrapRatio"
+        "fib_wrap_ratio_adj=$fibWrapAdj"
+        "hello_compile_ratio=$helloCompileRatio"
+        "large_compile_ratio=$largeCompileRatio"
         "hello_compile_ms=$helloCompileText"
         "hello_binary_bytes=$helloBytes"
         "hello_run_ms=$helloRunText"
@@ -411,6 +473,10 @@ if ($Output) {
 
 if ([double]$fibWrapRatio -gt 1.20) {
     throw "fib_wrap_ratio is $fibWrapRatio ($fibWrapRunText ms vs C $cRunText ms), limit 1.20 - fix the arithmetic path or correct the claim in docs/gates.md and the phase 4 plan"
+}
+
+if ([double]$fibWrapAdj -gt 1.10) {
+    throw "fib_wrap_ratio_adj is $fibWrapAdj (startup-adjusted), limit 1.10 - the arithmetic path itself regressed"
 }
 
 if ($promotedSites -ne '' -and [int]$promotedSites -ne 1) {

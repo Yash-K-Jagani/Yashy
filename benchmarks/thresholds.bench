@@ -5,12 +5,14 @@
 # in percent -- useful for a row that is honest but noisier than its kind.
 #
 # Compile time on shared CI runners moves 20-50% for the same compiler, so
-# compile rows are tripwires for catastrophic regressions only: they are tracked
+# raw compile rows (*_compile_ms) are tripwires for catastrophic regressions only: they are tracked
 # in the baseline but never fail the gate on normal runner noise. The claims
 # that are actually gated are the ratios (fib_compile_ratio and fib_wrap_ratio,
 # gated at `ratio=20` here and asserted against their absolute bounds in
 # ci.sh/ci.ps1) and the promotion count (promoted_sites == 1, asserted in the
-# scripts), plus run-time rows within their percent.
+# scripts), plus run-time rows within their percent. The normalized compile
+# ratios (fib/hello/large_compile_ratio) and the startup-adjusted
+# fib_wrap_ratio_adj are gated at `ratio=20` below.
 compile=100
 binary=10
 runtime=20
