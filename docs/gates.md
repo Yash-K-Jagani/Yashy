@@ -1365,7 +1365,7 @@ dropped:
   facts already render from one model in `index --json`, `graph --json` and
   `doc`), held-out
   agent benchmark with an external runner (the ten-task harness, recorded CI
-  threshold and no-model gate ship), BPE policy and the
+  threshold and no-model gate ship; the external runner itself remains owed), BPE token counting (vendored GPT-2 merges, estimator v2; closed 2026-12-07) and the
   SDK-as-single-surface half. Commit annotation is no longer owed: `yashyc
   annotate` renders every session and tree from the provenance log without
   calling git. The
@@ -1395,8 +1395,12 @@ dropped:
   patch is recorded in `.yashy/provenance.jsonl` with its tree hash, new file
   hashes and rationale, every tool advertises a structured `outputSchema`, and
   MCP sends progress notifications and refuses calls after
-  `notifications/cancelled`. An external-tokenizer count remains owed: no BPE vocabulary is vendored, so the
-  documented four-bytes-per-token estimator is still the gate. MCP now runs under a strict-by-default
+  `notifications/cancelled`. The external-tokenizer count shipped
+  2026-12-07: `gpt2_merges.txt` is vendored in the driver and
+  `context::bpe_token_count` counts exact GPT-2 BPE tokens (byte-level
+  pre-tokenization + merge ranks) — that is now the estimator
+  (`estimate_tokens`, v2) behind pack budgets, with the documented
+  four-bytes-per-token heuristic retained only as the empty-table fallback. MCP now runs under a strict-by-default
   policy file and a hash-chained, rotating audit log verified by
   `yashyc agent audit --verify`; `require_approval` spends a tree-, patch- and
   verb-bound token once. `max_wall_ms`, `max_tokens` and `max_output_bytes`
