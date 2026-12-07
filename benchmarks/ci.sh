@@ -45,10 +45,6 @@ root=$(dirname "$bench")
 build="$bench/build/ci"
 yashyc="$root/target/release/yashyc"
 runs=${BENCH_RUNS:-3}
-adj_runs=7
-if [ "$runs" -gt "$adj_runs" ]; then
-    adj_runs=$runs
-fi
 output=${1:-}
 no_opt=${BENCH_NO_OPT:-}
 no_opt_arg=''
@@ -211,35 +207,6 @@ measure_run() {
     printf '%s\n' "$median"
 }
 
-# Minimum of $adj_runs runs after one warm-up, output checked by the caller
-# through the outfile. Spawn spikes are positive-only noise, so the minimum
-# estimates whole-process work time.
-measure_min() {
-    desc=$1
-    outfile=$2
-    shift 2
-    status=0
-    "$@" >"$outfile" 2>&1 || status=$?
-    if [ "$status" -ne 0 ]; then
-        say "$desc failed (exit $status)"
-        cat "$outfile" >&2
-        exit 1
-    fi
-    best=''
-    i=0
-    while [ "$i" -lt "$adj_runs" ]; do
-        start=$(now_ns)
-        "$@" >"$outfile" 2>&1 || { say "$desc failed (exit $?)"; exit 1; }
-        end=$(now_ns)
-        ms=$(elapsed_ms $((end - start)))
-        if [ -z "$best" ] || awk -v a="$ms" -v b="$best" 'BEGIN { exit !(a < b) }'; then
-            best=$ms
-        fi
-        i=$((i + 1))
-    done
-    printf '%s\n' "$best"
-}
-
 fib_yashy="$build/fib-yashy"
 fib_wrap_yashy="$build/fib-wrap-yashy"
 fib_c="$build/fib-c"
@@ -305,10 +272,6 @@ if [ "$(cat "$hello_out")" != 'hello, world' ]; then
     say "yashyc hello printed '$(cat "$hello_out")', expected 'hello, world'"
     exit 1
 fi
-if [ "$(cat "$hello_c_out")" != 'hello, world' ]; then
-    say "clang hello printed '$(cat "$hello_c_out")', expected 'hello, world'"
-    exit 1
-fi
 if [ "$(cat "$wordcount_out")" != "900000
 8" ]; then
     say "yashyc wordcount printed '$(cat "$wordcount_out")', expected 900000 words and 8 distinct"
@@ -339,18 +302,18 @@ c_run=$(measure_run 'clang fib' "$c_out" "$fib_c") || {
 }
 c_bytes=$(file_bytes "$fib_c")
 c_hello_run=$(measure_run 'clang hello' "$hello_c_out" "$hello_c")
+if [ "$(cat "$hello_c_out")" != 'hello, world' ]; then
+    say "clang hello printed '$(cat "$hello_c_out")', expected 'hello, world'"
+    exit 1
+fi
 
 fib_checked_ratio=$(ratio_of "$fib_run" "$c_run")
 fib_wrap_ratio=$(ratio_of "$fib_wrap_run" "$c_run")
-# Startup-adjusted, from minima (see measure_min): each side's work estimate
-# is its minimum fib time less its minimum hello time. The adjustment is
-# stated here and in docs/gates.md, per the follow-up's closing condition.
-mini_fib_y=$(measure_min 'yashyc fib-wrap (min)' "$fib_wrap_out" "$fib_wrap_yashy")
-mini_fib_c=$(measure_min 'clang fib (min)' "$c_out" "$fib_c")
-mini_hello_y=$(measure_min 'yashyc hello (min)' "$hello_out" "$hello_yashy")
-mini_hello_c=$(measure_min 'clang hello (min)' "$hello_c_out" "$hello_c")
-adj_yashy=$(awk -v a="$mini_fib_y" -v b="$mini_hello_y" 'BEGIN { printf "%.1f", a - b }')
-adj_c=$(awk -v a="$mini_fib_c" -v b="$mini_hello_c" 'BEGIN { printf "%.1f", a - b }')
+# Startup-adjusted, from medians: each side's work estimate is its fib
+# median less its hello median. The adjustment is stated here and in
+# docs/gates.md, per the follow-up's closing condition.
+adj_yashy=$(awk -v a="$fib_wrap_run" -v b="$hello_run" 'BEGIN { printf "%.1f", a - b }')
+adj_c=$(awk -v a="$c_run" -v b="$c_hello_run" 'BEGIN { printf "%.1f", a - b }')
 fib_wrap_adj=$(ratio_of "$adj_yashy" "$adj_c")
 hello_compile_ratio=$(ratio_of "$hello_compile" "$hello_c_compile")
 large_compile_ratio=$(ratio_of "$large_compile" "$c_compile")

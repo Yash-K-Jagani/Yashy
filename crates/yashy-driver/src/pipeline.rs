@@ -736,7 +736,7 @@ pub(crate) fn runtime_cache_key(tool: &Path, triple: &str, opt: OptLevel, pic: b
 /// commits, so without this constant a developer's warm cache would serve IR
 /// from the previous codegen. Format 2 stores one text per source file instead
 /// of one text per program.
-const IR_CACHE_FORMAT: &str = "2";
+const IR_CACHE_FORMAT: &str = "3";
 
 /// The content-addressed store the emitted IR lives in.
 ///
@@ -821,6 +821,10 @@ pub fn ir_cache_key_with_inputs(
         // cache stores whatever the link produced under this key.
         options.shared.to_string(),
         options.static_library.to_string(),
+        (!options.shared
+            && !options.static_library
+            && !per_module_build(options, sources.len()))
+        .to_string(),
         // llc-emitted objects are not the bytes clang emits, so a binary
         // linked from them must never answer a clang build's cache key.
         format!("{:?}", options.object_emitter),
@@ -2440,6 +2444,8 @@ pub fn compile_hir_timed(
         facts: options.facts,
         intern: options.intern,
         async_: options.async_,
+        internal_functions: !(options.shared || options.static_library)
+            && !per_module_build(&options, sources.len()),
         target: options.target,
     };
 

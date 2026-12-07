@@ -108,6 +108,14 @@ pub struct CodegenOptions {
     /// drives its child inline, so the flag bisects a miscompile without
     /// changing what a program prints.
     pub async_: bool,
+    /// Emit named functions with `internal` linkage.
+    ///
+    /// Only valid for a whole-program executable build: every call site is
+    /// in the same module, and no consumer links against the symbols.
+    /// Internal linkage lets the backend use fastcc and inlining freedoms
+    /// an exported symbol cannot have. Off by default; the driver enables
+    /// it for executable builds it emits as one module.
+    pub internal_functions: bool,
     /// The triple the module header and data layout are written for.
     ///
     /// The host unless `--target` says otherwise. It is the one value the IR,
@@ -133,6 +141,7 @@ impl Default for CodegenOptions {
             facts: true,
             intern: true,
             async_: true,
+            internal_functions: false,
             target: module::host_target_triple(),
         }
     }
@@ -443,6 +452,7 @@ fn emit(
     }
     module.set_target(options.target);
     module.set_fp_contract(options.fp_contract);
+    module.set_internal_functions(options.internal_functions);
     module.set_report(record);
     if let Some(grants) = &options.capabilities {
         let name = module.intern_string(grants.as_bytes());

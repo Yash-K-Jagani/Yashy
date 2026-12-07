@@ -283,10 +283,11 @@ $cHelloRun = Measure-Median {
 
 $fibCheckedRatio = Format-Ratio $fibRun $cRun
 $fibWrapRatio = Format-Ratio $fibWrapRun $cRun
-# Startup-adjusted, per-round paired: each round runs all four binaries
-# (rotating order), forms (fibY-helloY)/(fibC-helloC) for that round, and
-# the median round ratio is the row. The adjustment is stated here and in
-# docs/gates.md, per the follow-up's closing condition.
+# Startup-adjusted, from interleaved medians: each round runs all four
+# binaries (rotating order), per-binary medians are taken over the same
+# rounds, and each side's work estimate is its fib median less its hello
+# median. The adjustment is stated here and in docs/gates.md, per the
+# follow-up's closing condition.
 $adjSamples = [Math]::Max($Runs, 7)
 $miniSpecs = @(
     @('fibY', $fibWrapYashy, '9227465'),
@@ -294,22 +295,29 @@ $miniSpecs = @(
     @('helloY', $helloYashy, 'hello, world'),
     @('helloC', $helloC, 'hello, world')
 )
-$adjRatios = New-Object System.Collections.Generic.List[double]
+$adjTimes = @{
+    fibY = New-Object System.Collections.Generic.List[double]
+    fibC = New-Object System.Collections.Generic.List[double]
+    helloY = New-Object System.Collections.Generic.List[double]
+    helloC = New-Object System.Collections.Generic.List[double]
+}
 for ($round = 0; $round -lt $adjSamples; $round++) {
-    $roundTimes = @{}
     for ($k = 0; $k -lt 4; $k++) {
         $spec = $miniSpecs[($k + $round) % 4]
-        $roundTimes[$spec[0]] = Measure-OnceMs $spec[1] $spec[2] "startup-adjusted $($spec[0]) round $round"
-    }
-    $denominator = $roundTimes['fibC'] - $roundTimes['helloC']
-    if ($denominator -gt 0) {
-        $adjRatios.Add(($roundTimes['fibY'] - $roundTimes['helloY']) / $denominator)
+        $adjTimes[$spec[0]].Add([double](Measure-OnceMs $spec[1] $spec[2] "startup-adjusted $($spec[0]) round $round"))
     }
 }
-$adjSorted = @($adjRatios | Sort-Object)
-$adjMedian = $adjSorted[[int][math]::Floor($adjSorted.Count / 2)]
-$fibWrapAdj = $adjMedian.ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)
-Write-Output ("startup-adjusted rounds: {0}" -f ($adjRatios -join ', '))
+function Median-Of([double[]]$Values) {
+    $sorted = @($Values | Sort-Object)
+    return $sorted[[int][math]::Floor($sorted.Count / 2)]
+}
+$medFibY = Median-Of $adjTimes['fibY'].ToArray()
+$medFibC = Median-Of $adjTimes['fibC'].ToArray()
+$medHelloY = Median-Of $adjTimes['helloY'].ToArray()
+$medHelloC = Median-Of $adjTimes['helloC'].ToArray()
+$fibWrapAdj = Format-Ratio ($medFibY - $medHelloY) ($medFibC - $medHelloC)
+$fibWrapPaired = Format-Ratio $medFibY $medFibC
+Write-Output ("startup-adjusted medians: fib-yashy {0:F1} ms, fib-c {1:F1} ms, hello-yashy {2:F1} ms, hello-c {3:F1} ms" -f $medFibY, $medFibC, $medHelloY, $medHelloC)
 # Compile rows normalized by the same-run clang compile reference, so the
 # percentage gate measures this compiler against the runner, not the runner.
 $helloCompileRatio = Format-Ratio $helloCompile $helloCCompile
@@ -444,6 +452,7 @@ if ($Output) {
         "fib_checked_ratio=$fibCheckedRatio"
         "fib_wrap_ratio=$fibWrapRatio"
         "fib_wrap_ratio_adj=$fibWrapAdj"
+        "fib_wrap_paired=$fibWrapPaired"
         "hello_compile_ratio=$helloCompileRatio"
         "large_compile_ratio=$largeCompileRatio"
         "hello_compile_ms=$helloCompileText"
@@ -471,8 +480,8 @@ if ($Output) {
 # The claim assertions run last, on purpose: the file above is the evidence, and
 # a run that fails a claim must still upload the numbers that failed it.
 
-if ([double]$fibWrapRatio -gt 1.20) {
-    throw "fib_wrap_ratio is $fibWrapRatio ($fibWrapRunText ms vs C $cRunText ms), limit 1.20 - fix the arithmetic path or correct the claim in docs/gates.md and the phase 4 plan"
+if ([double]$fibWrapPaired -gt 1.20) {
+    throw "fib_wrap paired ratio is $fibWrapPaired, limit 1.20 - fix the arithmetic path or correct the claim in docs/gates.md and the phase 4 plan"
 }
 
 if ([double]$fibWrapAdj -gt 1.10) {

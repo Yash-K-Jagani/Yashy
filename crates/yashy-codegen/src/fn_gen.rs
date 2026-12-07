@@ -322,8 +322,18 @@ fn gen_fn_impl(module: &mut Module, f: &HirFn, entry_point: bool, symbol: &str) 
     } else {
         module.inline_attribute(&f.name).to_string()
     };
+    let linkage = if !entry_point && module.internal_functions() {
+        "internal "
+    } else {
+        ""
+    };
+    let alignment = if !entry_point && module.internal_functions() {
+        " align 64"
+    } else {
+        ""
+    };
     module.push(format!(
-        "define {ret_repr} @{}({}){attributes} {{",
+        "define {linkage}{ret_repr} @{}({}){attributes}{alignment} {{",
         symbol,
         params.join(", ")
     ));

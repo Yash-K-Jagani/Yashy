@@ -186,6 +186,9 @@ pub struct Module {
     /// Whether non-escaping allocations may be promoted; see
     /// [`Module::set_escape`].
     escape: bool,
+    /// Whether named functions are emitted `internal`; see
+    /// [`Module::set_internal_functions`].
+    internal_functions: bool,
     /// Whether statement spans are embedded as comment markers for the driver's
     /// debug-metadata pass. Off by default so normal IR is byte-identical.
     debug_locations: bool,
@@ -297,6 +300,7 @@ impl Module {
             facts: yashy_common::ProofFacts::empty(),
             fp_contract: false,
             escape: false,
+            internal_functions: false,
             debug_locations: false,
             next_value: 0,
             synthesized: Vec::new(),
@@ -399,6 +403,17 @@ impl Module {
     /// Whether promotion is enabled; read when a function's context is built.
     pub fn escape_enabled(&self) -> bool {
         self.escape
+    }
+
+    /// Emit named functions with `internal` linkage (whole-program
+    /// executable builds only; see [`crate::CodegenOptions::internal_functions`]).
+    pub fn set_internal_functions(&mut self, enabled: bool) {
+        self.internal_functions = enabled;
+    }
+
+    /// Whether named functions carry internal linkage.
+    pub fn internal_functions(&self) -> bool {
+        self.internal_functions
     }
 
     /// Allow or refuse the async pass's poll generation.
