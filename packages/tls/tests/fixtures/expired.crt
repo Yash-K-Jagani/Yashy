@@ -1,0 +1,71 @@
+Certificate:
+    Data:
+        Version: 3 (0x2)
+        Serial Number: 4098 (0x1002)
+        Signature Algorithm: sha256WithRSAEncryption
+        Issuer: CN=Yashy TLS Test CA
+        Validity
+            Not Before: Jan  1 00:00:00 2020 GMT
+            Not After : Jan  1 00:00:00 2021 GMT
+        Subject: CN=localhost
+        Subject Public Key Info:
+            Public Key Algorithm: rsaEncryption
+                Public-Key: (2048 bit)
+                Modulus:
+                    bf:44:38:e6:ad:35:72:01:01:7c:6d:cc:f1:0c:f3:a2:
+                    14:2d:90:22:d7:e9:28:4a:5b:9c:56:01:47:8a:3c:13:
+                    ea:59:6a:08:23:71:e4:02:d7:c2:d6:06:2c:e9:4c:01:
+                    f2:77:7b:71:1e:20:8f:e2:6c:4d:44:44:bb:67:ed:ad:
+                    22:71:b0:b9:41:67:c2:73:18:38:61:8c:ae:50:f8:23:
+                    f5:15:6f:b5:3f:7f:1b:39:5c:0c:9d:9e:73:83:13:68:
+                    ba:96:bf:6f:9d:87:77:49:ee:d4:98:aa:fc:ec:20:e4:
+                    a4:2d:fd:46:8a:b0:7a:ed:9e:ae:71:37:76:14:e1:eb:
+                    c9:e8:1c:0e:95:f5:a7:68:75:b5:32:23:89:bc:b7:23:
+                    07:df:92:e8:3c:aa:83:18:b5:5b:ad:05:32:1f:f2:eb:
+                    d6:2b:9a:2a:85:7e:d1:7d:a4:a8:70:84:1e:5c:4d:f7:
+                    c7:c1:41:91:76:5c:af:e1:60:28:e2:68:93:c8:9a:e4:
+                    02:77:19:85:55:bb:14:7f:e7:05:11:ad:07:c1:a8:d2:
+                    4f:c1:ed:a4:31:d4:59:68:14:89:8d:49:1c:e3:a1:f3:
+                    6f:3a:82:97:88:a9:d7:03:f7:42:4e:2d:16:bc:2a:64:
+                    b3:c6:db:d7:93:e1:57:56:fa:ef:ee:e5:49:2a:06:27
+                Exponent: 65537 (0x10001)
+        X509v3 extensions:
+            X509v3 Subject Alternative Name: 
+                DNS:localhost
+            X509v3 Basic Constraints: 
+                CA:FALSE
+            X509v3 Key Usage: 
+                Digital Signature, Key Encipherment
+            X509v3 Extended Key Usage: 
+                TLS Web Server Authentication
+    Signature Algorithm: sha256WithRSAEncryption
+    Signature Value:
+        1a:f1:a4:73:a2:a1:4c:9e:90:32:d7:18:5b:50:87:c0:9a:d6:2e:56:54:6f:87:ec:
+        f5:77:d0:34:ef:06:23:a6:91:1d:8b:4d:d6:f3:1d:13:00:15:b8:9a:8b:36:60:59:
+        a7:a3:29:09:41:10:32:d9:b1:fd:75:68:51:f9:f1:ac:6d:b9:b8:24:a9:69:2a:bc:
+        9e:51:84:e2:5e:4f:95:07:f1:1e:12:b1:54:5c:b7:4b:42:92:e1:40:aa:3a:08:89:
+        e6:7a:45:70:b8:ed:6a:99:c2:aa:88:53:66:2d:7a:76:bb:19:d2:4f:14:c6:1a:dc:
+        53:99:cd:ac:26:50:59:04:c7:d9:8f:ca:b9:af:01:d2:f0:51:2f:fb:21:48:a9:fc:
+        c5:a6:77:89:ef:2f:79:29:d2:09:a2:15:fc:ad:e4:30:5e:08:1a:e7:3d:14:37:6e:
+        46:8f:47:01:42:df:5f:35:7c:00:3d:f8:05:f7:be:ee:6f:ee:c0:4e:bd:ef:94:2b:
+        2f:33:30:bc:e0:6c:0f:91:f0:2a:8e:f0:fd:db:37:a4:c8:1c:66:76:6b:37:5e:da:
+        41:ad:99:fc:04:e5:73:54:7a:73:4e:88:56:08:07:9f:81:e2:72:a6:51:b4:d9:9a:
+        0a:b0:a2:b2:b8:f6:a2:9d:fa:aa:17:7b:7b:ca:9e:49
+-----BEGIN CERTIFICATE-----
+MIIC8TCCAdmgAwIBAgICEAIwDQYJKoZIhvcNAQELBQAwHDEaMBgGA1UEAwwRWWFz
+aHkgVExTIFRlc3QgQ0EwHhcNMjAwMTAxMDAwMDAwWhcNMjEwMTAxMDAwMDAwWjAU
+MRIwEAYDVQQDDAlsb2NhbGhvc3QwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEK
+AoIBAQC/RDjmrTVyAQF8bczxDPOiFC2QItfpKEpbnFYBR4o8E+pZaggjceQC18LW
+BizpTAHyd3txHiCP4mxNRES7Z+2tInGwuUFnwnMYOGGMrlD4I/UVb7U/fxs5XAyd
+nnODE2i6lr9vnYd3Se7UmKr87CDkpC39Roqweu2ernE3dhTh68noHA6V9adodbUy
+I4m8tyMH35LoPKqDGLVbrQUyH/Lr1iuaKoV+0X2kqHCEHlxN98fBQZF2XK/hYCji
+aJPImuQCdxmFVbsUf+cFEa0HwajST8HtpDHUWWgUiY1JHOOh8286gpeIqdcD90JO
+LRa8KmSzxtvXk+FXVvrv7uVJKgYnAgMBAAGjRTBDMBQGA1UdEQQNMAuCCWxvY2Fs
+aG9zdDAJBgNVHRMEAjAAMAsGA1UdDwQEAwIFoDATBgNVHSUEDDAKBggrBgEFBQcD
+ATANBgkqhkiG9w0BAQsFAAOCAQEAGvGkc6KhTJ6QMtcYW1CHwJrWLlZUb4fs9XfQ
+NO8GI6aRHYtN1vMdEwAVuJqLNmBZp6MpCUEQMtmx/XVoUfnxrG25uCSpaSq8nlGE
+4l5PlQfxHhKxVFy3S0KS4UCqOgiJ5npFcLjtapnCqohTZi16drsZ0k8UxhrcU5nN
+rCZQWQTH2Y/Kua8B0vBRL/shSKn8xaZ3ie8veSnSCaIV/K3kMF4IGuc9FDduRo9H
+AULfXzV8AD34Bfe+7m/uwE6975QrLzMwvOBsD5HwKo7w/ds3pMgcZnZrN17aQa2Z
+/ATlc1R6c06IVggHn4HicqZRtNmaCrCisrj2op36qhd7e8qeSQ==
+-----END CERTIFICATE-----

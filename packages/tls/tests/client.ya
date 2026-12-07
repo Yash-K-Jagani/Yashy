@@ -1,0 +1,66 @@
+// The TLS client's end-to-end fixture program, driven by the harness in
+// `crates/yashy-driver/tests/tls.rs` through environment variables:
+//
+//   TLS_PORT   port of the local mbedTLS server fixture
+//   TLS_HOST   name to dial and verify (default "localhost")
+//   TLS_CA     trust-anchor PEM (default: the fixture CA, by path set by the harness)
+//   TLS_CRL    CRL PEM, or unset for none
+//
+// A good connection prints the negotiated ALPN, the echo of one write, and
+// `closed`. A refused verification prints `connect error <reason>` — the
+// reason is the point of the fixture: each fixture certificate must be
+// refused for its own named cause.
+
+import tls;
+
+fn env_or(string name, string fallback) -> string {
+    return switch getenv(name) {
+        case Some(value) { value }
+        case None { fallback }
+    };
+}
+
+fn port_or(string name, int fallback) -> int {
+    const text = env_or(name, "");
+    return switch text.parse_i64() {
+        case Some(value) { value }
+        case None { fallback }
+    };
+}
+
+fn good_path(tls.Tls peer) {
+    print("alpn ${tls.negotiated(peer)}");
+    const written = tls.write(peer, "hello tls");
+    if let Ok(count) = written {
+        print("wrote ${count}");
+    } else {
+        print("wrote error");
+    }
+    const received = tls.read(peer);
+    if let Ok(message) = received {
+        switch message {
+            case Some(text) { print("read ${text}"); }
+            case None { print("read none"); }
+        };
+    } else {
+        print("read error");
+    }
+    tls.close(peer);
+    print("closed");
+}
+
+fn main() {
+    const config = tls.Config {
+        ca_file: env_or("TLS_CA", "ca.crt"),
+        crl_file: env_or("TLS_CRL", ""),
+        alpn: []string { "h2", "http/1.1" }
+    };
+    const opened = tls.connect(env_or("TLS_HOST", "localhost"), port_or("TLS_PORT", 0), config);
+    if let Err(error) = opened {
+        print("connect error ${tls.describe(error)}");
+    } else {
+        if let Ok(peer) = opened {
+            good_path(peer);
+        }
+    }
+}

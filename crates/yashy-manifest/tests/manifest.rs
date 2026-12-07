@@ -94,6 +94,32 @@ fn every_invalid_manifest_is_e1800_at_the_named_line() {
     }
 }
 
+#[test]
+fn a_native_table_names_the_vendored_search_paths() {
+    let manifest = Manifest::parse(
+        "[package]\nname = \"tls\"\nversion = \"1.0.0\"\n\n\
+         [native]\ninclude = [\"native/mbedtls/include\"]\nlib-dirs = [\"native/lib\"]\n",
+    )
+    .expect("a native table must parse");
+    let native = manifest.native.expect("the native table is present");
+    assert_eq!(native.include, ["native/mbedtls/include"]);
+    assert_eq!(native.lib_dirs, ["native/lib"]);
+
+    // A misspelled field is an error at its line, not a silently skipped
+    // include directory that fails later inside clang.
+    let error = Manifest::parse(
+        "[package]\nname = \"tls\"\nversion = \"1.0.0\"\n\n\
+         [native]\ninclud = [\"native/mbedtls/include\"]\n",
+    )
+    .expect_err("an unknown native field must be rejected");
+    assert_eq!(error.line, 6);
+    assert!(
+        error.message.contains("includ"),
+        "the error names the field: {}",
+        error.message
+    );
+}
+
 /// `Result::unwrap_err` needs a `Debug` success value; this keeps the test
 /// readable without an extra import at the call site.
 trait UnwrapErrOrElse<T, E> {

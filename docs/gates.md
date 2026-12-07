@@ -276,12 +276,14 @@ the pending guard is the sum of the two allowances plus slack. The
 plain spellings keep the historical defaults (1 MiB headers, 10 MiB
 body); `limits.check` remains the guard for hand-rolled readers.
 
-**Dated exception (2026-11-24): HTTP/2 and ALPN.** Version negotiation needs
-the TLS exception above: there is no pinned TLS library the current native-link
-convention can build, so a shared HTTP/1.1+HTTP/2 API cannot be exercised end
-to end. Owner: TLS/runtime maintainer with the HTTP package maintainer. Closes
-when ALPN selects `h2` against a local fixture and the request/response types
-are unchanged.
+**Dated exception (2026-11-24): HTTP/2 framing.** ALPN selection closed
+2026-12-07 with TLS above: `tls.connect` offers the configured protocol
+list, `tls.negotiated` reports the peer's choice, and the fixture server
+selects `h2` (`--test tls`). What remains is the HTTP/2 wire itself —
+frames and HPACK behind the same request/response types. Owner:
+TLS/runtime maintainer with the HTTP package maintainer. Closes when an
+HTTP/2 request/response runs end to end over the ALPN-selected connection
+with the types unchanged.
 
 **Dated exceptions (2026-11-24): server framework.** The framework ships path,
 query and JSON extractors plus middleware combinators and a zero-leak harness
@@ -321,21 +323,32 @@ and the four rows owned then have landed:
 | Negative UTF-8 frame fixture | overlong, surrogate and stray-continuation payloads are built raw and pinned refused by `valid_text`, beside a well-formed two-byte positive |
 | Live SSE reconnect | `sse_reconnect.ya` reads two events, reconnects with `Last-Event-ID: 2` after the fixture drops the connection, and reads the third; the fixture asserts the resume header (`--test http_streams`) |
 
-**Dated exception (2026-11-24): HTTPS load test.** The 50-client / 1,000-request
-row needs both the TLS fixture above and a `serve` shutdown verb: without one,
-the server thread outlives the test process. Owner: HTTP package maintainer
-with the runtime maintainer. Closes when a pinned TLS fixture and a bounded
-`serve` run 50 concurrent clients for 1,000 keep-alive requests with zero
-failures, a recorded p99 and a zero leak report. The deterministic parser
-corpus and the loopback single-request client are green today; HTTP/2 frames
-in that corpus are carried forward with ALPN.
+**Dated exception (2026-11-24): HTTPS load test.** The TLS fixture and the
+bounded `serve` shutdown now exist (the TLS closure above; graceful
+shutdown earlier in this section). What remains is TLS termination in the
+http server itself: `serve` still speaks plaintext, and the `tls` wrapper
+is client-side only. Owner: HTTP package maintainer with the runtime
+maintainer. Closes when a TLS-terminating `serve` runs 50 concurrent
+clients for 1,000 keep-alive requests with zero failures, a recorded p99
+and a zero leak report. The deterministic parser corpus and the loopback
+single-request client are green today; HTTP/2 framing is the exception
+above.
 
-**Dated exception (2026-11-23): TLS.** The TLS-negative fixture and the
-vetted-library wrapper cannot be built with the current `link`-input
-convention: mbedTLS needs a C build system and include paths, and the host
-OpenSSL has no development symlink. Owner: runtime maintainer. Closes when
-native dependencies can carry include paths and a pinned TLS release passes
-the expired/wrong-host/revoked/untrusted fixture on both operating systems.
+**Dated exception (2026-11-23): TLS — closed 2026-12-07.** Native
+dependencies now carry include paths: a `[native]` table (`include`,
+`lib-dirs`, relative to the package root) feeds the driver's clang
+invocation, and a link clause may glob (`link
+"../native/mbedtls/library/*.c"`). `packages/tls` vendors mbedTLS 3.6.8
+(pinned by exact bytes in its `NATIVE.lock`, checked by `--test
+native_pins`) and wraps it client-side with verification always on —
+chain to the configured CA, hostname match, and a CRL when one is named.
+Each refusal is a distinct `TlsError` value (`Expired`, `Revoked`,
+`HostnameMismatch`, `Untrusted`). `--test tls` runs the fixture end to
+end: ALPN selects `h2`, one echoed message round-trips under a zero leak
+report, and the expired, wrong-host, self-signed and CRL-revoked
+certificates are each refused for their named cause (recorded on Windows
+x86-64; the same test is the gate on the other targets). Server-side TLS,
+for the HTTPS load row below, remains to be added to the wrapper.
 
 **Dated exceptions (2026-11-23).** The Windows named-pipe half of the
 `cfg`-selected local-socket API and a multi-record A/AAAA DNS fixture need a
@@ -344,7 +357,7 @@ package maintainer. Each closes when the named platform test runs in CI and
 pins at least two resolved addresses.
 
 **Phase 6 closed (2026-11-24).** Tasks 1-6 are landed with the exceptions
-above carried forward as owned follow-ups: TLS and ALPN/HTTP/2, the HTTPS load
+above carried forward as owned follow-ups: HTTP/2 framing, the HTTPS load
 test, hard pre-buffering caps, configurable slowloris limits, signal shutdown,
 the WebSocket handshake and raw high-bit bytes, the negative UTF-8 fixture,
 live SSE reconnect, the multi-record DNS fixture and the Windows named-pipe

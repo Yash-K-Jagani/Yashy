@@ -1,0 +1,71 @@
+Certificate:
+    Data:
+        Version: 3 (0x2)
+        Serial Number: 4097 (0x1001)
+        Signature Algorithm: sha256WithRSAEncryption
+        Issuer: CN=Yashy TLS Test CA
+        Validity
+            Not Before: Dec  7 04:05:41 2026 GMT
+            Not After : Dec  4 04:05:41 2036 GMT
+        Subject: CN=localhost
+        Subject Public Key Info:
+            Public Key Algorithm: rsaEncryption
+                Public-Key: (2048 bit)
+                Modulus:
+                    c2:43:2c:b2:c1:90:9c:6b:c5:cb:46:e3:45:21:8e:6c:
+                    a6:79:07:2f:d5:a7:80:ae:c1:8d:82:ad:79:e6:2c:0d:
+                    a8:8a:13:23:2e:9c:e3:fb:41:9e:d2:d1:d8:62:68:34:
+                    a8:28:90:58:53:de:c1:b5:34:31:aa:92:dc:a3:4d:d3:
+                    96:4d:59:87:cc:3e:2e:5e:df:31:81:07:f1:71:33:40:
+                    a1:f2:7d:ba:a8:00:5e:d6:7e:f0:54:90:97:e9:83:bf:
+                    f2:80:90:67:2a:7f:fb:cd:77:9d:32:f3:a3:06:da:80:
+                    2e:a7:52:b6:27:7e:a7:b7:d3:39:d8:0f:f6:72:bf:0f:
+                    e0:ad:76:68:39:ae:d5:f3:1b:01:9c:49:60:74:ae:43:
+                    87:a0:9d:ff:07:6d:24:74:56:f1:7e:f4:2a:7c:19:7b:
+                    79:37:2c:0e:60:e8:3e:08:42:a0:57:59:b5:50:66:0f:
+                    41:97:34:49:b1:95:3a:45:ec:66:6a:f5:e0:f2:04:5e:
+                    2c:52:bd:f8:54:09:ab:89:9d:9a:8a:d2:8f:5d:a7:89:
+                    cb:d7:e6:9f:26:99:92:15:90:57:6d:13:4b:82:70:44:
+                    57:bc:7d:32:67:e6:07:f2:1b:0a:d5:16:38:0c:69:49:
+                    fc:f0:d1:dc:9a:34:3b:0e:05:4e:8c:a4:8c:36:72:6b
+                Exponent: 65537 (0x10001)
+        X509v3 extensions:
+            X509v3 Subject Alternative Name: 
+                DNS:other.example
+            X509v3 Basic Constraints: 
+                CA:FALSE
+            X509v3 Key Usage: 
+                Digital Signature, Key Encipherment
+            X509v3 Extended Key Usage: 
+                TLS Web Server Authentication
+    Signature Algorithm: sha256WithRSAEncryption
+    Signature Value:
+        4e:61:eb:bf:44:06:8f:4a:f4:b7:8e:89:2a:49:83:81:0b:b2:e3:30:8c:e1:c8:3f:
+        75:4c:c5:05:ad:18:4e:9a:ae:25:7e:bc:89:89:b0:83:1a:24:ce:e2:1a:2e:e8:74:
+        d4:50:1e:c2:92:60:28:cc:11:7c:ac:60:04:13:9c:8f:3f:f8:5e:04:4e:32:e6:d2:
+        41:59:a7:6e:f7:5b:69:2a:f2:8a:93:ae:62:00:33:28:6b:85:8b:f4:18:92:7f:83:
+        b0:41:77:db:ec:19:6f:c1:19:05:02:3c:a5:94:56:2b:40:f7:da:9b:74:e5:0e:4a:
+        58:9c:ff:73:bf:fb:e1:2d:54:b3:b4:7d:5b:4b:c7:71:4b:e6:a7:4b:fe:f4:84:3d:
+        58:56:3d:95:9d:a8:1c:22:8e:19:e0:e0:b0:35:3f:be:fb:c9:75:17:94:a8:bf:60:
+        ec:e8:cd:08:3c:dc:b8:bc:9a:5d:20:f7:ee:7b:9c:9c:d4:f0:b4:33:d9:e8:33:09:
+        43:a9:c0:72:26:fe:b0:a9:2d:c6:a7:f4:3a:73:7a:5b:2a:2a:22:ae:a8:bc:8d:52:
+        1e:92:75:8a:de:64:d9:1d:a6:e7:d4:73:c1:bb:8d:f2:22:d8:a2:86:e1:58:8c:6c:
+        84:b8:5f:e9:11:4f:10:b9:e2:f2:d6:37:fb:fc:6f:af
+-----BEGIN CERTIFICATE-----
+MIIC9TCCAd2gAwIBAgICEAEwDQYJKoZIhvcNAQELBQAwHDEaMBgGA1UEAwwRWWFz
+aHkgVExTIFRlc3QgQ0EwHhcNMjYxMjA3MDQwNTQxWhcNMzYxMjA0MDQwNTQxWjAU
+MRIwEAYDVQQDDAlsb2NhbGhvc3QwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEK
+AoIBAQDCQyyywZCca8XLRuNFIY5spnkHL9WngK7BjYKteeYsDaiKEyMunOP7QZ7S
+0dhiaDSoKJBYU97BtTQxqpLco03Tlk1Zh8w+Ll7fMYEH8XEzQKHyfbqoAF7WfvBU
+kJfpg7/ygJBnKn/7zXedMvOjBtqALqdStid+p7fTOdgP9nK/D+Ctdmg5rtXzGwGc
+SWB0rkOHoJ3/B20kdFbxfvQqfBl7eTcsDmDoPghCoFdZtVBmD0GXNEmxlTpF7GZq
+9eDyBF4sUr34VAmriZ2aitKPXaeJy9fmnyaZkhWQV20TS4JwRFe8fTJn5gfyGwrV
+FjgMaUn88NHcmjQ7DgVOjKSMNnJrAgMBAAGjSTBHMBgGA1UdEQQRMA+CDW90aGVy
+LmV4YW1wbGUwCQYDVR0TBAIwADALBgNVHQ8EBAMCBaAwEwYDVR0lBAwwCgYIKwYB
+BQUHAwEwDQYJKoZIhvcNAQELBQADggEBAE5h679EBo9K9LeOiSpJg4ELsuMwjOHI
+P3VMxQWtGE6ariV+vImJsIMaJM7iGi7odNRQHsKSYCjMEXysYAQTnI8/+F4ETjLm
+0kFZp273W2kq8oqTrmIAMyhrhYv0GJJ/g7BBd9vsGW/BGQUCPKWUVitA99qbdOUO
+Slic/3O/++EtVLO0fVtLx3FL5qdL/vSEPVhWPZWdqBwijhng4LA1P777yXUXlKi/
+YOzozQg83Li8ml0g9+57nJzU8LQz2egzCUOpwHIm/rCpLcan9DpzelsqKiKuqLyN
+Uh6SdYreZNkdpufUc8G7jfIi2KKG4ViMbIS4X+kRTxC54vLWN/v8b68=
+-----END CERTIFICATE-----

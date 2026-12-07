@@ -1803,6 +1803,15 @@ OS-local buffer is not a block a program can leak.
 `require-signatures = true` fails when no trusted key is configured
 ([E1805](errors/E1805.md)).
 
+`[native]` in `yashy.toml` declares a package's C search paths:
+`include = ["native/mbedtls/include"]` adds `-I` directories and
+`lib-dirs = ["native/lib"]` adds `-L` directories (both relative to the
+package root) to the clang invocation that compiles the program's
+vendored C (`extern "C" link "..."`). A link clause may carry one `*`
+glob in its file name — `link "native/mbedtls/library/*.c"` — to compile
+every matching vendored source in name order. This is how `packages/tls`
+builds its pinned mbedTLS; see its `VENDOR.md`.
+
 ```text
 yashyc sbom [dir] --format spdx-json
 yashyc verify-package <tarball> [--registry <dir>]

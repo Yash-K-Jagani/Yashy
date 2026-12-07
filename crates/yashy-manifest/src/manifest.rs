@@ -51,6 +51,27 @@ pub struct Manifest {
     /// Dependencies declared `optional = true`; they are only resolved when a
     /// feature enables them.
     pub optional_dependencies: BTreeSet<String>,
+    /// The `[native]` table: the search paths this package's vendored C
+    /// sources need from the compiler driver (`-I` include roots and `-L`
+    /// library directories), each relative to the package root.
+    pub native: Option<NativeDeps>,
+}
+
+/// The `[native]` table.
+///
+/// A package that vendors C sources (`extern "C" link "..."`) declares the
+/// compiler search paths those sources need here, rather than every consumer
+/// finding them by hand: a vendored library's headers under `include`, and
+/// directories holding the libraries its shim links against under
+/// `lib-dirs`. Both lists are relative to the package root; an absolute
+/// entry is taken as written. The driver adds them to the one clang
+/// invocation that compiles the program's link inputs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NativeDeps {
+    /// Directories added as `-I` when link-input C sources are compiled.
+    pub include: Vec<String>,
+    /// Directories added as `-L` when the program links.
+    pub lib_dirs: Vec<String>,
 }
 
 /// The `[workspace]` table. Members are paths relative to the root.
@@ -140,12 +161,13 @@ fn manifest_from(document: &Document) -> Result<Manifest, ParseError> {
                 | "audit"
                 | "capabilities"
                 | "tasks"
+                | "native"
         ) {
             return Err(error_at(
                 key,
                 format!(
-                    "`{key}` is not a manifest table; expected `package`, `dependencies` \
-                     or `dev-dependencies`"
+                    "`{key}` is not a manifest table; expected `package`, `dependencies`, \
+                     `dev-dependencies` or `native`"
                 ),
             ));
         }
@@ -219,6 +241,7 @@ fn manifest_from(document: &Document) -> Result<Manifest, ParseError> {
         capabilities: parse_capabilities(root, document)?,
         features: parse_features(root, document)?,
         optional_dependencies: optional_dependencies(root),
+        native: parse_native(root, document)?,
     })
 }
 
@@ -247,7 +270,39 @@ fn parse_workspace_only(document: &Document) -> Result<Manifest, ParseError> {
         capabilities: None,
         features: BTreeMap::new(),
         optional_dependencies: BTreeSet::new(),
+        native: parse_native(root, document)?,
     })
+}
+
+/// The `[native]` table: vendored C sources' compiler search paths. Unknown
+/// keys are an error at their line, like every other table: a misspelled
+/// `include` must not silently compile without its headers.
+fn parse_native(root: &toml::Table, document: &Document) -> Result<Option<NativeDeps>, ParseError> {
+    let Some(Value::Table(table)) = root.get("native") else {
+        return Ok(None);
+    };
+    let mut native = NativeDeps::default();
+    for (key, value) in table {
+        match (key.as_str(), value) {
+            ("include", Value::Array(items)) => {
+                native.include = string_array(items, "native.include", document)?;
+            }
+            ("lib-dirs", Value::Array(items)) => {
+                native.lib_dirs = string_array(items, "native.lib-dirs", document)?;
+            }
+            (key, _) => {
+                let location = document.location(&format!("native.{key}"));
+                return Err(ParseError {
+                    line: location.line,
+                    column: location.column,
+                    message: format!(
+                        "`{key}` is not a native field; expected `include` or `lib-dirs`"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(Some(native))
 }
 
 /// Parse `[features]`: each feature names dependencies or other features.

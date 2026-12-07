@@ -1,0 +1,4 @@
+# Native dependency pins for the tls package. See VENDOR.md.
+# Format: name=version:sha256 over the vendored files concatenated in
+# path-sorted order (paths relative to packages/tls/, LF-normalised).
+mbedtls=3.6.8:5810cb1d7c9adc960580e078531286c23f10dbefa2362e34e685d5ebee74bc35

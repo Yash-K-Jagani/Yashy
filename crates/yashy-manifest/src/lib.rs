@@ -28,7 +28,7 @@ pub mod version;
 
 pub use capability::CapabilitySet;
 pub use lock::{hash_tree, sha256_hex, LockError, LockedPackage, LockedStdlib, Lockfile};
-pub use manifest::{AuditPolicy, Dependency, Manifest, Package, Workspace};
+pub use manifest::{AuditPolicy, Dependency, Manifest, NativeDeps, Package, Workspace};
 pub use provenance::{for_artifact, Statement};
 pub use req::VersionReq;
 pub use sbom::{spdx_json, spdx_json_with_metadata, SbomPackage};

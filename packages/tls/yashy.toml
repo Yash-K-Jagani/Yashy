@@ -1,0 +1,8 @@
+[package]
+name = "tls"
+version = "1.0.0"
+license = "Apache-2.0"
+description = "TLS client over a pinned mbedTLS, with verification failures as values"
+
+[native]
+include = ["native/mbedtls/include"]

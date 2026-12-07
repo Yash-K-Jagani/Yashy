@@ -1650,12 +1650,104 @@ pub fn link_inputs(hir: &HirProgram, sources: &SourceMap) -> Vec<String> {
                 .unwrap_or_else(|| Path::new("."));
             base.join(path)
         };
-        let text = resolved.to_string_lossy().into_owned();
-        if !inputs.contains(&text) {
-            inputs.push(text);
+        for candidate in expand_link_glob(&resolved) {
+            let text = candidate.to_string_lossy().into_owned();
+            if !inputs.contains(&text) {
+                inputs.push(text);
+            }
         }
     }
     inputs
+}
+
+/// Expand a link clause whose file name carries one `*` wildcard:
+/// `link "native/mbedtls/library/*.c"` names every matching file beside the
+/// declaration, in name order, so a vendored library of many translation
+/// units is one clause instead of one block per file. Only the file name
+/// may carry the wildcard and only once; anything else (or a directory with
+/// no matches) stays literal, and clang reports the missing input the way it
+/// reports any other absent file.
+fn expand_link_glob(resolved: &Path) -> Vec<PathBuf> {
+    let Some(file_name) = resolved.file_name().and_then(|name| name.to_str()) else {
+        return vec![resolved.to_path_buf()];
+    };
+    if file_name.matches('*').count() != 1 {
+        return vec![resolved.to_path_buf()];
+    }
+    let (prefix, suffix) = file_name.split_once('*').expect("one star was counted");
+    let dir = resolved.parent().unwrap_or_else(|| Path::new("."));
+    let Ok(entries) = fs::read_dir(dir) else {
+        return vec![resolved.to_path_buf()];
+    };
+    let mut matched: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(prefix) && name.ends_with(suffix))
+        })
+        .collect();
+    if matched.is_empty() {
+        return vec![resolved.to_path_buf()];
+    }
+    matched.sort();
+    matched
+}
+
+/// The compiler search paths `[native]` tables declare for the packages
+/// whose sources take part in this build.
+///
+/// A source file's package is the nearest ancestor directory holding a
+/// `yashy.toml` (the same walk that finds a package root), so a vendored
+/// library's headers ride along at every address: a checkout, a registry
+/// store, a test fixture. Entries resolve against that root and deduplicate
+/// in first-seen order. A manifest that does not parse contributes nothing
+/// here: the loader already reported it, and reporting it again at link
+/// time would only bury the first error.
+pub fn native_dirs(sources: &SourceMap) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut includes: Vec<PathBuf> = Vec::new();
+    let mut lib_dirs: Vec<PathBuf> = Vec::new();
+    let mut roots: std::collections::BTreeMap<PathBuf, Option<yashy_manifest::NativeDeps>> =
+        std::collections::BTreeMap::new();
+    for index in 0..sources.len() {
+        let id = yashy_common::FileId::from_index(index as u32);
+        let file = Path::new(sources.path(id));
+        let mut dir = file.parent();
+        while let Some(current) = dir {
+            let root = current.to_path_buf();
+            let native = roots
+                .entry(root.clone())
+                .or_insert_with(
+                    || match yashy_manifest::Manifest::load(&root.join("yashy.toml")) {
+                        Ok(manifest) => manifest.native,
+                        Err(_) => None,
+                    },
+                )
+                .clone();
+            if let Some(native) = native {
+                for entry in &native.include {
+                    let resolved = root.join(entry);
+                    if !includes.contains(&resolved) {
+                        includes.push(resolved);
+                    }
+                }
+                for entry in &native.lib_dirs {
+                    let resolved = root.join(entry);
+                    if !lib_dirs.contains(&resolved) {
+                        lib_dirs.push(resolved);
+                    }
+                }
+            }
+            if root.join("yashy.toml").is_file() {
+                break;
+            }
+            dir = current.parent();
+        }
+    }
+    (includes, lib_dirs)
 }
 
 /// The libraries a platform needs whether or not a program names them.
@@ -2816,6 +2908,17 @@ fn link_arguments(
     // and links an object or archive. It goes after the generated objects so an
     // archive can resolve the symbols they reference.
     args.extend(link_inputs(hir, sources));
+    // The search paths vendored C sources declared in their packages'
+    // `[native]` tables: `-I` for the headers those sources include, `-L`
+    // for the libraries their shims link against. Flag order does not matter
+    // to clang, so they ride at the end with the other link inputs.
+    let (native_includes, native_lib_dirs) = native_dirs(sources);
+    for dir in &native_includes {
+        args.push(format!("-I{}", display(dir)));
+    }
+    for dir in &native_lib_dirs {
+        args.push(format!("-L{}", display(dir)));
+    }
     // Libraries last, after every object on the command line: GNU `ld` resolves
     // a symbol from the archives to its right, so `-lm` before the object that
     // calls `sqrt` would not find it. The `link` directives come first so a
@@ -3599,11 +3702,11 @@ fn write_or_report(path: &Path, bytes: &[u8], entry_name: &str) -> Result<(), Ve
 #[cfg(test)]
 mod tests {
     use super::{
-        cached_runtime_object, clear_profiles, fast_linker_flags, first_meaningful_line, fnv1a,
-        instrumented_output, merge_profiles, missing_library, opaque_pointers_args_for,
-        parse_clang_major, pgo_dir, platform_library_flags, reproducible_linker_flags,
-        runtime_cache_dir, runtime_cache_key, sanitizer_flags, BuildOptions, CpuTarget, OptLevel,
-        FNV_OFFSET_BASIS,
+        cached_runtime_object, clear_profiles, expand_link_glob, fast_linker_flags,
+        first_meaningful_line, fnv1a, instrumented_output, merge_profiles, missing_library,
+        native_dirs, opaque_pointers_args_for, parse_clang_major, pgo_dir,
+        platform_library_flags, reproducible_linker_flags, runtime_cache_dir,
+        runtime_cache_key, sanitizer_flags, BuildOptions, CpuTarget, OptLevel, FNV_OFFSET_BASIS,
     };
     use crate::toolchain::Toolchain;
     use std::fs;
@@ -4091,6 +4194,70 @@ mod tests {
             message.contains(".profraw") && message.contains("profile runtime"),
             "the error must name the missing counters and their likely cause: {message}"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_link_glob_expands_to_the_matching_files_in_name_order() {
+        // A vendored library is one clause (`link "native/lib/*.c"`), not one
+        // extern block per translation unit. The expansion is the driver's,
+        // sorted, so the link line (and its cache key) is deterministic.
+        let dir = std::env::temp_dir().join(format!("yashy-link-glob-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("lib")).expect("the test must make its fixture");
+        for name in ["b.c", "a.c", "notes.txt"] {
+            fs::write(dir.join("lib").join(name), "").expect("fixture files must write");
+        }
+
+        let expanded = expand_link_glob(&dir.join("lib").join("*.c"));
+        let names: Vec<String> = expanded
+            .iter()
+            .map(|path| {
+                path.file_name()
+                    .expect("a name")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, ["a.c", "b.c"]);
+
+        // No wildcard, or no matches: the literal path stands, and clang
+        // reports the missing input the way it reports any other.
+        let literal = dir.join("lib").join("gone.c");
+        assert_eq!(expand_link_glob(&literal), vec![literal.clone()]);
+        let nomatch = dir.join("lib").join("*.rs");
+        assert_eq!(expand_link_glob(&nomatch), vec![nomatch]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_package_native_table_supplies_the_search_paths() {
+        // `[native]` in a package's manifest is how its vendored C sources
+        // name their headers: relative to the package root, found by walking
+        // up from any source file the package contributes to the build.
+        let dir = std::env::temp_dir().join(format!("yashy-native-dirs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).expect("the test must make its fixture");
+        fs::write(
+            dir.join("yashy.toml"),
+            "[package]\nname = \"fixture\"\nversion = \"1.0.0\"\n\n\
+             [native]\ninclude = [\"native/mbedtls/include\"]\nlib-dirs = [\"native/lib\"]\n",
+        )
+        .expect("the fixture manifest must write");
+
+        let mut sources = yashy_common::SourceMap::new();
+        sources.add_file(
+            dir.join("src")
+                .join("fixture.ya")
+                .to_string_lossy()
+                .into_owned(),
+            "fn main() {}\n".to_string(),
+        );
+        let (includes, lib_dirs) = native_dirs(&sources);
+        assert_eq!(includes, vec![dir.join("native/mbedtls/include")]);
+        assert_eq!(lib_dirs, vec![dir.join("native/lib")]);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

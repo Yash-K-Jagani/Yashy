@@ -78,6 +78,77 @@ fn native_lock_matches_the_compiled_sources() {
     assert_eq!(rows, 4, "all four native dependencies must be pinned");
 }
 
+/// Every file under `packages/tls/native/mbedtls/`, relative to the package
+/// root with `/` separators, sorted: the order the lock hash is computed in.
+fn tls_vendored_files() -> Vec<String> {
+    fn walk(dir: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).expect("a vendored directory must read") {
+            let path = entry.expect("a vendored entry").path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else {
+                let relative = path
+                    .strip_prefix(root().join("packages/tls"))
+                    .expect("vendored files live under the package")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push(relative);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&root().join("packages/tls/native/mbedtls"), &mut files);
+    files.sort();
+    files
+}
+
+#[test]
+fn tls_native_lock_matches_the_vendored_sources() {
+    let lock = root().join("packages/tls/NATIVE.lock");
+    let text = std::fs::read_to_string(&lock)
+        .unwrap_or_else(|error| panic!("{} must be readable: {error}", lock.display()));
+    let mut rows = 0;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (id, pinned) = line
+            .split_once('=')
+            .unwrap_or_else(|| panic!("malformed pin row: {line}"));
+        assert_eq!(id, "mbedtls", "the tls package pins exactly mbedTLS");
+        let (_version, expected) = pinned
+            .split_once(':')
+            .unwrap_or_else(|| panic!("malformed pin row: {line}"));
+        let mut all = Vec::new();
+        for relative in tls_vendored_files() {
+            all.extend(bytes(&root().join("packages/tls").join(relative)));
+        }
+        let actual = yashy_manifest::lock::sha256_hex(&all);
+        assert_eq!(actual, expected, "{id}: VENDOR.md and NATIVE.lock disagree");
+        rows += 1;
+    }
+    assert_eq!(
+        rows, 1,
+        "the tls package must pin its one native dependency"
+    );
+}
+
+#[test]
+fn tls_vendored_sources_are_referenced_by_link_clauses() {
+    let module = root().join("packages/tls/src/tls.ya");
+    let text = std::fs::read_to_string(&module).expect("the tls module must be readable");
+    for needle in ["native/yashy_tls_shim.c", "native/mbedtls/library/*.c"] {
+        assert!(text.contains(needle), "no link clause for {needle}");
+    }
+    let manifest = root().join("packages/tls/yashy.toml");
+    let text = std::fs::read_to_string(&manifest).expect("the tls manifest must be readable");
+    assert!(
+        text.contains("native/mbedtls/include"),
+        "the manifest must carry the vendored include path"
+    );
+}
+
 #[test]
 fn every_pinned_source_is_referenced_by_a_link_clause() {
     let module = root().join("crates/yashy-stdlib/yashy/crypto.ya");

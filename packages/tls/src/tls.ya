@@ -1,0 +1,181 @@
+// TLS client (pinned mbedTLS 3.6.8, vendored under `native/`).
+//
+// `connect` hand-shakes with verification always on: the chain to
+// `config.ca_file`, the hostname the caller named, and the CRL in
+// `config.crl_file` when one is named ("" for none). A failed verification
+// is a distinct `TlsError` — expired, revoked, wrong name, untrusted chain —
+// never a boolean the caller can forget to check and never a handshake that
+// quietly proceeded anyway. `config.alpn` is the protocol list to offer; the
+// negotiated choice is `negotiated`.
+//
+// Ownership mirrors `net`: a `Tls` handle is closed exactly once with
+// `close`, which sends close-notify on a short timeout and frees the
+// context. Reads answer `Ok(None)` at a clean EOF and `Err` on failure;
+// they never invent empty bytes to mean failure.
+
+import string;
+
+extern "C" link "../native/yashy_tls_shim.c" {
+    unsafe fn yashy_tls_connect(
+        * const u8 host,
+        int port,
+        * const u8 ca_file,
+        * const u8 crl_file,
+        * const u8 alpn_csv,
+    ) -> int;
+    unsafe fn yashy_tls_last_error() -> int;
+}
+
+extern "C" link "../native/mbedtls/library/*.c" {
+    unsafe fn yashy_tls_read(int handle) -> string;
+    unsafe fn yashy_tls_write(int handle, * const u8 buf, int len) -> int;
+    unsafe fn yashy_tls_alpn(int handle) -> string;
+    unsafe fn yashy_tls_close(int handle) -> void;
+}
+
+/// Why a TLS operation failed. Verification failures are spelled out because
+/// they have different fixes: renew the certificate, check the revocation
+/// list, dial the name the certificate was issued for, or trust the right CA.
+pub enum TlsError {
+    /// The certificate's validity window has passed (or has not begun).
+    Expired,
+    /// The certificate is on the configured CRL.
+    Revoked,
+    /// The certificate was not issued for the hostname being dialled.
+    HostnameMismatch,
+    /// The certificate does not chain to the configured CA.
+    Untrusted,
+    /// The handshake failed before verification could classify it.
+    Handshake,
+    /// The socket failed (refused, reset, timed out).
+    Io,
+    /// Anything else, including an unreadable CA or CRL file.
+    Other,
+}
+
+/// Render a TLS error as a stable sentence.
+pub fn describe(TlsError error) -> string {
+    return switch error {
+        case Expired {
+            "certificate expired"
+        }
+        case Revoked {
+            "certificate revoked"
+        }
+        case HostnameMismatch {
+            "certificate name mismatch"
+        }
+        case Untrusted {
+            "certificate not trusted"
+        }
+        case Handshake {
+            "TLS handshake failed"
+        }
+        case Io {
+            "TLS socket failure"
+        }
+        case Other {
+            "TLS failure"
+        }
+    };
+}
+
+/// Read and clear the last failure code as a `TlsError`.
+pub fn take_error() -> TlsError {
+    const code = yashy_tls_last_error();
+    return switch code {
+        case 1 {
+            TlsError.Expired
+        }
+        case 2 {
+            TlsError.Revoked
+        }
+        case 3 {
+            TlsError.HostnameMismatch
+        }
+        case 4 {
+            TlsError.Untrusted
+        }
+        case 5 {
+            TlsError.Handshake
+        }
+        case 6 {
+            TlsError.Io
+        }
+        default {
+            TlsError.Other
+        }
+    };
+}
+
+/// An open TLS connection. Close it exactly once with `close`.
+pub struct Tls {
+    handle: int,
+}
+
+/// How `connect` verifies and negotiates.
+///
+/// `ca_file` is the trust anchor (PEM). `crl_file` is an optional CRL (PEM)
+/// from the same CA, or "" for none. `alpn` is the protocol list to offer,
+/// most preferred first; [] offers none.
+pub struct Config {
+    pub ca_file: string,
+    pub crl_file: string,
+    pub alpn: []string,
+}
+
+/// Connect, verify and hand-shake. The verification result is part of the
+/// answer: a bad certificate is an `Err`, not a connection.
+pub unsafe fn connect(string host, int port, Config config) -> Result[Tls, TlsError] {
+    const handle = yashy_tls_connect(
+        host,
+        port,
+        config.ca_file,
+        config.crl_file,
+        string.join_list(config.alpn, ","),
+    );
+    if handle == 0 {
+        return Err(take_error());
+    }
+    return Ok(Tls {
+        handle: handle
+    }
+    );
+}
+
+/// Read once: `Ok(Some(text))` for bytes, `Ok(None)` at a clean EOF, `Err`
+/// on failure.
+pub unsafe fn read(Tls peer) -> Result[Option[string], TlsError] {
+    const encoded = yashy_tls_read(peer.handle);
+    if encoded.len() == 0 {
+        return Err(TlsError.Io);
+    }
+    const status = encoded.byte_at(0).to_int();
+    if status == 0 {
+        const Option[string] nothing = None;
+        return Ok(nothing);
+    }
+    if status != 1 {
+        return Err(take_error());
+    }
+    return Ok(Some(encoded.slice(1, encoded.len())));
+}
+
+/// Write every byte. Answers the count sent.
+pub unsafe fn write(Tls peer, string data) -> Result[int, TlsError] {
+    const sent = yashy_tls_write(peer.handle, data, data.len());
+    if sent < 0 {
+        return Err(take_error());
+    }
+    return Ok(sent);
+}
+
+/// The ALPN protocol the peer selected, or "" when none was negotiated.
+pub unsafe fn negotiated(Tls peer) -> string {
+    return yashy_tls_alpn(peer.handle);
+}
+
+/// Close the connection and free its context.
+pub unsafe fn close(Tls peer) {
+    yashy_tls_close(peer.handle);
+}

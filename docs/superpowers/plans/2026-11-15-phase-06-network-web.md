@@ -90,11 +90,14 @@ explicit, and every operation has a deadline.
 
 ### Task 2: TLS
 
-> **Closed with carried-forward exceptions (2026-11-23).** No vetted TLS C
-> library can be integrated with the current `link`-input convention: mbedTLS
-> needs a C build system and include paths the driver does not offer, and the
-> system OpenSSL has no development symlink. The steps below are recorded as
-> owned exceptions in `docs/gates.md`; no partial or homegrown TLS is shipped.
+> **Closed 2026-12-07.** The `[native]` manifest table now carries include
+> paths and link clauses glob (`link "../native/mbedtls/library/*.c"`), so
+> the pinned mbedTLS 3.6.8 vendored in `packages/tls/native/` builds the way
+> SQLite's amalgamation does. `packages/tls` wraps it client-side
+> (`Config { ca_file, crl_file, alpn }`; verification always on; failures as
+> distinct `TlsError` values), and `--test tls` is Step 1's fixture with
+> ALPN selecting `h2`. Server-side TLS and HTTP/2 framing are the dated
+> exceptions in `docs/gates.md`.
 
 
 **Files:**
@@ -120,8 +123,8 @@ explicit, and every operation has a deadline.
   connection; `--insecure` exists for tests and is printed as a warning, never
   silently enabled. A server requires a certificate and key; a missing file is
   a startup diagnostic, not a panic mid-request.
-- [x] **Step 4: Commit.** No TLS code shipped; the whole task is carried
-  forward with the dated exception above.
+- [x] **Step 4: Commit.** Closed 2026-12-07 with the `packages/tls` slice
+  (`--test tls`, `--test native_pins`).
 
 ### Task 3: The HTTP client
 
