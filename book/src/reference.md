@@ -142,6 +142,8 @@ The standard library is documented in [the reference page](stdlib.md).
 - `fn aead_lock_hex(string key, string nonce, string ad, string message) -> Result[string, CryptoError]`
 - `fn aead_unlock_hex(string key, string nonce, string ad, string combined) -> Result[string, CryptoError]`
 - `fn answer(string value) -> Result[string, CryptoError]`
+- `fn answer_or_invalid(string value) -> Result[string, CryptoError]`
+- `fn argon2id_hex(string password, string salt, int iterations, int lanes, int memory_kib, int hash_bytes) -> Result[string, CryptoError]`
 - `fn compress_gzip_hex(string data) -> Result[string, CryptoError]`
 - `fn compress_zlib_hex(string data, int level) -> Result[string, CryptoError]`
 - `fn compress_zstd_hex(string data, int level) -> Result[string, CryptoError]`
@@ -154,6 +156,7 @@ The standard library is documented in [the reference page](stdlib.md).
 - `fn ed25519_sign_hex(string secret, string message) -> Result[string, CryptoError]`
 - `fn hkdf_sha512_hex(string ikm, string salt, string info, int length) -> Result[string, CryptoError]`
 - `fn hmac_sha512_hex(string key, string message) -> Result[string, CryptoError]`
+- `fn sha1_hex(string message) -> Result[string, CryptoError]`
 - `fn sha3_256_hex(string message) -> Result[string, CryptoError]`
 - `fn sha512_hex(string message) -> Result[string, CryptoError]`
 - `fn verify16_hex(string left, string right) -> Result[bool, CryptoError]`
@@ -175,7 +178,9 @@ The standard library is documented in [the reference page](stdlib.md).
 - `fn civil_from_days(int z) -> Parts`
 - `fn days_from_civil(int year, int month, int day) -> int`
 - `fn format(DateTime at, string format) -> string`
+- `fn from_byte(int value) -> string`
 - `fn from_bytes([]char data) -> Result[string, StringError]`
+- `fn from_raw_bytes([]char data) -> string`
 - `fn from_rfc3339(string text) -> Result[DateTime, DateTimeError]`
 - `fn from_unix(int unix) -> DateTime`
 - `fn join_list([]string parts, string sep) -> string`
@@ -393,7 +398,10 @@ The standard library is documented in [the reference page](stdlib.md).
 - `fn ordered_value(OMap map, int index) -> Option[string]`
 ### `os`
 
+- `fn close(Library self) -> int`
+- `fn symbol(Library self, string name) -> Result[int, string]`
 - `fn arch() -> Arch`
+- `fn open(string path) -> Result[Library, string]`
 - `fn pid() -> int`
 - `fn platform() -> Platform`
 ### `par_iter`
@@ -430,7 +438,9 @@ The standard library is documented in [the reference page](stdlib.md).
 
 - `fn char_at(string text, int index) -> Option[string]`
 - `fn child_from(string body) -> Child`
+- `fn from_byte(int value) -> string`
 - `fn from_bytes([]char data) -> Result[string, StringError]`
+- `fn from_raw_bytes([]char data) -> string`
 - `fn header_int(string text) -> int`
 - `fn join_list([]string parts, string sep) -> string`
 - `fn pad_end(string text, int width, string pad) -> string`
@@ -499,7 +509,9 @@ The standard library is documented in [the reference page](stdlib.md).
 ### `string`
 
 - `fn char_at(string text, int index) -> Option[string]`
+- `fn from_byte(int value) -> string`
 - `fn from_bytes([]char data) -> Result[string, StringError]`
+- `fn from_raw_bytes([]char data) -> string`
 - `fn join_list([]string parts, string sep) -> string`
 - `fn pad_end(string text, int width, string pad) -> string`
 - `fn pad_start(string text, int width, string pad) -> string`
@@ -561,7 +573,9 @@ The standard library is documented in [the reference page](stdlib.md).
 - `fn base64url_encode([]char data) -> string`
 - `fn char_at(string text, int index) -> Option[string]`
 - `fn describe_text(TextError error) -> string`
+- `fn from_byte(int value) -> string`
 - `fn from_bytes([]char data) -> Result[string, StringError]`
+- `fn from_raw_bytes([]char data) -> string`
 - `fn hex_bad_at(string text) -> int`
 - `fn hex_decode(string text) -> Result[[]char, TextError]`
 - `fn hex_digit(int value) -> char`
@@ -674,7 +688,9 @@ The standard library is documented in [the reference page](stdlib.md).
 - `fn civil_from_days(int z) -> Parts`
 - `fn days_from_civil(int year, int month, int day) -> int`
 - `fn format(DateTime at, string format) -> string`
+- `fn from_byte(int value) -> string`
 - `fn from_bytes([]char data) -> Result[string, StringError]`
+- `fn from_raw_bytes([]char data) -> string`
 - `fn from_rfc3339(string text) -> Result[DateTime, DateTimeError]`
 - `fn from_unix(int unix) -> DateTime`
 - `fn in_zone(DateTime utc, string name) -> Option[DateTime]`

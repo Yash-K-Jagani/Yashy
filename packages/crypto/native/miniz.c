@@ -918,8 +918,10 @@ typedef unsigned char mz_validate_uint64[sizeof(mz_uint64)==8 ? 1 : -1];
 #define MZ_CLEAR_OBJ(obj) memset(&(obj), 0, sizeof(obj))
 
 #if MINIZ_USE_UNALIGNED_LOADS_AND_STORES && MINIZ_LITTLE_ENDIAN
-  #define MZ_READ_LE16(p) *((const mz_uint16 *)(p))
-  #define MZ_READ_LE32(p) *((const mz_uint32 *)(p))
+  /* Patched for UBSan (2026-12-07): memcpy loads are defined on any
+   * address and compile to the same unaligned load at -O2. */
+  #define MZ_READ_LE16(p) mz_read_le16((const mz_uint8 *)(p))
+  #define MZ_READ_LE32(p) mz_read_le32((const mz_uint8 *)(p))
 #else
   #define MZ_READ_LE16(p) ((mz_uint32)(((const mz_uint8 *)(p))[0]) | ((mz_uint32)(((const mz_uint8 *)(p))[1]) << 8U))
   #define MZ_READ_LE32(p) ((mz_uint32)(((const mz_uint8 *)(p))[0]) | ((mz_uint32)(((const mz_uint8 *)(p))[1]) << 8U) | ((mz_uint32)(((const mz_uint8 *)(p))[2]) << 16U) | ((mz_uint32)(((const mz_uint8 *)(p))[3]) << 24U))
@@ -932,6 +934,17 @@ typedef unsigned char mz_validate_uint64[sizeof(mz_uint64)==8 ? 1 : -1];
 #else
   #define MZ_FORCEINLINE
 #endif
+
+static MZ_FORCEINLINE mz_uint16 mz_read_le16(const mz_uint8 *p) {
+  mz_uint16 v;
+  memcpy(&v, p, sizeof(v));
+  return v;
+}
+static MZ_FORCEINLINE mz_uint32 mz_read_le32(const mz_uint8 *p) {
+  mz_uint32 v;
+  memcpy(&v, p, sizeof(v));
+  return v;
+}
 
 #ifdef __cplusplus
   extern "C" {
@@ -1599,8 +1612,11 @@ tinfl_status tinfl_decompress(tinfl_decompressor *r, const mz_uint8 *pIn_buf_nex
           const mz_uint8 *pSrc_end = pSrc + (counter & ~7);
           do
           {
-            ((mz_uint32 *)pOut_buf_cur)[0] = ((const mz_uint32 *)pSrc)[0];
-            ((mz_uint32 *)pOut_buf_cur)[1] = ((const mz_uint32 *)pSrc)[1];
+            mz_uint32 word0, word1;
+            memcpy(&word0, pSrc, sizeof(word0));
+            memcpy(&word1, pSrc + 4, sizeof(word1));
+            memcpy(pOut_buf_cur, &word0, sizeof(word0));
+            memcpy(pOut_buf_cur + 4, &word1, sizeof(word1));
             pOut_buf_cur += 8;
           } while ((pSrc += 8) < pSrc_end);
           if ((counter &= 7) < 3)
@@ -2001,7 +2017,9 @@ static mz_bool tdefl_compress_lz_codes(tdefl_compressor *d)
     if (flags & 1)
     {
       mz_uint s0, s1, n0, n1, sym, num_extra_bits;
-      mz_uint match_len = pLZ_codes[0], match_dist = *(const mz_uint16 *)(pLZ_codes + 1); pLZ_codes += 3;
+      mz_uint match_len = pLZ_codes[0], match_dist;
+      memcpy(&match_dist, pLZ_codes + 1, sizeof(mz_uint16));
+      pLZ_codes += 3;
 
       MZ_ASSERT(d->m_huff_code_sizes[0][s_tdefl_len_sym[match_len]]);
       TDEFL_PUT_BITS_FAST(d->m_huff_codes[0][s_tdefl_len_sym[match_len]], d->m_huff_code_sizes[0][s_tdefl_len_sym[match_len]]);
@@ -2045,7 +2063,7 @@ static mz_bool tdefl_compress_lz_codes(tdefl_compressor *d)
     if (pOutput_buf >= d->m_pOutput_buf_end)
       return MZ_FALSE;
 
-    *(mz_uint64*)pOutput_buf = bit_buffer;
+    memcpy(pOutput_buf, &bit_buffer, sizeof(bit_buffer));
     pOutput_buf += (bits_in >> 3);
     bit_buffer >>= (bits_in & ~7);
     bits_in &= 7;
@@ -2334,12 +2352,12 @@ static mz_bool tdefl_compress_fast(tdefl_compressor *d)
     {
       mz_uint cur_match_dist, cur_match_len = 1;
       mz_uint8 *pCur_dict = d->m_dict + cur_pos;
-      mz_uint first_trigram = (*(const mz_uint32 *)pCur_dict) & 0xFFFFFF;
+      mz_uint first_trigram = mz_read_le32(pCur_dict) & 0xFFFFFF;
       mz_uint hash = (first_trigram ^ (first_trigram >> (24 - (TDEFL_LZ_HASH_BITS - 8)))) & TDEFL_LEVEL1_HASH_SIZE_MASK;
       mz_uint probe_pos = d->m_hash[hash];
       d->m_hash[hash] = (mz_uint16)lookahead_pos;
 
-      if (((cur_match_dist = (mz_uint16)(lookahead_pos - probe_pos)) <= dict_size) && ((*(const mz_uint32 *)(d->m_dict + (probe_pos &= TDEFL_LZ_DICT_SIZE_MASK)) & 0xFFFFFF) == first_trigram))
+      if (((cur_match_dist = (mz_uint16)(lookahead_pos - probe_pos)) <= dict_size) && ((mz_read_le32(d->m_dict + (probe_pos &= TDEFL_LZ_DICT_SIZE_MASK)) & 0xFFFFFF) == first_trigram))
       {
         const mz_uint16 *p = (const mz_uint16 *)pCur_dict;
         const mz_uint16 *q = (const mz_uint16 *)(d->m_dict + probe_pos);
@@ -2367,7 +2385,10 @@ static mz_bool tdefl_compress_fast(tdefl_compressor *d)
           cur_match_dist--;
 
           pLZ_code_buf[0] = (mz_uint8)(cur_match_len - TDEFL_MIN_MATCH_LEN);
-          *(mz_uint16 *)(&pLZ_code_buf[1]) = (mz_uint16)cur_match_dist;
+          {
+            mz_uint16 dist16 = (mz_uint16)cur_match_dist;
+            memcpy(&pLZ_code_buf[1], &dist16, sizeof(dist16));
+          }
           pLZ_code_buf += 3;
           *pLZ_flags = (mz_uint8)((*pLZ_flags >> 1) | 0x80);
 
