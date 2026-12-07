@@ -41,6 +41,7 @@ static void yashy_net_note_fd(int64_t fd, unsigned char cause);
 #else
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <poll.h>
 #include <pthread.h>
 #if !defined(_WIN32)
 #include <sys/un.h>
@@ -237,6 +238,41 @@ int64_t yashy_tcp_accept(int64_t listener) {
         return -1;
     }
     for (;;) {
+#if !defined(_WIN32)
+        /* Darwin ignores SO_RCVTIMEO on a listening socket, so an accept
+         * timeout set there never fires and a poll loop built on it (the
+         * HTTP server's signal check) blocks forever. Wait with poll()
+         * instead whenever a receive timeout is installed: expiry is the
+         * same EAGAIN/Timeout value the SO_RCVTIMEO path returns on the
+         * platforms that honour it. No timeout installed: block in accept
+         * exactly as before. */
+        {
+            struct timeval receive_timeout;
+            socklen_t timeout_length = sizeof receive_timeout;
+            if (getsockopt(listener_socket, SOL_SOCKET, SO_RCVTIMEO,
+                           &receive_timeout, &timeout_length) == 0 &&
+                (receive_timeout.tv_sec != 0 || receive_timeout.tv_usec != 0)) {
+                struct pollfd waiting;
+                int timeout_ms = (int)(receive_timeout.tv_sec * 1000 +
+                                       receive_timeout.tv_usec / 1000);
+                waiting.fd = listener_socket;
+                waiting.events = POLLIN;
+                waiting.revents = 0;
+                int polled = poll(&waiting, 1, timeout_ms);
+                if (polled == 0) {
+                    yashy_net_error = yashy_net_errno_code(EAGAIN);
+                    return -1;
+                }
+                if (polled < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    yashy_net_error = yashy_net_errno_code(errno);
+                    return -1;
+                }
+            }
+        }
+#endif
         yashy_net_socket accepted = accept(listener_socket, NULL, NULL);
         if (accepted != yashy_invalid_socket()) {
             yashy_net_error = 0;

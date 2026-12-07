@@ -1,8 +1,10 @@
 //! The higher-order array methods: `map`, `filter`, and `fold`.
 //!
 //! Each of them is a loop that calls a function on the array's elements, so
-//! the IR has three parts: the loop, the call through the function value, and
-//! what the loop does with what the call returned.
+//! the IR has three parts: the loop, the call to the callback, and what the
+//! loop does with what the call returned. A literal closure or a named
+//! function is called directly by symbol; a computed function value goes
+//! through its code pointer, as any indirect call does.
 
 use yashy_common::SourceMap;
 use yashy_lexer::Lexer;
@@ -32,8 +34,8 @@ fn map_builds_a_new_array_and_pushes_what_the_callback_returned() {
         "fn main() { let xs = []int { 1, 2 }; const ys = xs.map(|int x| -> int { return x * 2; }); }",
     );
     assert!(
-        ir_text.contains("call i64 %"),
-        "the callback is called through the function value:\n{ir_text}"
+        ir_text.contains("call i64 @__lambda_0("),
+        "a literal closure is called directly by symbol:\n{ir_text}"
     );
     assert!(
         ir_text.contains("call void @yashy_slice_push("),
@@ -51,7 +53,7 @@ fn filter_keeps_only_the_elements_that_pass() {
         "fn main() { let xs = []int { 1, 2 }; const ys = xs.filter(|int x| -> bool { return x > 1; }); }",
     );
     assert!(
-        ir_text.contains("call i1 %"),
+        ir_text.contains("call i1 @__lambda_0("),
         "the callback says whether the element stays:\n{ir_text}"
     );
     assert!(
@@ -70,8 +72,27 @@ fn fold_carries_one_value_through_the_array() {
         "the accumulator has a slot of its own:\n{ir_text}"
     );
     assert!(
+        ir_text.contains("call i64 @__lambda_0("),
+        "a literal closure is called directly by symbol:\n{ir_text}"
+    );
+}
+
+#[test]
+fn a_computed_function_value_is_called_indirectly() {
+    // A callback that arrives as a value (here, a parameter) has no known
+    // symbol at the call site: the loop extracts the code pointer from the
+    // pair and calls through it, exactly as any indirect call does.
+    let ir_text = ir_of(
+        "fn apply(fn(int) -> int f, []int xs) -> []int { return xs.map(f); }\n\
+         fn main() { let xs = []int { 1, 2 }; const ys = apply(|int x| -> int { return x * 2; }, xs); }",
+    );
+    assert!(
         ir_text.contains("call i64 %"),
-        "the callback is called through the function value:\n{ir_text}"
+        "a computed closure is called through its code pointer:\n{ir_text}"
+    );
+    assert!(
+        ir_text.contains("extractvalue { i8*, i8* }"),
+        "the code pointer comes out of the function-value pair:\n{ir_text}"
     );
 }
 

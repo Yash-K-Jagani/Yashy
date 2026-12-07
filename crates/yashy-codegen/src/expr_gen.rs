@@ -1579,20 +1579,22 @@ fn gen_unary(
 /// the environment -- so a lambda can be passed, bound and called exactly like
 /// a named function. A lambda that captures nothing has a null environment: it
 /// has nothing to carry.
-fn gen_lambda(ctx: &mut FnCtx<'_>, f: &HirFn, ty: &TypeKind) -> GenValue {
+/// The code pointer and environment of a closure literal, without building
+/// the function-value pair: a caller that will call the closure directly
+/// (see `higher_order::gen`) needs the parts, not the pair.
+pub(crate) fn gen_lambda_parts(ctx: &mut FnCtx<'_>, f: &HirFn) -> (String, String) {
     let index = ctx.module.next_lambda();
     let name = ctx.module.tagged(&format!("__lambda_{index}"));
-    // The environment: the captured values, copied into a block the closure
-    // carries. It is built before the body, because the body is lowered into
-    // its own function and the two have to agree on the layout.
     let env = gen_env(ctx, f);
-    // The body is written into a buffer: it is lowered while the function
-    // that contains the lambda is still open, and a `define` block cannot be
-    // written inside a function.
     ctx.module.begin_capture();
     crate::fn_gen::gen_lambda(ctx.module, f, &name);
     let lines = ctx.module.end_capture();
     ctx.module.add_synthesized_function(lines);
+    (name, env)
+}
+
+fn gen_lambda(ctx: &mut FnCtx<'_>, f: &HirFn, ty: &TypeKind) -> GenValue {
+    let (name, env) = gen_lambda_parts(ctx, f);
 
     let repr = "{ i8*, i8* }";
     let with_code = ctx.tmp();

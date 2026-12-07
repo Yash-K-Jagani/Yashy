@@ -356,7 +356,13 @@ bridges and asserts those builds; a signal death on macOS arm64 is reported
 with both streams and skipped rather than failing the job. Owner: bridge
 owner. Closes when `java_jni_calls_the_shared_library` and
 `dotnet_pinvoke_calls_the_shared_library` run to their pinned output on
-`macos-15`, at which point the skips are deleted.
+`macos-15`, at which point the skips are deleted. The Swift bridge is in the
+same family: on macOS arm64 `shout` returns empty (scalars and the string
+*return* path still asserted; run 47841022726), so its two shout lines are
+not asserted there until the same row closes. A neighbouring symptom fixed
+2026-12-07: the slowloris server never stopped on SIGTERM under macOS
+because Darwin ignores `SO_RCVTIMEO` on listening sockets; `yashy_tcp_accept`
+now waits with `poll()` when a receive timeout is installed.
 
 **Dated exceptions (2026-11-24): WebSocket and SSE — closed 2026-12-06.**
 The framing and SSE modules ship with a zero-leak socket-free harness test,

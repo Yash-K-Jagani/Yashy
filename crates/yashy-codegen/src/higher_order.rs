@@ -87,23 +87,65 @@ pub fn gen(
     let source_data = ctx.tmp();
     ctx.push(format!("{source_data} = load i8*, ptr {source_data_ptr}"));
 
-    // The function is a value: the call goes through its code pointer.
-    let func_value = gen_expr(ctx, func);
-    let code = ctx.tmp();
-    ctx.push(format!(
-        "{code} = extractvalue {FUNC_REPR} {}, 0",
-        func_value.value
-    ));
-    let env = ctx.tmp();
-    ctx.push(format!(
-        "{env} = extractvalue {FUNC_REPR} {}, 1",
-        func_value.value
-    ));
     let func_ty = expr_ty(func);
     let TypeKind::Func(_, ret) = &func_ty.kind else {
         return unit();
     };
     let ret_repr = fn_return_repr(&ret.kind);
+
+    // The function is called through its value when it is a computed
+    // closure, but a literal closure or a named function compiles to a
+    // known symbol: call it directly and the optimizer sees the body
+    // (inlining included) instead of an opaque code pointer. The
+    // environment handling is unchanged: a literal's env is the one
+    // `gen_lambda` builds (released after the loop when it captures), a
+    // named function's thunk ignores its env.
+    let mut func_value: Option<GenValue> = None;
+    let mut release_env: Option<String> = None;
+    let (code, env) = match func {
+        HirExpr::Lambda { f, .. } => {
+            let (name, env_value) = crate::expr_gen::gen_lambda_parts(ctx, f);
+            if !f.captures.is_empty() {
+                release_env = Some(env_value.clone());
+            }
+            (format!("@{name}"), env_value)
+        }
+        HirExpr::Ident(path, _, _) if path.len() == 1 && !ctx.locals.contains_key(&path[0]) => {
+            match ctx.module.fn_value_thunk(&path[0]) {
+                Some(thunk) => (format!("@{thunk}"), "null".to_string()),
+                None => {
+                    let value = gen_expr(ctx, func);
+                    let code = ctx.tmp();
+                    ctx.push(format!(
+                        "{code} = extractvalue {FUNC_REPR} {}, 0",
+                        value.value
+                    ));
+                    let env = ctx.tmp();
+                    ctx.push(format!(
+                        "{env} = extractvalue {FUNC_REPR} {}, 1",
+                        value.value
+                    ));
+                    func_value = Some(value);
+                    (code, env)
+                }
+            }
+        }
+        _ => {
+            let value = gen_expr(ctx, func);
+            let code = ctx.tmp();
+            ctx.push(format!(
+                "{code} = extractvalue {FUNC_REPR} {}, 0",
+                value.value
+            ));
+            let env = ctx.tmp();
+            ctx.push(format!(
+                "{env} = extractvalue {FUNC_REPR} {}, 1",
+                value.value
+            ));
+            func_value = Some(value);
+            (code, env)
+        }
+    };
 
     // The index the loop walks.
     let index_slot = ctx.alloc_slot();
@@ -192,12 +234,12 @@ pub fn gen(
         "{element_value} = load {element_repr}, ptr {element_ptr}"
     ));
 
-    // String elements and accumulators cross to the callback by pointer
-    // to the caller's copy, as at any other call (see `gen_lowered_call`):
-    // for an element that is the address already computed above, and for
-    // the accumulator the slot it lives in.
+    // String elements and accumulators cross to the callback by value
+    // (`byval`), as at any other call (see `gen_lowered_call`): for an
+    // element that is the address already computed above, and for the
+    // accumulator the slot it lives in.
     let element_arg = if matches!(element_kind, TypeKind::Str) {
-        format!("ptr {element_ptr}")
+        format!("ptr byval(%yashy_str) {element_ptr}")
     } else {
         format!("{element_repr} {element_value}")
     };
@@ -264,7 +306,7 @@ pub fn gen(
             let carried = ctx.tmp();
             ctx.push(format!("{carried} = load {acc_repr}, ptr {acc_slot}"));
             let acc_arg = if matches!(ty, TypeKind::Str) {
-                format!("ptr {acc_slot}")
+                format!("ptr byval(%yashy_str) {acc_slot}")
             } else {
                 format!("{acc_repr} {carried}")
             };
@@ -296,8 +338,13 @@ pub fn gen(
 
     ctx.push(format!("{done_label}:"));
     // The function value was made for this call: if it was a closure, its
-    // environment belongs to the call and goes with it.
-    ctx.release_owned(&func_value.value);
+    // environment belongs to the call and goes with it. A directly-called
+    // literal closure releases its environment the same way.
+    if let Some(value) = &func_value {
+        ctx.release_owned(&value.value);
+    } else if let Some(env) = &release_env {
+        ctx.push(format!("call void @yashy_env_release(i8* {env})"));
+    }
 
     match op {
         HigherOrderOp::Map | HigherOrderOp::Filter => {
