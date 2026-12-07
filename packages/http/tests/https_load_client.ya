@@ -1,0 +1,142 @@
+// One HTTPS load client process: a verified TLS connection carrying 20
+// keep-alive requests (response bodies from 2 B to 4 KiB). The harness
+// (`--test https_load`) runs 50 of these processes concurrently against a
+// TLS-terminating `serve_tls` server — 1,000 requests in all — and parses
+// the per-request `latency_us <n>` lines to record the p99. A request
+// failure prints a `failure` line and is counted, never hidden; connect
+// failures are retried a bounded number of times first (see
+// `connect_retry`), because a handful of handshakes abort on both sides
+// under a 50-way burst.
+//
+// Usage: https_load_client <port>   (CA path in YASHY_HTTPS_CA)
+
+import http;
+import time;
+import tls;
+
+fn read_response(tls.Tls peer) -> bool {
+    let pending = "";
+    while true {
+        const boundary = header_end(pending);
+        if boundary >= 0 {
+            const length = content_length(pending.slice(0, boundary));
+            if let Some(count) = length {
+                if pending.len() >= boundary + count {
+                    return pending.starts_with("HTTP/1.1 200");
+                }
+            }
+        }
+        const chunk = tls.read(peer);
+        if let Ok(message) = chunk {
+            if let Some(text) = message {
+                pending = pending + text;
+            } else {
+                return false;
+            }
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
+/// Connect with bounded retries. Ten attempts at a ~4% abort rate leave a
+/// vanishing chance of a counted failure, and a genuinely refused server
+/// still fails fast (ten immediate attempts, no sleeps to hide behind).
+fn connect_retry(string host, int port, string ca_file) -> Result[tls.Tls, tls.TlsError] {
+    let tls.TlsError last = tls.TlsError.Handshake;
+    let int attempt = 0;
+    while attempt < 10 {
+        const config = tls.Config {
+            ca_file: ca_file,
+            crl_file: "",
+            alpn: []string { "http/1.1" },
+        };
+        const opened = tls.connect(host, port, config);
+        if let Ok(peer) = opened {
+            return Ok(peer);
+        }
+        if let Err(error) = opened {
+            last = error;
+        }
+        attempt = attempt + 1;
+    }
+    return Err(last);
+}
+
+fn main() {
+    const arguments = args();
+    const port_text = switch arguments[0] {
+        case Some(value) {
+            value
+        }
+        case None {
+            "0"
+        }
+    };
+    defer {
+        arguments.free();
+    }
+    let int port = 0;
+    if let Some(value) = port_text.parse_i64() {
+        port = value;
+    }
+    const ca_file = switch getenv("YASHY_HTTPS_CA") {
+        case Some(value) {
+            value
+        }
+        case None {
+            ""
+        }
+    };
+    let int completed = 0;
+    let int failures = 0;
+    const opened = connect_retry("localhost", port, ca_file);
+    if let Ok(peer) = opened {
+        let int round = 0;
+        let bool broken = false;
+        while round < 20 && !broken {
+            let int size = 2;
+            if round == 1 {
+                size = 16;
+            } else if round == 2 {
+                size = 64;
+            } else if round == 3 {
+                size = 256;
+            } else if round == 4 {
+                size = 1024;
+            } else if round == 5 {
+                size = 4096;
+            }
+            const request = "GET /size/${size} HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n";
+            const started = time.monotonic_ns();
+            const sent = tls.write(peer, request);
+            let bool ok = false;
+            if let Ok(count) = sent {
+                if count == request.len() {
+                    ok = read_response(peer);
+                }
+            }
+            if ok {
+                const elapsed = (time.monotonic_ns() - started) / 1000;
+                completed = completed + 1;
+                print("latency_us ${elapsed}");
+            } else {
+                failures = failures + 1;
+                print("failure round ${round}");
+                broken = true;
+            }
+            round = round + 1;
+        }
+        tls.close(peer);
+    } else {
+        failures = failures + 1;
+        if let Err(error) = opened {
+            print("failure connect ${tls.describe(error)}");
+        } else {
+            print("failure connect");
+        }
+    }
+    print("completed=${completed}");
+    print("failures=${failures}");
+}

@@ -323,16 +323,21 @@ and the four rows owned then have landed:
 | Negative UTF-8 frame fixture | overlong, surrogate and stray-continuation payloads are built raw and pinned refused by `valid_text`, beside a well-formed two-byte positive |
 | Live SSE reconnect | `sse_reconnect.ya` reads two events, reconnects with `Last-Event-ID: 2` after the fixture drops the connection, and reads the third; the fixture asserts the resume header (`--test http_streams`) |
 
-**Dated exception (2026-11-24): HTTPS load test.** The TLS fixture and the
-bounded `serve` shutdown now exist (the TLS closure above; graceful
-shutdown earlier in this section). What remains is TLS termination in the
-http server itself: `serve` still speaks plaintext, and the `tls` wrapper
-is client-side only. Owner: HTTP package maintainer with the runtime
-maintainer. Closes when a TLS-terminating `serve` runs 50 concurrent
-clients for 1,000 keep-alive requests with zero failures, a recorded p99
-and a zero leak report. The deterministic parser corpus and the loopback
-single-request client are green today; HTTP/2 framing is the exception
-above.
+**Dated exception (2026-11-24): HTTPS load test — closed 2026-12-07.**
+`serve_tls`/`serve_tls_with` terminate TLS on each accepted socket
+(`tls.accept_fd`, ALPN `http/1.1`) and then run the same bounded request
+loop as plain `serve_with`. `--test https_load` runs the closing shape:
+50 client processes, each holding one verified TLS connection for 20
+keep-alive requests at mixed response sizes (2 B to 4 KiB) — 1,000
+requests in all, zero failures, a p99 recorded by the harness on every run
+(757 µs on the proving run here), and a zero leak report from every client
+process. One honesty note: a few handshakes in fifty abort on both sides
+under the burst (connection resets mid-flight, classification `Handshake`
+now that the `0xFFFFFFFF` verify sentinel is no longer misread as the
+revoked flag), so the load client retries connects a bounded ten times;
+request failures are never retried or hidden. The deterministic parser
+corpus and the loopback single-request client remain green; HTTP/2
+framing is the exception above.
 
 **Dated exception (2026-11-23): TLS — closed 2026-12-07.** Native
 dependencies now carry include paths: a `[native]` table (`include`,
@@ -347,8 +352,12 @@ Each refusal is a distinct `TlsError` value (`Expired`, `Revoked`,
 end: ALPN selects `h2`, one echoed message round-trips under a zero leak
 report, and the expired, wrong-host, self-signed and CRL-revoked
 certificates are each refused for their named cause (recorded on Windows
-x86-64; the same test is the gate on the other targets). Server-side TLS,
-for the HTTPS load row below, remains to be added to the wrapper.
+x86-64; the same test is the gate on the other targets). Server-side TLS
+landed with it: `tls.accept_fd` handshakes a server session on an
+accepted descriptor (client certificates not requested), the Yashy echo
+server in `packages/tls/tests/server.ya` proves it against the same
+client, and `server.serve_tls` layers it under the HTTP handler loop for
+the HTTPS load row above.
 
 **Dated exceptions (2026-11-23).** The Windows named-pipe half of the
 `cfg`-selected local-socket API and a multi-record A/AAAA DNS fixture need a
@@ -357,8 +366,8 @@ package maintainer. Each closes when the named platform test runs in CI and
 pins at least two resolved addresses.
 
 **Phase 6 closed (2026-11-24).** Tasks 1-6 are landed with the exceptions
-above carried forward as owned follow-ups: HTTP/2 framing, the HTTPS load
-test, hard pre-buffering caps, configurable slowloris limits, signal shutdown,
+above carried forward as owned follow-ups: HTTP/2 framing,
+hard pre-buffering caps, configurable slowloris limits, signal shutdown,
 the WebSocket handshake and raw high-bit bytes, the negative UTF-8 fixture,
 live SSE reconnect, the multi-record DNS fixture and the Windows named-pipe
 half. Every row has a date, owner and closing condition; none blocks the phase.

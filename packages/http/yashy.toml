@@ -6,3 +6,6 @@ description = "A small HTTP/1.1 client and server on the net package"
 
 [dependencies.net]
 path = "../net"
+
+[dependencies.tls]
+path = "../tls"

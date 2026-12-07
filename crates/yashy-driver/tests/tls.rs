@@ -79,6 +79,31 @@ fn build_server(dir: &Path) -> PathBuf {
     binary
 }
 
+/// Build the Yashy server fixture once; it proves `tls.accept_fd` transfers
+/// an accepted `net` socket into a server-side TLS session.
+fn build_yashy_server(dir: &Path) -> PathBuf {
+    let binary = common::exe(dir, "tls-yashy-server");
+    let paths = common::search_path(&[
+        root().join("crates/yashy-stdlib/yashy"),
+        root().join("packages/tls/src"),
+        root().join("packages/net/src"),
+    ]);
+    let built = Command::new(common::yashyc())
+        .arg("build")
+        .arg(root().join("packages/tls/tests/server.ya"))
+        .arg("-o")
+        .arg(&binary)
+        .env("YASHY_PATH", paths)
+        .output()
+        .expect("the compiler must run");
+    assert!(
+        built.status.success(),
+        "the Yashy TLS server must build:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    binary
+}
+
 /// Build the Yashy client once; every scenario reuses it.
 fn build_client(dir: &Path) -> PathBuf {
     let binary = common::exe(dir, "tls-client");
@@ -102,27 +127,52 @@ fn build_client(dir: &Path) -> PathBuf {
 
 /// Run one scenario: server with `cert`/`key`, client with the given env.
 /// Returns the client's stdout; the server must have exited on its own.
-fn scenario(server: &Path, client: &Path, cert: &str, key: &str, crl: bool) -> String {
+/// `ready_on_stderr` selects where readiness is announced: the C fixture
+/// prints (and flushes) `ready` on stdout, while a Yashy program's stdout
+/// is block-buffered on a pipe, so the Yashy fixture announces on stderr,
+/// which the runtime flushes per line.
+fn scenario(
+    server: &Path,
+    client: &Path,
+    cert: &str,
+    key: &str,
+    crl: bool,
+    ready_on_stderr: bool,
+) -> String {
     let port = free_port();
-    let mut server_process: Child = Command::new(server)
+    let mut command = Command::new(server);
+    command
         .arg(port.to_string())
         .arg(fixtures().join(cert))
-        .arg(fixtures().join(key))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("the server fixture must start");
+        .arg(fixtures().join(key));
+    if ready_on_stderr {
+        command.stdout(Stdio::null()).stderr(Stdio::piped());
+    } else {
+        command.stdout(Stdio::piped()).stderr(Stdio::null());
+    }
+    let mut server_process: Child = command.spawn().expect("the server fixture must start");
 
     // The fixture prints `ready` after binding and before accepting its one
     // connection. (Probing with a real connect would consume that accept.)
     {
         use std::io::{BufRead, BufReader};
-        let stdout = server_process
-            .stdout
-            .take()
-            .expect("the server's stdout is piped");
+        let stream: Box<dyn std::io::Read> = if ready_on_stderr {
+            Box::new(
+                server_process
+                    .stderr
+                    .take()
+                    .expect("the server's stderr is piped"),
+            )
+        } else {
+            Box::new(
+                server_process
+                    .stdout
+                    .take()
+                    .expect("the server's stdout is piped"),
+            )
+        };
         let mut line = String::new();
-        let read = BufReader::new(stdout).read_line(&mut line);
+        let read = BufReader::new(stream).read_line(&mut line);
         assert!(
             matches!(read, Ok(n) if n > 0) && line.trim() == "ready",
             "the server fixture must announce readiness, got {line:?} ({read:?})"
@@ -177,9 +227,10 @@ fn scenario(server: &Path, client: &Path, cert: &str, key: &str, crl: bool) -> S
 fn tls_verifies_negotiates_and_refuses_by_name() {
     let dir = common::work_dir("tls-package");
     let server = build_server(&dir);
+    let yashy_server = build_yashy_server(&dir);
     let client = build_client(&dir);
 
-    let good = scenario(&server, &client, "server.crt", "server.key", false);
+    let good = scenario(&server, &client, "server.crt", "server.key", false, false);
     for line in ["alpn h2", "wrote 9", "read hello tls", "closed"] {
         assert!(
             good.contains(line),
@@ -187,26 +238,55 @@ fn tls_verifies_negotiates_and_refuses_by_name() {
         );
     }
 
-    let expired = scenario(&server, &client, "expired.crt", "expired.key", false);
+    let yashy_good = scenario(
+        &yashy_server,
+        &client,
+        "server.crt",
+        "server.key",
+        false,
+        true,
+    );
+    for line in ["alpn h2", "wrote 9", "read hello tls", "closed"] {
+        assert!(
+            yashy_good.contains(line),
+            "the Yashy server case must print `{line}`:\n{yashy_good}"
+        );
+    }
+
+    let expired = scenario(&server, &client, "expired.crt", "expired.key", false, false);
     assert!(
         expired.contains("connect error certificate expired"),
         "an expired certificate must be refused as expired:\n{expired}"
     );
 
-    let wronghost = scenario(&server, &client, "wronghost.crt", "wronghost.key", false);
+    let wronghost = scenario(
+        &server,
+        &client,
+        "wronghost.crt",
+        "wronghost.key",
+        false,
+        false,
+    );
     assert!(
         wronghost.contains("connect error certificate name mismatch"),
         "a wrong-name certificate must be refused as a name mismatch:\n{wronghost}"
     );
 
-    let untrusted = scenario(&server, &client, "selfsigned.crt", "selfsigned.key", false);
+    let untrusted = scenario(
+        &server,
+        &client,
+        "selfsigned.crt",
+        "selfsigned.key",
+        false,
+        false,
+    );
     assert!(
         untrusted.contains("connect error certificate not trusted"),
         "a self-signed certificate must be refused as untrusted:\n{untrusted}"
     );
 
     // server.crt is the certificate the fixture CRL revokes (serial 1000).
-    let revoked = scenario(&server, &client, "server.crt", "server.key", true);
+    let revoked = scenario(&server, &client, "server.crt", "server.key", true, false);
     assert!(
         revoked.contains("connect error certificate revoked"),
         "a revoked certificate must be refused as revoked:\n{revoked}"

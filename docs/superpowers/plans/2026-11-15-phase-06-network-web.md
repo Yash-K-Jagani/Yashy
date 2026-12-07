@@ -96,8 +96,11 @@ explicit, and every operation has a deadline.
 > SQLite's amalgamation does. `packages/tls` wraps it client-side
 > (`Config { ca_file, crl_file, alpn }`; verification always on; failures as
 > distinct `TlsError` values), and `--test tls` is Step 1's fixture with
-> ALPN selecting `h2`. Server-side TLS and HTTP/2 framing are the dated
-> exceptions in `docs/gates.md`.
+> ALPN selecting `h2`. Server-side TLS landed the same day:
+> `tls.accept_fd` terminates a session on an accepted descriptor and
+> `server.serve_tls` layers it under the HTTP handler loop (`--test
+> https_load`). HTTP/2 framing remains the dated exception in
+> `docs/gates.md`.
 
 
 **Files:**
@@ -264,10 +267,11 @@ explicit, and every operation has a deadline.
 - [x] **Step 1: Write the failing load test.** 50 concurrent clients against
   the HTTPS fixture, 1,000 requests, keep-alive, mixed sizes; assert zero
   failed requests, p99 under a recorded budget, and zero leaked allocations.
-  *Carried forward (2026-11-24):* the HTTPS fixture is blocked by the TLS
-  exception, and `serve` has no shutdown verb, so a 1,000-request run cannot
-  finish in one process. Owner and closing condition are in `docs/gates.md`.
-  The single-request loopback client and the leak suite are already green.
+  *Closed 2026-12-07:* `serve_tls` terminates TLS in the server and
+  `serve_with`'s signal shutdown bounds the run; `--test https_load` is
+  this test — 50 concurrent client processes, 1,000 keep-alive requests
+  at mixed sizes, zero failures, recorded p99, zero client leaks. The
+  single-request loopback client and the leak suite are already green.
 - [x] **Step 2: Fuzz the parsers.** Request line, headers, chunked encoding,
   HTTP/2 frames, WebSocket frames, TLS is the library's problem but its
   configuration is ours. A crash or a hang is a P0; the corpus is committed.
@@ -285,12 +289,12 @@ explicit, and every operation has a deadline.
 
 | Gate | Command | Passes when | State (2026-11-24) |
 |---|---|---|---|
-| HTTPS service | `cargo test -p yashy-driver --test programs -- http` | a real TLS request/response succeeds against a test CA | carried forward — no vetted TLS library |
-| 50 clients | `packages/http/tests/load` | 50 concurrent clients, 1,000 requests, zero failures, p99 under budget | carried forward — TLS fixture and `serve` shutdown |
+| HTTPS service | `cargo test -p yashy-driver --test https_load --test tls` | a real TLS request/response succeeds against a test CA | closed 2026-12-07 |
+| 50 clients | `cargo test -p yashy-driver --test https_load` | 50 concurrent clients, 1,000 requests, zero failures, p99 under budget | closed 2026-12-07 |
 | Fuzz | `cargo test -p yashy-driver --test fuzz -- http` | no crash, hang or unbounded allocation | green — committed corpus, zero leaks |
 | Leaks | `cargo test -p yashy-driver --test leaks` | zero | green — 19 tests |
 | Limits | `packages/http/tests/server` | every limit has a test; a trickle client is closed at the deadline | carried forward — configurable caps |
-| TLS negative | `packages/tls/tests` | expired, wrong-host, revoked and untrusted each fail with a distinct code | carried forward — TLS exception |
+| TLS negative | `cargo test -p yashy-driver --test tls` | expired, wrong-host, revoked and untrusted each fail with a distinct code | closed 2026-12-07 |
 | No regression | `cargo test --workspace` | green on Windows and Linux | 267 suites green; two host-speed timing rows also fail on unmodified HEAD |
 | No P0 | `docs/triage.md` | no P0 | the one P0 the corpus found (chunk-size overflow) was fixed in `4eee387`; no P0 left open by this phase |
 

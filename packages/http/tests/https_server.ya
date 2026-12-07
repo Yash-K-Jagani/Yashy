@@ -1,0 +1,74 @@
+// A TLS-terminating HTTP server for the HTTPS load gate.
+// Usage: https_server <port> <cert.pem> <key.pem>
+
+import server;
+
+fn handler(Request request) -> Response {
+    // Mixed sizes for the load gate: `/size/<n>` answers n bytes, anything
+    // else the two-byte body.
+    let int size = 2;
+    if request.target.starts_with("/size/") {
+        const text = request.target.slice(6, request.target.len());
+        if let Some(value) = text.parse_i64() {
+            if value >= 0 && value <= 8192 {
+                size = value;
+            }
+        }
+    }
+    let body = "";
+    let index = 0;
+    while index < size {
+        body = body + "x";
+        index = index + 1;
+    }
+    return response(200, body);
+}
+
+fn main() {
+    const arguments = args();
+    const port = switch arguments[0] {
+        case Some(value) {
+            value
+        }
+        case None {
+            "0"
+        }
+    };
+    const cert_file = switch arguments[1] {
+        case Some(value) {
+            value
+        }
+        case None {
+            ""
+        }
+    };
+    const key_file = switch arguments[2] {
+        case Some(value) {
+            value
+        }
+        case None {
+            ""
+        }
+    };
+    defer {
+        arguments.free();
+    }
+    const tls_config = server.TlsServerConfig {
+        cert_file: cert_file,
+        key_file: key_file,
+    };
+    const served = server.serve_tls_with(
+        "127.0.0.1:" + port,
+        handler,
+        server.server_defaults(),
+        tls_config,
+    );
+    print(switch served {
+        case Ok(count) {
+            "served ${count}"
+        }
+        case Err(_) {
+            "serve-error"
+        }
+    });
+}

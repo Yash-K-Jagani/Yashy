@@ -1,0 +1,89 @@
+// A one-shot Yashy TLS server fixture: the server-side counterpart of
+// client.ya, driven by `crates/yashy-driver/tests/tls.rs`.
+//
+// Usage: tls_server <port> <cert.pem> <key.pem>
+//
+// It accepts one plain socket, transfers its descriptor to `tls.accept_fd`,
+// echoes one application message, and closes. The transfer is the point: the
+// Yashy socket must not be closed again after `accept_fd` takes ownership.
+
+import net;
+import tls;
+
+fn main() {
+    const arguments = args();
+    const port_text = switch arguments[0] {
+        case Some(value) {
+            value
+        }
+        case None {
+            ""
+        }
+    };
+    const cert_file = switch arguments[1] {
+        case Some(value) {
+            value
+        }
+        case None {
+            ""
+        }
+    };
+    const key_file = switch arguments[2] {
+        case Some(value) {
+            value
+        }
+        case None {
+            ""
+        }
+    };
+    defer {
+        arguments.free();
+    }
+    let int port = 0;
+    if let Some(value) = port_text.parse_i64() {
+        port = value;
+    }
+    const listening = net.net_listen("127.0.0.1", port);
+    if let Ok(listener) = listening {
+        // stderr, not print: the harness reads this line through a pipe,
+        // and stdout is block-buffered there while stderr flushes per line.
+        eprint("ready");
+        const accepted = net.net_accept(listener);
+        if let Ok(socket) = accepted {
+            net.net_set_timeout(socket, 5000);
+            const config = tls.AcceptConfig {
+                cert_file: cert_file,
+                key_file: key_file,
+                alpn: []string { "h2", "http/1.1" },
+            };
+            const peer_result = tls.accept_fd(net.net_fd(socket), config);
+            if let Ok(peer) = peer_result {
+                const received = tls.read(peer);
+                if let Ok(message) = received {
+                    if let Some(text) = message {
+                        const sent = tls.write(peer, text);
+                        if let Ok(count) = sent {
+                            print("echo ${count}");
+                        } else {
+                            print("echo error");
+                        }
+                    } else {
+                        print("echo none");
+                    }
+                } else {
+                    print("echo error");
+                }
+                tls.close(peer);
+            } else {
+                if let Err(error) = peer_result {
+                    print("accept error ${tls.describe(error)}");
+                }
+            }
+        } else {
+            print("accept failed");
+        }
+        net.net_close_listener(listener);
+    } else {
+        eprint("listen failed");
+    }
+}

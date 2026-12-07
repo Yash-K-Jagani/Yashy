@@ -16,12 +16,16 @@
 // accepts (the listener carries a short accept timeout for exactly
 // this): on SIGINT/SIGTERM it stops accepting, joins the workers, and
 // answers the accepted count. `serve` is `serve_with` at the defaults.
+// `serve_tls`/`serve_tls_with` terminate TLS on each accepted socket
+// first; the request loop and its bounds are the same.
 
 import http;
 
 import net;
 
 import signal;
+
+import tls;
 
 /// The bounds of one server: every cap is an argument, never a hidden
 /// constant. A non-positive deadline or cap means "no bound" for that
@@ -50,10 +54,25 @@ pub fn server_defaults() -> ServerConfig {
     };
 }
 
+/// The PEM identity `serve_tls` presents. Kept separate from
+/// `tls.AcceptConfig` so the accept loop can hand it to a worker thread:
+/// strings cross that boundary by retention, an array would not.
+pub struct TlsServerConfig {
+    pub cert_file: string,
+    pub key_file: string,
+}
+
 struct Buffered {
     request: Request,
     pending: string,
     status: int,
+}
+
+/// One connection's transport. The read/write/timeout helpers below switch
+/// on it, so the request loop is written once for plain and TLS peers.
+enum Peer {
+    Plain(Socket),
+    Secure(tls.Tls),
 }
 
 fn empty_request() -> Request {
@@ -97,6 +116,71 @@ fn server_write_or(Socket peer, string text) -> Result[int, HttpError] {
     return Err(HttpError.Failure);
 }
 
+fn tls_read_or(tls.Tls peer) -> Result[Option[string], HttpError] {
+    if let Ok(value) = tls.read(peer) {
+        return Ok(value);
+    }
+    return Err(HttpError.Failure);
+}
+
+fn tls_write_or(tls.Tls peer, string text) -> Result[int, HttpError] {
+    if let Ok(value) = tls.write(peer, text) {
+        return Ok(value);
+    }
+    return Err(HttpError.Failure);
+}
+
+fn tls_set_timeout_or(tls.Tls peer, int millis) -> Result[int, HttpError] {
+    if let Ok(value) = tls.set_timeout(peer, millis) {
+        return Ok(value);
+    }
+    return Err(HttpError.Failure);
+}
+
+fn peer_read(Peer peer) -> Result[Option[string], HttpError] {
+    return switch peer {
+        case Plain(socket) {
+            server_read_or(socket)
+        }
+        case Secure(secure) {
+            tls_read_or(secure)
+        }
+    };
+}
+
+fn peer_write(Peer peer, string text) -> Result[int, HttpError] {
+    return switch peer {
+        case Plain(socket) {
+            server_write_or(socket, text)
+        }
+        case Secure(secure) {
+            tls_write_or(secure, text)
+        }
+    };
+}
+
+fn peer_set_timeout(Peer peer, int millis) -> Result[int, HttpError] {
+    return switch peer {
+        case Plain(socket) {
+            server_set_timeout_or(socket, millis)
+        }
+        case Secure(secure) {
+            tls_set_timeout_or(secure, millis)
+        }
+    };
+}
+
+fn peer_close(Peer peer) {
+    switch peer {
+        case Plain(socket) {
+            net_close(socket)
+        }
+        case Secure(secure) {
+            tls.close(secure)
+        }
+    };
+}
+
 fn empty_buffer(int status) -> Buffered {
     return Buffered {
         request: empty_request(), pending: "", status: status
@@ -104,7 +188,7 @@ fn empty_buffer(int status) -> Buffered {
 }
 
 fn wait_for_head(
-    Socket peer,
+    Peer peer,
     string pending,
     int started,
     ServerConfig config,
@@ -114,7 +198,7 @@ fn wait_for_head(
         if config.max_header_bytes > 0 && pending.len() > config.max_header_bytes {
             return Err(HttpError.Failure);
         }
-        const chunk = server_read_or(peer)?;
+        const chunk = peer_read(peer)?;
         if let Some(text) = chunk {
             pending = pending + text;
             if config.header_deadline_ms > 0 && now() - started > config.header_deadline_ms {
@@ -128,14 +212,14 @@ fn wait_for_head(
 }
 
 fn wait_for_body(
-    Socket peer,
+    Peer peer,
     string pending,
     int needed,
     ServerConfig config,
 ) -> Result[string, HttpError] {
     let pending = pending;
     while pending.len() < needed {
-        const chunk = server_read_or(peer)?;
+        const chunk = peer_read(peer)?;
         if let Some(text) = chunk {
             pending = pending + text;
         } else {
@@ -164,7 +248,7 @@ fn pending_bound(ServerConfig config) -> int {
 }
 
 fn read_request(
-    Socket peer,
+    Peer peer,
     string pending,
     int started,
     ServerConfig config,
@@ -253,12 +337,13 @@ fn failure_response(int status) -> Response {
     return response(status, "");
 }
 
-unsafe fn connection(
-    Socket peer,
+unsafe fn serve_connection(
+    Peer peer,
     fn (Request) -> Response handler,
     ServerConfig config,
+    int initial_timeout_ms,
 ) {
-    server_set_timeout_or(peer, 1000);
+    peer_set_timeout(peer, initial_timeout_ms);
     let pending = "";
     let active = true;
     let served = 0;
@@ -268,7 +353,7 @@ unsafe fn connection(
         if let Ok(found) = found_buffer {
             if found.status != 0 {
                 const text = serialize_response(failure_response(found.status), false);
-                server_write_or(peer, text);
+                peer_write(peer, text);
                 break;
             }
             const reply = handler(found.request);
@@ -284,7 +369,7 @@ unsafe fn connection(
             };
             const keep = wants_keep_alive(found.request);
             const text = serialize_response(normalized, keep);
-            const sent = server_write_or(peer, text);
+            const sent = peer_write(peer, text);
             if let Err(_) = sent {
                 break;
             }
@@ -294,7 +379,7 @@ unsafe fn connection(
             if config.idle_timeout_ms > 0 {
                 idle = config.idle_timeout_ms;
             }
-            server_set_timeout_or(peer, idle);
+            peer_set_timeout(peer, idle);
             if !keep {
                 break;
             }
@@ -306,7 +391,46 @@ unsafe fn connection(
             break;
         }
     }
-    net_close(peer);
+    peer_close(peer);
+}
+
+unsafe fn connection(
+    Socket peer,
+    fn (Request) -> Response handler,
+    ServerConfig config,
+) {
+    serve_connection(Peer.Plain(peer), handler, config, 1000);
+}
+
+/// Terminate TLS on one accepted socket, then serve it like a plain peer.
+/// `accept_fd` owns the descriptor from here: a failed hand-shake has
+/// already closed it, and `serve_connection` closes the TLS session (and
+/// the descriptor under it) at the end, so nothing here closes the plain
+/// socket again.
+unsafe fn connection_tls(
+    Socket peer,
+    fn (Request) -> Response handler,
+    ServerConfig config,
+    TlsServerConfig tls_config,
+) {
+    // The hand-shake gets a generous bound of its own: fifty clients
+    // arriving at once can queue a worker past the 1 s read timeout the
+    // request loop uses, and a queued hand-shake is not a slow loris.
+    server_set_timeout_or(peer, 10000);
+    const tls_config_full = tls.AcceptConfig {
+        cert_file: tls_config.cert_file,
+        key_file: tls_config.key_file,
+        alpn: []string { "http/1.1" },
+    };
+    const opened = tls.accept_fd(net_fd(peer), tls_config_full);
+    if let Ok(secure) = opened {
+        // The first read gets the hand-shake's generous bound too: under a
+        // connection burst a worker can be descheduled past the plain
+        // path's 1 s initial timeout between accepting and reading, and
+        // that is scheduling, not a slow loris. After the first request
+        // the configured idle timeout takes over below.
+        serve_connection(Peer.Secure(secure), handler, config, 10000);
+    }
 }
 
 pub unsafe fn serve(string addr, fn (Request) -> Response handler) -> Result[int, HttpError] {
@@ -327,15 +451,7 @@ fn accept_poll(Listener listener) -> Result[Option[Socket], HttpError] {
     return Err(HttpError.Failure);
 }
 
-/// Serve until SIGINT/SIGTERM, then stop accepting, join the workers,
-/// and answer how many connections were accepted. The accept loop polls
-/// the signal flag on a short listener timeout; a timeout is not an
-/// error, it is the poll.
-pub unsafe fn serve_with(
-    string addr,
-    fn (Request) -> Response handler,
-    ServerConfig config,
-) -> Result[int, HttpError] {
+fn listen_on(string addr) -> Result[Listener, HttpError] {
     const colon = addr.index_of(":");
     const at = switch colon {
         case Some(found) {
@@ -362,8 +478,23 @@ pub unsafe fn serve_with(
     if host.is_empty() || port <= 0 || port > 65535 {
         return Err(HttpError.Failure);
     }
+    return server_listen_or(host, port);
+}
+
+/// Serve until SIGINT/SIGTERM, then stop accepting, join the workers,
+/// and answer how many connections were accepted. The accept loop polls
+/// the signal flag on a short listener timeout; a timeout is not an
+/// error, it is the poll. With `encrypted`, each accepted socket is
+/// handed to the TLS terminator before the same request loop runs.
+fn serve_mode(
+    string addr,
+    fn (Request) -> Response handler,
+    ServerConfig config,
+    TlsServerConfig tls_config,
+    bool encrypted,
+) -> Result[int, HttpError] {
     signal.install();
-    const listener = server_listen_or(host, port)?;
+    const listener = listen_on(addr)?;
     net_set_accept_timeout(listener, 200);
     let workers = 128;
     if config.max_workers > 0 {
@@ -388,7 +519,13 @@ pub unsafe fn serve_with(
                 if let Some(socket) = maybe {
                     count = count + 1;
                     accepted = accepted + 1;
-                    handles.push(thread_spawn(connection, socket, handler, config));
+                    let handle = 0;
+                    if encrypted {
+                        handle = thread_spawn(connection_tls, socket, handler, config, tls_config);
+                    } else {
+                        handle = thread_spawn(connection, socket, handler, config);
+                    }
+                    handles.push(handle);
                 }
             } else {
                 accepting = false;
@@ -401,5 +538,45 @@ pub unsafe fn serve_with(
     }
     handles.free();
     return Ok(accepted);
+}
+
+/// Serve plain HTTP until SIGINT/SIGTERM, then stop accepting, join the
+/// workers, and answer how many connections were accepted.
+pub unsafe fn serve_with(
+    string addr,
+    fn (Request) -> Response handler,
+    ServerConfig config,
+) -> Result[int, HttpError] {
+    const no_tls = TlsServerConfig {
+        cert_file: "",
+        key_file: "",
+    };
+    return serve_mode(addr, handler, config, no_tls, false);
+}
+
+/// Serve HTTPS: terminate TLS with the given PEM identity on every
+/// accepted connection, then run the same handler loop. ALPN offers
+/// `http/1.1` only, because that is the wire this server speaks.
+pub unsafe fn serve_tls(
+    string addr,
+    fn (Request) -> Response handler,
+    string cert_file,
+    string key_file,
+) -> Result[int, HttpError] {
+    const tls_config = TlsServerConfig {
+        cert_file: cert_file,
+        key_file: key_file,
+    };
+    return serve_tls_with(addr, handler, server_defaults(), tls_config);
+}
+
+/// Serve HTTPS under the caller's bounds (see `serve_with`).
+pub unsafe fn serve_tls_with(
+    string addr,
+    fn (Request) -> Response handler,
+    ServerConfig config,
+    TlsServerConfig tls_config,
+) -> Result[int, HttpError] {
+    return serve_mode(addr, handler, config, tls_config, true);
 }
 

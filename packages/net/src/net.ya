@@ -249,6 +249,14 @@ pub unsafe fn net_close_fd(int fd) {
     yashy_tcp_close(fd);
 }
 
+/// The raw descriptor of an open socket, for a sibling module that takes
+/// ownership of the connection (a TLS terminator, for instance). The returned
+/// descriptor is borrowed until ownership is transferred: after the transfer
+/// the socket must not be used or closed through this module again.
+pub unsafe fn net_fd(Socket peer) -> int {
+    return peer.fd;
+}
+
 /// Set an absolute deadline (Unix milliseconds) for a socket. A read or write
 /// that starts after the instant answers `Err(Timeout)`; the deadline does not
 /// reset on each call, so a slow peer cannot extend it.

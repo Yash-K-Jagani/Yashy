@@ -61,6 +61,8 @@ typedef struct {
     mbedtls_ctr_drbg_context ctr;
     mbedtls_x509_crt cacert;
     mbedtls_x509_crl crl;
+    mbedtls_x509_crt cert;
+    mbedtls_pk_context pk;
     char *alpn_storage;
     const char **alpn_list;
 } yashy_tls_handle;
@@ -76,6 +78,8 @@ static void yashy_tls_destroy(yashy_tls_handle *handle) {
     mbedtls_entropy_free(&handle->entropy);
     mbedtls_x509_crt_free(&handle->cacert);
     mbedtls_x509_crl_free(&handle->crl);
+    mbedtls_x509_crt_free(&handle->cert);
+    mbedtls_pk_free(&handle->pk);
     free(handle->alpn_storage);
     free(handle->alpn_list);
     free(handle);
@@ -83,17 +87,22 @@ static void yashy_tls_destroy(yashy_tls_handle *handle) {
 
 static int yashy_tls_classify(yashy_tls_handle *handle, int ret) {
     uint32_t verify = mbedtls_ssl_get_verify_result(&handle->ssl);
-    if (verify & MBEDTLS_X509_BADCERT_REVOKED) {
-        return TLS_REVOKED;
-    }
-    if (verify & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE)) {
-        return TLS_EXPIRED;
-    }
-    if (verify & MBEDTLS_X509_BADCERT_CN_MISMATCH) {
-        return TLS_HOSTNAME_MISMATCH;
-    }
-    if (verify & MBEDTLS_X509_BADCERT_NOT_TRUSTED) {
-        return TLS_UNTRUSTED;
+    /* 0xFFFFFFFF is mbedTLS's "nothing was verified" sentinel (the
+     * hand-shake died before a certificate arrived), not a flag set: every
+     * bit, including REVOKED, is set in it. */
+    if (verify != 0xFFFFFFFF) {
+        if (verify & MBEDTLS_X509_BADCERT_REVOKED) {
+            return TLS_REVOKED;
+        }
+        if (verify & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE)) {
+            return TLS_EXPIRED;
+        }
+        if (verify & MBEDTLS_X509_BADCERT_CN_MISMATCH) {
+            return TLS_HOSTNAME_MISMATCH;
+        }
+        if (verify & MBEDTLS_X509_BADCERT_NOT_TRUSTED) {
+            return TLS_UNTRUSTED;
+        }
     }
     if (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
         return TLS_UNTRUSTED;
@@ -151,6 +160,8 @@ long long yashy_tls_connect(const char *host, long long port, const char *ca_fil
     mbedtls_ctr_drbg_init(&handle->ctr);
     mbedtls_x509_crt_init(&handle->cacert);
     mbedtls_x509_crl_init(&handle->crl);
+    mbedtls_x509_crt_init(&handle->cert);
+    mbedtls_pk_init(&handle->pk);
 
     int ret = mbedtls_ctr_drbg_seed(&handle->ctr, mbedtls_entropy_func, &handle->entropy, NULL, 0);
     if (ret != 0) {
@@ -215,6 +226,95 @@ long long yashy_tls_connect(const char *host, long long port, const char *ca_fil
     } while (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE);
     if (ret != 0) {
         yashy_tls_error_code = yashy_tls_classify(handle, ret);
+        goto fail;
+    }
+    return (long long)(intptr_t)handle;
+
+fail:
+    yashy_tls_destroy(handle);
+    return 0;
+}
+
+/** Hand-shake a server-side TLS session on an already-accepted socket.
+ *
+ * Ownership transfers: the descriptor becomes the handle's socket, a failure
+ * closes it, and `yashy_tls_close` closes it after a successful hand-shake.
+ * The caller must not use or close the descriptor again. Client certificates
+ * are not requested (`VERIFY_NONE`): this is the server-termination endpoint
+ * the HTTP package layers its handler on. */
+long long yashy_tls_accept_fd(long long fd_value, const char *cert_file,
+                              const char *key_file, const char *alpn_csv) {
+    yashy_tls_error_code = TLS_OK;
+    if (fd_value < 0 || cert_file == NULL || cert_file[0] == '\0' || key_file == NULL
+        || key_file[0] == '\0') {
+        yashy_tls_error_code = TLS_OTHER;
+        return 0;
+    }
+    yashy_tls_handle *handle = calloc(1, sizeof(yashy_tls_handle));
+    if (handle == NULL) {
+        yashy_tls_error_code = TLS_OTHER;
+        return 0;
+    }
+    mbedtls_ssl_init(&handle->ssl);
+    mbedtls_ssl_config_init(&handle->conf);
+    mbedtls_net_init(&handle->fd);
+    mbedtls_entropy_init(&handle->entropy);
+    mbedtls_ctr_drbg_init(&handle->ctr);
+    mbedtls_x509_crt_init(&handle->cacert);
+    mbedtls_x509_crl_init(&handle->crl);
+    mbedtls_x509_crt_init(&handle->cert);
+    mbedtls_pk_init(&handle->pk);
+    handle->fd.fd = (int)fd_value;
+
+    int ret = mbedtls_ctr_drbg_seed(&handle->ctr, mbedtls_entropy_func, &handle->entropy, NULL, 0);
+    if (ret != 0) {
+        yashy_tls_error_code = TLS_OTHER;
+        goto fail;
+    }
+    ret = mbedtls_x509_crt_parse_file(&handle->cert, cert_file);
+    if (ret != 0) {
+        yashy_tls_error_code = TLS_IO;
+        goto fail;
+    }
+    ret = mbedtls_pk_parse_keyfile(&handle->pk, key_file, NULL, NULL, NULL);
+    if (ret != 0) {
+        yashy_tls_error_code = TLS_IO;
+        goto fail;
+    }
+    ret = mbedtls_ssl_config_defaults(&handle->conf, MBEDTLS_SSL_IS_SERVER,
+                                      MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+    if (ret != 0) {
+        yashy_tls_error_code = TLS_OTHER;
+        goto fail;
+    }
+    mbedtls_ssl_conf_rng(&handle->conf, mbedtls_ctr_drbg_random, &handle->ctr);
+    ret = mbedtls_ssl_conf_own_cert(&handle->conf, &handle->cert, &handle->pk);
+    if (ret != 0) {
+        yashy_tls_error_code = TLS_OTHER;
+        goto fail;
+    }
+    mbedtls_ssl_conf_authmode(&handle->conf, MBEDTLS_SSL_VERIFY_NONE);
+
+    if (yashy_tls_split_alpn(handle, alpn_csv) != 0) {
+        yashy_tls_error_code = TLS_OTHER;
+        goto fail;
+    }
+    if (handle->alpn_list != NULL) {
+        mbedtls_ssl_conf_alpn_protocols(&handle->conf, handle->alpn_list);
+    }
+
+    ret = mbedtls_ssl_setup(&handle->ssl, &handle->conf);
+    if (ret != 0) {
+        yashy_tls_error_code = TLS_OTHER;
+        goto fail;
+    }
+    mbedtls_ssl_set_bio(&handle->ssl, &handle->fd, mbedtls_net_send, mbedtls_net_recv, NULL);
+
+    do {
+        ret = mbedtls_ssl_handshake(&handle->ssl);
+    } while (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE);
+    if (ret != 0) {
+        yashy_tls_error_code = TLS_HANDSHAKE;
         goto fail;
     }
     return (long long)(intptr_t)handle;
@@ -308,6 +408,18 @@ static void yashy_tls_receive_timeout(yashy_tls_handle *handle, int millis) {
 #endif
 }
 
+static int yashy_tls_send_timeout(yashy_tls_handle *handle, int millis) {
+#if defined(_WIN32)
+    DWORD ms = (DWORD)millis;
+    return setsockopt(handle->fd.fd, SOL_SOCKET, SO_SNDTIMEO, (const char *)&ms, sizeof ms);
+#else
+    struct timeval tv;
+    tv.tv_sec = millis / 1000;
+    tv.tv_usec = (millis % 1000) * 1000;
+    return setsockopt(handle->fd.fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+#endif
+}
+
 /** Best-effort close-notify under a short socket timeout, then free. */
 void yashy_tls_close(long long handle_value) {
     yashy_tls_handle *handle = (yashy_tls_handle *)(intptr_t)handle_value;
@@ -317,4 +429,19 @@ void yashy_tls_close(long long handle_value) {
     yashy_tls_receive_timeout(handle, 250);
     (void)mbedtls_ssl_close_notify(&handle->ssl);
     yashy_tls_destroy(handle);
+}
+
+/** Bound reads and writes on the underlying socket. Returns 0, or -1. */
+long long yashy_tls_set_timeout(long long handle_value, long long millis) {
+    yashy_tls_handle *handle = (yashy_tls_handle *)(intptr_t)handle_value;
+    if (handle == NULL || millis < 0) {
+        yashy_tls_error_code = TLS_IO;
+        return -1;
+    }
+    yashy_tls_receive_timeout(handle, (int)millis);
+    if (yashy_tls_send_timeout(handle, (int)millis) != 0) {
+        yashy_tls_error_code = TLS_IO;
+        return -1;
+    }
+    return 0;
 }
