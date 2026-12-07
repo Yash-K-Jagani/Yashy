@@ -15,9 +15,10 @@ Yashy compiles through `clang`, so it needs LLVM:
 | Windows | `winget install LLVM.LLVM` |
 | macOS | `brew install llvm` |
 
-macOS is a 1.0 target rather than a claimed platform: releases do ship macOS
-archives, but without a Developer ID signature they need a one-time Gatekeeper
-override, described in step 2.
+macOS is a claimed platform on the downloadable-archive basis: releases ship
+macOS archives (both architectures, install-tested on a clean runner), but
+without a Developer ID signature they need a one-time Gatekeeper override,
+described in step 2. A signed and notarised archive is not claimed.
 
 ## 2. Install Yashy
 

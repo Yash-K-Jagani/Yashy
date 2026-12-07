@@ -209,8 +209,11 @@ as [E0100](docs/errors/E0100.md) with a cause, a minimal example, and the fix.
   form** where the plan requires one.
 - **Format touched files.** `cargo fmt --all --check` has pre-existing drift;
   do not reformat unrelated files.
-- **Do not claim macOS support** until a signed and tested macOS archive ships.
-  macOS is a 1.0 target.
+- **macOS support is claimed on the downloadable-archive basis** (owner
+  decision, 2026-12-07): the release publishes unsigned Apple-silicon and
+  Intel archives, install-tested on a clean `macos-15` runner, with the
+  Gatekeeper override documented. Do not claim a signed/notarised archive
+  until a Developer ID certificate exists; that remains a follow-up.
 
 ## Docs
 

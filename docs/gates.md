@@ -611,7 +611,7 @@ date, owner and closing condition above; none blocks the phase.
 | Gate | Command | Passes when |
 |---|---|---|
 | macOS tested | `ci.yml`'s `test` and `install-smoke` on `macos-15` | the workspace suite passes; the packaged archive installs, `doctor` passes, the first project runs and chapters 00-02 pass |
-| macOS supported (signed) | `release.yml`'s `macos-install`, then `install-matrix` on `macos-15` | signed with a Developer ID, notarised, and accepted by Gatekeeper; `doctor` and the first three chapters pass |
+| macOS supported (downloadable) | `release.yml`'s `macos-install`, then `install-matrix` on `macos-15` | unsigned Apple-silicon and Intel archives published; the clean-runner install runs `doctor` and the first three chapters (Gatekeeper override documented); a signed/notarised archive is a post-launch follow-up, not the launch bar |
 | Reproducible | `scripts/repro-check` | two independent builds, identical SHA-256, all three OSes |
 | Signed releases | `release.yml` dry run | checksums verify; every artifact signed |
 | Install matrix | `install-matrix.yml` | six installs from published artifacts, all green |
@@ -641,14 +641,15 @@ with the date, the reason, the owner and the condition that closes it. Phase 13
 closed on **2026-11-14** with these two rows **carried forward as post-release
 follow-ups** rather than as open work in its plan: the release ships, is
 install-tested on all three platforms and says in its own notes which
-signatures it lacks. Until the rows close, a tag publishes an unsigned build,
-and macOS stays unclaimed in `README.md` and `AGENTS.md`, as the phase's global
-constraint requires: the unsigned archive ships and is install-tested, which is
-not the support claim.
+signatures it lacks. Until the rows close, a tag publishes an unsigned build.
+By owner decision (2026-12-07) the macOS launch basis is the downloadable
+archive itself — unsigned, install-tested on a clean runner, Gatekeeper
+override documented — so macOS is claimed in `README.md` on that basis; what
+stays unclaimed is only the signed/notarised archive.
 
 | Gate | Reason it cannot run (2026-11-13) | Owner | Closes when | Re-run |
 |---|---|---|---|---|
-| macOS supported with a signed archive (`release.yml`'s `macos-install`) | No Developer ID certificate (`MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`) and no notary credentials (`MACOS_NOTARY_KEY_BASE64`/`MACOS_NOTARY_KEY_ID`/`MACOS_NOTARY_ISSUER`, or `MACOS_APPLE_ID`/`MACOS_APPLE_PASSWORD`/`MACOS_TEAM_ID`). The archives publish unsigned, so `macos-install` installs and runs them with `test-install.sh --unsigned` and skips the signature, notarisation and Gatekeeper assertions | release manager | The macOS secrets exist and `release.yml`'s `macos-install` job runs on `macos-15` | on the next tagged release |
+| macOS signed archive, post-launch hardening (`release.yml`'s `macos-install` signed path) | No Developer ID certificate (`MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`) and no notary credentials (`MACOS_NOTARY_KEY_BASE64`/`MACOS_NOTARY_KEY_ID`/`MACOS_NOTARY_ISSUER`, or `MACOS_APPLE_ID`/`MACOS_APPLE_PASSWORD`/`MACOS_TEAM_ID`). Not a launch blocker: the downloadable unsigned archives are the claimed macOS basis (owner decision, 2026-12-07), so `macos-install` installs and runs them with `test-install.sh --unsigned` and skips the signature, notarisation and Gatekeeper assertions | release manager | The macOS secrets exist and `release.yml`'s `macos-install` job runs on `macos-15` | on the next tagged release after secrets land |
 | Signed releases (`release.yml` dry run) | Authenticode (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PASSWORD`) and GPG (`RELEASE_GPG_PRIVATE_KEY`, `RELEASE_GPG_PASSPHRASE`) are both missing. A tag publishes with a "This build is unsigned" section in the notes, no `SHA256SUMS.asc`, and SmartScreen warnings on Windows; a `dry` dispatch proves the same path without publishing | release manager | The Windows and GPG secrets exist | `v1.0.1` |
 
 The Linux, Windows and macOS halves of every other gate are a **delegation**,

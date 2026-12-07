@@ -6,11 +6,14 @@ it emits is textual LLVM IR that `clang` assembles and links. There is no runtim
 library to install and no LLVM build dependency: the print helpers are a C source
 file embedded in the compiler binary, and the only external tool is `clang`.
 
-**Status: [1.0.0](docs/1.0.md).** Windows x86-64 and Linux x86-64 are the claimed
-platforms. macOS archives are built and install-tested by every release, but the
-claim waits for a signed and notarised archive, which needs an Apple Developer
-Program membership. The release note is explicit about what 1.0 does *not*
-promise; read it before you rely on something.
+**Status: [1.0.0](docs/1.0.md).** Windows x86-64, Linux x86-64 and macOS
+(Apple silicon and Intel) are the claimed platforms. macOS ships as
+downloadable unsigned archives, install-tested on a clean runner by every
+release; Gatekeeper needs the one-time override in the
+[quickstart](docs/quickstart.md), and a signed/notarised archive is not
+claimed until a Developer ID certificate exists. The release note is
+explicit about what 1.0 does *not* promise; read it before you rely on
+something.
 
 ## Install
 
