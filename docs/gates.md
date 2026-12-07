@@ -319,6 +319,21 @@ reduced here. Owner: codegen owner. Closes when the program runs to
 `framework-ok` on `macos-15`, at which point the skip in the harness is
 deleted.
 
+**Dated exception (2026-12-07): the Java and .NET bridges on macOS arm64.**
+With the SysV string-argument ABI fixed (`byval`), the bridge suite is green
+on Windows and Linux, but on `macos-15` (run 47841022726) two hosts die by
+signal in native string handling: the JVM takes a SIGBUS in `_platform_memmove`
+during the `shout` call (after the scalar answers and `greeting` printed),
+and the .NET P/Invoke host exits by signal with no output. The same bridges
+pass on x86_64 Linux (verified locally with Temurin 21) and Windows. No
+Apple-silicon host is available to this checkout, so the arm64 crash cannot
+be reduced here. `crates/yashy-driver/tests/bridge.rs` still builds both
+bridges and asserts those builds; a signal death on macOS arm64 is reported
+with both streams and skipped rather than failing the job. Owner: bridge
+owner. Closes when `java_jni_calls_the_shared_library` and
+`dotnet_pinvoke_calls_the_shared_library` run to their pinned output on
+`macos-15`, at which point the skips are deleted.
+
 **Dated exceptions (2026-11-24): WebSocket and SSE — closed 2026-12-06.**
 The framing and SSE modules ship with a zero-leak socket-free harness test,
 and the four rows owned then have landed:
