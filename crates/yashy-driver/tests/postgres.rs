@@ -96,11 +96,23 @@ impl Cluster {
 
         let port = free_port();
         let fixtures = root_of().join("packages/tls/tests/fixtures");
-        let cert = fixtures.join("server.crt");
-        let key = fixtures.join("server.key");
+        // PostgreSQL refuses a private key with group/world access (POSIX
+        // hosts), so the fixture pair is copied in and the key tightened.
+        let cert = root.join("server.crt");
+        let key = root.join("server.key");
+        std::fs::copy(fixtures.join("server.crt"), &cert)
+            .expect("the fixture certificate must copy");
+        std::fs::copy(fixtures.join("server.key"), &key).expect("the fixture key must copy");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600))
+                .expect("the fixture key permissions must tighten");
+        }
         let conf = format!(
             "\nport = {port}\nlisten_addresses = '127.0.0.1'\n\
-             ssl = on\nssl_cert_file = '{}'\nssl_key_file = '{}'\n",
+             unix_socket_directories = '{}'\nssl = on\nssl_cert_file = '{}'\nssl_key_file = '{}'\n",
+            root.to_string_lossy().replace('\\', "/"),
             cert.to_string_lossy().replace('\\', "/"),
             key.to_string_lossy().replace('\\', "/"),
         );

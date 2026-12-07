@@ -215,22 +215,179 @@ static long long yashy_my_copy_result(MYSQL *conn, MYSQL_RES *raw) {
     return yashy_my_publish(result, conn);
 }
 
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#include <netdb.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+/* POSIX pre-connect verification.
+ *
+ * The shared Connector/C 11.8 OpenSSL backend does not load the CA file
+ * when MYSQL_OPT_SSL_VERIFY_SERVER_CERT is set (every verified connect
+ * fails "self-signed certificate" even for a correctly chained server,
+ * while the statically linked CLI connector verifies fine). So on POSIX
+ * the shim verifies the chain itself with OpenSSL — already linked into
+ * the process through the connector, reached by dlopen so no new link
+ * dependency appears — and then connects in the connector's preferred
+ * mode. Returns nonzero when verification fails. */
+static int yashy_my_preflight_verify(const char *host, long long port, const char *ca) {
+    void *lib = dlopen("libssl.so.3", RTLD_NOW);
+    if (lib == NULL) lib = dlopen("libssl.so", RTLD_NOW);
+    if (lib == NULL) return 0;
+    void *(*client_method)(void) = (void *(*)(void))dlsym(lib, "TLS_client_method");
+    void *(*ctx_new)(void *) = (void *(*)(void *))dlsym(lib, "SSL_CTX_new");
+    int (*load_verify)(void *, const char *, const char *) =
+        (int (*)(void *, const char *, const char *))dlsym(lib, "SSL_CTX_load_verify_locations");
+    void (*ctx_set_verify)(void *, int, void *) =
+        (void (*)(void *, int, void *))dlsym(lib, "SSL_CTX_set_verify");
+    void *(*ssl_new)(void *) = (void *(*)(void *))dlsym(lib, "SSL_new");
+    int (*set_fd)(void *, int) = (int (*)(void *, int))dlsym(lib, "SSL_set_fd");
+    int (*set1_host)(void *, const char *) = (int (*)(void *, const char *))dlsym(lib, "SSL_set1_host");
+    int (*ssl_connect)(void *) = (int (*)(void *))dlsym(lib, "SSL_connect");
+    long (*get_verify)(void *) = (long (*)(void *))dlsym(lib, "SSL_get_verify_result");
+    void (*ssl_free)(void *) = (void (*)(void *))dlsym(lib, "SSL_free");
+    void (*ctx_free)(void *) = (void (*)(void *))dlsym(lib, "SSL_CTX_free");
+    if (client_method == NULL || ctx_new == NULL || load_verify == NULL || ctx_set_verify == NULL ||
+        ssl_new == NULL || set_fd == NULL || set1_host == NULL || ssl_connect == NULL ||
+        get_verify == NULL || ssl_free == NULL || ctx_free == NULL) {
+        return 0;
+    }
+    void *ctx = ctx_new(client_method());
+    if (ctx == NULL) return 0;
+    if (load_verify(ctx, ca, NULL) != 1) {
+        ctx_free(ctx);
+        return 1;
+    }
+    ctx_set_verify(ctx, 0x01 /* SSL_VERIFY_PEER */, NULL);
+    char port_text[16];
+    snprintf(port_text, sizeof port_text, "%lld", port);
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_family = AF_UNSPEC;
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(host, port_text, &hints, &res) != 0) {
+        ctx_free(ctx);
+        return 0; /* let the connector report the I/O failure itself */
+    }
+    int fd = -1;
+    for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
+        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd < 0) continue;
+        struct timeval tv;
+        tv.tv_sec = 10;
+        tv.tv_usec = 0;
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(res);
+    if (fd < 0) {
+        ctx_free(ctx);
+        return 0;
+    }
+    /* MariaDB speaks first: read its greeting packet, then send an SSL
+     * request packet (32-byte payload: CLIENT_SSL | PROTOCOL_41 |
+     * SECURE_CONNECTION, 1 MiB max packet, utf8_general_ci). Only then
+     * does the TLS handshake start. */
+    {
+        unsigned char hdr[4];
+        int got = 0;
+        while (got < 4) {
+            int n = recv(fd, hdr + got, (size_t)(4 - got), 0);
+            if (n <= 0) break;
+            got += n;
+        }
+        if (got == 4) {
+            int plen = hdr[0] | (hdr[1] << 8) | (hdr[2] << 16);
+            unsigned char discard[1024];
+            int left = plen;
+            while (left > 0) {
+                int want = left < (int)sizeof discard ? left : (int)sizeof discard;
+                int n = recv(fd, discard, (size_t)want, 0);
+                if (n <= 0) break;
+                left -= n;
+            }
+            unsigned char req[36];
+            memset(req, 0, sizeof req);
+            req[0] = 32;
+            req[3] = 1;
+            unsigned int flags = 0x00000800u | 0x00000200u | 0x00008000u;
+            req[4] = (unsigned char)(flags & 0xff);
+            req[5] = (unsigned char)((flags >> 8) & 0xff);
+            req[6] = (unsigned char)((flags >> 16) & 0xff);
+            req[7] = (unsigned char)((flags >> 24) & 0xff);
+            req[10] = 16;
+            req[12] = 33;
+            int sent = 0;
+            while (sent < (int)sizeof req) {
+                int n = send(fd, req + sent, sizeof req - (size_t)sent, 0);
+                if (n <= 0) break;
+                sent += n;
+            }
+            if (sent != (int)sizeof req) {
+                close(fd);
+                ctx_free(ctx);
+                return 0;
+            }
+        }
+    }
+    void *ssl = ssl_new(ctx);
+    if (ssl == NULL) {
+        close(fd);
+        ctx_free(ctx);
+        return 0;
+    }
+    set_fd(ssl, fd);
+    set1_host(ssl, host);
+    int rc = ssl_connect(ssl);
+    long vr = get_verify(ssl);
+    ssl_free(ssl);
+    close(fd);
+    ctx_free(ctx);
+    return (rc != 1 || vr != 0) ? 1 : 0;
+}
+#endif
+
 /* Connect. An empty `ca_file` means no TLS; otherwise the connector verifies
  * the server against that CA, and `verify` adds the hostname check. */
 long long yashy_my_connect(const yashy_str *host, long long port,
                            const yashy_str *user, const yashy_str *password,
                            const yashy_str *database, const yashy_str *ca_file,
                            long long verify) {
+#if !defined(_WIN32)
+    if (ca_file != NULL && yashy_str_len(ca_file) > 0 && verify != 0) {
+        const char *h0 = host == NULL ? "" : yashy_str_ptr(host);
+        if (yashy_my_preflight_verify(h0, port, yashy_str_ptr(ca_file)) != 0) {
+            yashy_my_code = 2026;
+            snprintf(yashy_my_message, sizeof yashy_my_message, "TLS verification failed");
+            yashy_my_state[0] = '\0';
+            return 0;
+        }
+    }
+#endif
     MYSQL *conn = mysql_init(NULL);
     if (conn == NULL) {
         yashy_my_note(NULL);
         return 0;
     }
     mysql_options(conn, MYSQL_SET_CHARSET_NAME, "utf8mb4");
+    /* Force TCP: with host "localhost" the connector otherwise prefers the
+     * unix socket (ignoring the port), which can silently land on a
+     * different server than the caller named. */
+    enum mysql_protocol_type proto = MYSQL_PROTOCOL_TCP;
+    mysql_options(conn, MYSQL_OPT_PROTOCOL, &proto);
     if (ca_file != NULL && yashy_str_len(ca_file) > 0) {
         const char *ca = yashy_str_ptr(ca_file);
         my_bool checked = verify != 0;
+        mysql_options(conn, MYSQL_OPT_SSL_CA, ca);
+#if defined(_WIN32)
         mysql_options(conn, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &checked);
+#endif
         mysql_ssl_set(conn, NULL, NULL, ca, NULL, NULL);
     }
     const char *h = host == NULL ? "127.0.0.1" : yashy_str_ptr(host);

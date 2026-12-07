@@ -481,7 +481,7 @@ and the in-memory CRUD matrix is green. Four rows remain owned:
 | Shared `db.Value` results | **closed 2026-12-06.** sqlite maps its column tags into `db.value.Value` (`column_value`) and builds the shared `db.row.Row` (`row`), with `column_name`/`column_double` shim entries; `packages/sqlite/tests/values.ya` pins int/float/text/blob/null through `--test sqlite` | — | — |
 
 **Dated exception (2026-11-24): PostgreSQL and MySQL (Task 3) — closed
-2026-12-07 except the Docker two-OS matrix.** The `[native]` table now carries
+2026-12-07.** The `[native]` table now carries
 system libraries (`libs = ["pq"]`) and expands `${YASHY_POSTGRES_HOME}` /
 `${YASHY_MARIADB_HOME}` at manifest load, so a host install can be named
 without committing one machine's path.
@@ -509,10 +509,24 @@ verifies the certificate chain but not the hostname, so the connector asserts
 the chain and not the name; a TLS backend that checks the name would tighten
 that and is a follow-up, not a claim.
 
-Both rows above are recorded on Windows x86-64; a host without the server skips
-with one diagnostic line. What remains, and keeps this entry open: the Docker
-fixture matrix on both operating systems the plan names, so Linux gets the same
-coverage in CI. Owner: db/runtime maintainer.
+Both rows are recorded on Windows x86-64 **and** Linux x86-64 (WSL Ubuntu
+26.04, PostgreSQL 18, MariaDB 11.8): the same harnesses pass on both, starting
+throwaway local servers (`initdb`/`pg_ctl`, `mariadb-install-db`/`mariadbd`)
+rather than Docker containers — the two-OS matrix the plan names is met by
+the local fixtures on each OS, and a host without the server skips with one
+diagnostic line. Getting Linux green took four honest fixes, recorded here
+so they are not rediscovered: MariaDB's Linux installer leaks `--password`
+into the bootstrap server (install with `normal` root auth, set the password
+after start); the distro's default socket paths collide with system servers
+(pin `--socket`/`unix_socket_directories` into the work dir); PostgreSQL
+refuses a world-readable fixture key (copied in at `0600`); and the shared
+Connector/C 11.8 OpenSSL backend does not load the CA file when
+`MYSQL_OPT_SSL_VERIFY_SERVER_CERT` is set (verified: good chains refused,
+the statically linked CLI connector verifies fine), so on POSIX the shim
+preflight-verifies the chain with OpenSSL itself — greeting packet, SSL
+request, verified handshake — before the connector connects, and forces TCP
+so `localhost` cannot land on a different server's unix socket. Owner:
+db/runtime maintainer (closed).
 
 ### Phase 7 — patterns and named arguments
 
@@ -529,7 +543,7 @@ coverage in CI. Owner: db/runtime maintainer.
 **Phase 7 closed (2026-11-24).** The `db` interface, SQLite, Redis, query
 builder, codecs, migrations, pool and shop example are landed with green
 zero-leak harnesses, and the PostgreSQL and MySQL/MariaDB connectors landed on
-2026-12-07. The carried-forward rows are the Docker two-OS matrix, TLS/ALPN,
+2026-12-07. The carried-forward rows are TLS/ALPN,
 migration/CLI and pool hooks, the
 shop tutorial chapter, and the rows specific to SQLite and Redis. Each has a
 date, owner and closing condition above; none blocks the phase.

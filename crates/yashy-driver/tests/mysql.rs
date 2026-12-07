@@ -46,7 +46,12 @@ fn mysql_home() -> Option<PathBuf> {
 }
 
 fn bin(home: &Path, name: &str) -> PathBuf {
-    for relative in [name.to_string(), format!("bin/{name}")] {
+    // Linux distros put the server binary in sbin (e.g. /usr/sbin/mariadbd).
+    for relative in [
+        name.to_string(),
+        format!("bin/{name}"),
+        format!("sbin/{name}"),
+    ] {
         let direct = home.join(relative);
         if direct.is_file() {
             return direct;
@@ -89,17 +94,30 @@ impl Server {
         let data = root.join("data");
         let _ = std::fs::remove_dir_all(&data);
         std::fs::create_dir_all(&data).expect("the data directory must be created");
-        let install = Command::new(bin(&home, "mariadb-install-db"))
-            .arg(format!("--datadir={}", data.display()))
-            .arg("--password=secret")
-            .arg("--port=0")
+        let mut install_cmd = Command::new(bin(&home, "mariadb-install-db"));
+        install_cmd.arg(format!("--datadir={}", data.display()));
+        // The Windows installer exe consumes --password itself; the Linux
+        // script leaks it into the bootstrap server as an unknown variable,
+        // so there the root password is set after first start instead.
+        #[cfg(windows)]
+        {
+            install_cmd.arg("--password=secret").arg("--port=0");
+        }
+        #[cfg(not(windows))]
+        {
+            install_cmd.arg("--auth-root-authentication-method=normal");
+        }
+        let install = install_cmd
             .current_dir(root)
             .env("PATH", prepended_path(&home))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
+            .output()
             .expect("mariadb-install-db must run");
-        assert!(install.success(), "mariadb-install-db failed");
+        assert!(
+            install.status.success(),
+            "mariadb-install-db failed:\n{}\n{}",
+            String::from_utf8_lossy(&install.stdout),
+            String::from_utf8_lossy(&install.stderr)
+        );
 
         let port = free_port();
         let fixtures = root_of().join("packages/tls/tests/fixtures");
@@ -109,7 +127,8 @@ impl Server {
         let log = root.join("server.log");
         let out = std::fs::File::create(&log).expect("the server log must open");
         let err = out.try_clone().expect("the server log must clone");
-        let child = Command::new(bin(&home, "mariadbd"))
+        let mut server_cmd = Command::new(bin(&home, "mariadbd"));
+        server_cmd
             .arg("--no-defaults")
             .arg(format!("--datadir={}", data.display()))
             .arg(format!("--port={port}"))
@@ -117,7 +136,14 @@ impl Server {
             .arg("--console")
             .arg(format!("--ssl-ca={}", ca.display()))
             .arg(format!("--ssl-cert={}", cert.display()))
-            .arg(format!("--ssl-key={}", key.display()))
+            .arg(format!("--ssl-key={}", key.display()));
+        // A fresh socket path per fixture: the distro default
+        // (/run/mysqld/mysqld.sock) may already belong to a system server.
+        #[cfg(not(windows))]
+        {
+            server_cmd.arg(format!("--socket={}", root.join("mysql.sock").display()));
+        }
+        let child = server_cmd
             .env("PATH", prepended_path(&home))
             .stdout(Stdio::from(out))
             .stderr(Stdio::from(err))
@@ -129,18 +155,53 @@ impl Server {
             port,
             child: Some(child),
         };
-        server.wait_ready();
+        #[cfg(not(windows))]
+        {
+            server.wait_ready("");
+            server.set_root_password();
+        }
+        server.wait_ready("secret");
         Some(server)
     }
 
-    fn wait_ready(&self) {
+    #[cfg(not(windows))]
+    fn set_root_password(&self) {
+        // Set the password for both account names a loopback connection can
+        // match (`root@localhost` via name resolution, `root@127.0.0.1` via
+        // literal IPv4), since which one a client lands on depends on how
+        // it spells the host.
+        let sql = "CREATE USER IF NOT EXISTS 'root'@'127.0.0.1' IDENTIFIED BY 'secret'; \
+                   ALTER USER 'root'@'127.0.0.1' IDENTIFIED BY 'secret'; \
+                   GRANT ALL PRIVILEGES ON *.* TO 'root'@'127.0.0.1' WITH GRANT OPTION; \
+                   ALTER USER 'root'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD('secret'); \
+                   FLUSH PRIVILEGES;";
+        let set = Command::new(bin(&self.home, "mariadb"))
+            .arg("--host=127.0.0.1")
+            .arg(format!("--port={}", self.port))
+            .arg("--user=root")
+            .arg(format!("--execute={sql}"))
+            .env("PATH", prepended_path(&self.home))
+            .output()
+            .expect("the mariadb client must run");
+        assert!(
+            set.status.success(),
+            "setting the fixture root password failed:\n{}\n{}",
+            String::from_utf8_lossy(&set.stdout),
+            String::from_utf8_lossy(&set.stderr)
+        );
+    }
+
+    fn wait_ready(&self, password: &str) {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            let attempt = Command::new(bin(&self.home, "mariadb-admin"))
-                .arg("--host=127.0.0.1")
+            let mut ping = Command::new(bin(&self.home, "mariadb-admin"));
+            ping.arg("--host=127.0.0.1")
                 .arg(format!("--port={}", self.port))
-                .arg("--user=root")
-                .arg("--password=secret")
+                .arg("--user=root");
+            if !password.is_empty() {
+                ping.arg(format!("--password={password}"));
+            }
+            let attempt = ping
                 .arg("ping")
                 .env("PATH", prepended_path(&self.home))
                 .stdout(Stdio::null())
