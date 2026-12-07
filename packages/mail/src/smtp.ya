@@ -8,7 +8,9 @@
 // must chain to `ca_file` and name the relay host.
 
 import message;
+
 import net;
+
 import tls;
 
 /// Why a send failed: the socket, the TLS session, or the server's reply.
@@ -102,11 +104,11 @@ fn write_tls(tls.Tls peer, string text) -> Result[int, SendError] {
 /// Deliver `text` (a message built by `message.build`) to `to` through a
 /// STARTTLS relay. Answers the server's final `250` code on success.
 pub unsafe fn send_starttls(
-    message.Relay relay,
-    string from,
-    string to,
-    string text,
-    string ca_file,
+message.Relay relay,
+string from,
+string to,
+string text,
+string ca_file,
 ) -> Result[int, SendError] {
     if !relay.starttls {
         return Err(SendError.Rejected("relay does not request STARTTLS"));
@@ -129,7 +131,10 @@ pub unsafe fn send_starttls(
         const tls_config = tls.TlsConfig {
             ca_file: ca_file,
             crl_file: "",
-            alpn: []string { "smtp" },
+            alpn: []string {
+                "smtp"
+            }
+            ,
         };
         const secured = tls.tls_connect_fd(net.net_fd(socket), relay.host, tls_config);
         if let Ok(peer) = secured {

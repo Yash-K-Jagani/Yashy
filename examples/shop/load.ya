@@ -6,7 +6,9 @@
 // these workers concurrently: 1,000 keep-alive requests in all.
 
 import http;
+
 import net;
+
 import time;
 
 fn read_response(Socket peer) -> bool {

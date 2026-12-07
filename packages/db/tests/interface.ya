@@ -2,10 +2,15 @@
 // pool. No real database is involved, so the test runs on every host.
 
 import conn;
+
 import error;
+
 import pool;
+
 import row;
+
 import tx;
+
 import value;
 
 // A fake driver holds a small in-memory table. It implements the `Driver`
@@ -202,7 +207,7 @@ fn main() {
     assert(timed.reap_idle(1049) == 0);
     assert(timed.reap_idle(1050) == 1);
     assert(
-        timed.exit_report() == "{\"open\":0,\"idle\":0,\"checked_out\":0,\"max\":2,\"healthy\":true}"
+    timed.exit_report() == "{\"open\":0,\"idle\":0,\"checked_out\":0,\"max\":2,\"healthy\":true}"
     );
     const fresh_report = bounded(1).exit_report();
     assert(fresh_report.starts_with("{\"open\":0"));

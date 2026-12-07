@@ -3,6 +3,7 @@
 // builds rows through `make_row` so the fields stay private here.
 
 import error;
+
 import value;
 
 /// A row kept as parallel arrays. The caller owns every array and must call

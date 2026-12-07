@@ -39,5 +39,6 @@ fn main() {
         case Err(_) {
             "serve-error"
         }
-    });
+    }
+    );
 }

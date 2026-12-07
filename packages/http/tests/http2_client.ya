@@ -3,6 +3,7 @@
 // Usage: http2_client <port>   (CA path in HTTP2_CA)
 
 import h2;
+
 import tls;
 
 fn main() {
@@ -33,7 +34,10 @@ fn main() {
     const config = tls.TlsConfig {
         ca_file: ca_file,
         crl_file: "",
-        alpn: []string { "h2", "http/1.1" },
+        alpn: []string {
+            "h2", "http/1.1"
+        }
+        ,
     };
     const opened = tls.tls_connect("localhost", port, config);
     if let Ok(peer) = opened {

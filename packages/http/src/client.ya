@@ -314,11 +314,11 @@ fn receive_response(Socket peer, Limits caps) -> Result[RawResponse, HttpError] 
 }
 
 fn one_request(
-    string method,
-    Url url,
-    string body,
-    string headers,
-    Limits caps,
+string method,
+Url url,
+string body,
+string headers,
+Limits caps,
 ) -> Result[Response, HttpError] {
     const peer = client_connect_or(url.host, url.port)?;
     let timeout = 10000;
@@ -428,11 +428,11 @@ fn redirect(Url current, Response found) -> Result[Url, HttpError] {
 }
 
 fn request(
-    string method,
-    string url,
-    string body,
-    string headers,
-    Limits caps,
+string method,
+string url,
+string body,
+string headers,
+Limits caps,
 ) -> Result[Response, HttpError] {
     let current_url = parse_url(url)?;
     let current_method = method;
@@ -441,7 +441,7 @@ fn request(
     let followed = 0;
     while true {
         const found = one_request(
-            current_method, current_url, current_body, current_headers, caps
+        current_method, current_url, current_body, current_headers, caps
         )?;
         if !is_redirect_status(found.status) {
             return Ok(found);

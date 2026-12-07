@@ -190,10 +190,10 @@ fn empty_buffer(int status) -> Buffered {
 }
 
 fn wait_for_head(
-    Peer peer,
-    string pending,
-    int started,
-    ServerConfig config,
+Peer peer,
+string pending,
+int started,
+ServerConfig config,
 ) -> Result[string, HttpError] {
     let pending = pending;
     while header_end(pending) < 0 {
@@ -214,10 +214,10 @@ fn wait_for_head(
 }
 
 fn wait_for_body(
-    Peer peer,
-    string pending,
-    int needed,
-    ServerConfig config,
+Peer peer,
+string pending,
+int needed,
+ServerConfig config,
 ) -> Result[string, HttpError] {
     let pending = pending;
     while pending.len() < needed {
@@ -250,10 +250,10 @@ fn pending_bound(ServerConfig config) -> int {
 }
 
 fn read_request(
-    Peer peer,
-    string pending,
-    int started,
-    ServerConfig config,
+Peer peer,
+string pending,
+int started,
+ServerConfig config,
 ) -> Result[Buffered, HttpError] {
     let pending = pending;
     let ready = wait_for_head(peer, pending, started, config)?;
@@ -340,10 +340,10 @@ fn failure_response(int status) -> Response {
 }
 
 unsafe fn serve_connection(
-    Peer peer,
-    fn (Request) -> Response handler,
-    ServerConfig config,
-    int initial_timeout_ms,
+Peer peer,
+fn (Request) -> Response handler,
+ServerConfig config,
+int initial_timeout_ms,
 ) {
     peer_set_timeout(peer, initial_timeout_ms);
     let pending = "";
@@ -386,7 +386,7 @@ unsafe fn serve_connection(
                 break;
             }
             if config.max_requests_per_connection > 0
-                && served >= config.max_requests_per_connection {
+            && served >= config.max_requests_per_connection {
                 break;
             }
         } else {
@@ -397,9 +397,9 @@ unsafe fn serve_connection(
 }
 
 unsafe fn connection(
-    Socket peer,
-    fn (Request) -> Response handler,
-    ServerConfig config,
+Socket peer,
+fn (Request) -> Response handler,
+ServerConfig config,
 ) {
     serve_connection(Peer.Plain(peer), handler, config, 1000);
 }
@@ -434,13 +434,13 @@ fn strip_pseudo(string headers) -> string {
 /// Answer one decoded HTTP/2 request. Returns false when the connection
 /// should close (a write failed).
 unsafe fn h2_dispatch(
-    tls.Tls peer,
-    fn (Request) -> Response handler,
-    int stream,
-    string method,
-    string path,
-    string headers,
-    string body,
+tls.Tls peer,
+fn (Request) -> Response handler,
+int stream,
+string method,
+string path,
+string headers,
+string body,
 ) -> bool {
     const reply = handler(Request {
         method: method,
@@ -448,7 +448,8 @@ unsafe fn h2_dispatch(
         version: "HTTP/2.0",
         headers: headers,
         body: body,
-    });
+    }
+    );
     let status = reply.status;
     if status <= 99 || status > 999 {
         status = 500;
@@ -485,9 +486,9 @@ unsafe fn h2_dispatch(
 /// HTTP/1.1 loop uses. Bodies are buffered (the server's body cap
 /// applies); flow-control windows beyond the default are not tracked.
 unsafe fn serve_connection_h2(
-    tls.Tls peer,
-    fn (Request) -> Response handler,
-    ServerConfig config,
+tls.Tls peer,
+fn (Request) -> Response handler,
+ServerConfig config,
 ) {
     tls.tls_set_timeout(peer, 30000);
     let pending = "";
@@ -638,10 +639,10 @@ unsafe fn serve_connection_h2(
 /// the descriptor under it) at the end, so nothing here closes the plain
 /// socket again.
 unsafe fn connection_tls(
-    Socket peer,
-    fn (Request) -> Response handler,
-    ServerConfig config,
-    TlsServerConfig tls_config,
+Socket peer,
+fn (Request) -> Response handler,
+ServerConfig config,
+TlsServerConfig tls_config,
 ) {
     // The hand-shake gets a generous bound of its own: fifty clients
     // arriving at once can queue a worker past the 1 s read timeout the
@@ -650,7 +651,10 @@ unsafe fn connection_tls(
     const tls_config_full = tls.AcceptConfig {
         cert_file: tls_config.cert_file,
         key_file: tls_config.key_file,
-        alpn: []string { "h2", "http/1.1" },
+        alpn: []string {
+            "h2", "http/1.1"
+        }
+        ,
     };
     const opened = tls.tls_accept_fd(net_fd(peer), tls_config_full);
     if let Ok(secure) = opened {
@@ -721,11 +725,11 @@ fn listen_on(string addr) -> Result[Listener, HttpError] {
 /// error, it is the poll. With `encrypted`, each accepted socket is
 /// handed to the TLS terminator before the same request loop runs.
 fn serve_mode(
-    string addr,
-    fn (Request) -> Response handler,
-    ServerConfig config,
-    TlsServerConfig tls_config,
-    bool encrypted,
+string addr,
+fn (Request) -> Response handler,
+ServerConfig config,
+TlsServerConfig tls_config,
+bool encrypted,
 ) -> Result[int, HttpError] {
     signal.install();
     const listener = listen_on(addr)?;
@@ -777,9 +781,9 @@ fn serve_mode(
 /// Serve plain HTTP until SIGINT/SIGTERM, then stop accepting, join the
 /// workers, and answer how many connections were accepted.
 pub unsafe fn serve_with(
-    string addr,
-    fn (Request) -> Response handler,
-    ServerConfig config,
+string addr,
+fn (Request) -> Response handler,
+ServerConfig config,
 ) -> Result[int, HttpError] {
     const no_tls = TlsServerConfig {
         cert_file: "",
@@ -793,10 +797,10 @@ pub unsafe fn serve_with(
 /// `h2` first: a negotiated `h2` runs the HTTP/2 loop (`h2.ya`), any
 /// other result runs HTTP/1.1 on the same connection and handler.
 pub unsafe fn serve_tls(
-    string addr,
-    fn (Request) -> Response handler,
-    string cert_file,
-    string key_file,
+string addr,
+fn (Request) -> Response handler,
+string cert_file,
+string key_file,
 ) -> Result[int, HttpError] {
     const tls_config = TlsServerConfig {
         cert_file: cert_file,
@@ -807,11 +811,10 @@ pub unsafe fn serve_tls(
 
 /// Serve HTTPS under the caller's bounds (see `serve_with`).
 pub unsafe fn serve_tls_with(
-    string addr,
-    fn (Request) -> Response handler,
-    ServerConfig config,
-    TlsServerConfig tls_config,
+string addr,
+fn (Request) -> Response handler,
+ServerConfig config,
+TlsServerConfig tls_config,
 ) -> Result[int, HttpError] {
     return serve_mode(addr, handler, config, tls_config, true);
 }
-

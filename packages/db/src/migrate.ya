@@ -286,7 +286,7 @@ pub fn pending_count(Ledger ledger, MigrationSet set) -> Result[int, string] {
                 if let Some(item_sum) = sum {
                     if record_sum(found) != item_sum {
                         return Err(
-                            "migrate: applied migration " + item_name + " was edited"
+                        "migrate: applied migration " + item_name + " was edited"
                         );
                     }
                 }

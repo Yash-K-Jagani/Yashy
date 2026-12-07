@@ -15,16 +15,24 @@ import tls;
 
 fn env_or(string name, string fallback) -> string {
     return switch getenv(name) {
-        case Some(value) { value }
-        case None { fallback }
+        case Some(value) {
+            value
+        }
+        case None {
+            fallback
+        }
     };
 }
 
 fn port_or(string name, int fallback) -> int {
     const text = env_or(name, "");
     return switch text.parse_i64() {
-        case Some(value) { value }
-        case None { fallback }
+        case Some(value) {
+            value
+        }
+        case None {
+            fallback
+        }
     };
 }
 
@@ -39,8 +47,12 @@ fn good_path(tls.Tls peer) {
     const received = tls.tls_read(peer);
     if let Ok(message) = received {
         switch message {
-            case Some(text) { print("read ${text}"); }
-            case None { print("read none"); }
+            case Some(text) {
+                print("read ${text}");
+            }
+            case None {
+                print("read none");
+            }
         };
     } else {
         print("read error");
@@ -53,7 +65,9 @@ fn main() {
     const config = tls.TlsConfig {
         ca_file: env_or("TLS_CA", "ca.crt"),
         crl_file: env_or("TLS_CRL", ""),
-        alpn: []string { "h2", "http/1.1" }
+        alpn: []string {
+            "h2", "http/1.1"
+        }
     };
     const opened = tls.tls_connect(env_or("TLS_HOST", "localhost"), port_or("TLS_PORT", 0), config);
     if let Err(error) = opened {

@@ -8,9 +8,13 @@
 // released and the leak report must read zero.
 
 import mysql;
+
 import row;
+
 import value;
+
 import sync;
+
 import atomic;
 
 fn environment_text(string name, string fallback) -> string {
@@ -76,14 +80,14 @@ fn deadlock_round(Barrier gate, AtomicI64 observed, string first, string second)
 
 fn deadlock_ab(Barrier gate, AtomicI64 observed) {
     deadlock_round(gate, observed,
-        "UPDATE my_item SET count = count + 1 WHERE name = 'dl_a'",
-        "UPDATE my_item SET count = count + 1 WHERE name = 'dl_b'");
+    "UPDATE my_item SET count = count + 1 WHERE name = 'dl_a'",
+    "UPDATE my_item SET count = count + 1 WHERE name = 'dl_b'");
 }
 
 fn deadlock_ba(Barrier gate, AtomicI64 observed) {
     deadlock_round(gate, observed,
-        "UPDATE my_item SET count = count + 1 WHERE name = 'dl_b'",
-        "UPDATE my_item SET count = count + 1 WHERE name = 'dl_a'");
+    "UPDATE my_item SET count = count + 1 WHERE name = 'dl_b'",
+    "UPDATE my_item SET count = count + 1 WHERE name = 'dl_a'");
 }
 
 fn main() {
@@ -117,8 +121,8 @@ fn main() {
     let bool duplicate_refused = false;
     if let Err(error) = duplicate {
         duplicate_refused = mysql.is_duplicate_key(error)
-            && mysql.sqlstate(error) == "23000"
-            && !mysql.is_retryable(error);
+        && mysql.sqlstate(error) == "23000"
+        && !mysql.is_retryable(error);
     }
     assert(duplicate_refused);
 

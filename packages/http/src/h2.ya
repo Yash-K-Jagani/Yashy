@@ -10,7 +10,9 @@
 // values already capped by the server/client limits.
 
 import http;
+
 import string;
+
 import tls;
 
 /// Why a framing or HPACK operation failed.
@@ -64,14 +66,15 @@ pub fn try_parse_frame(string buffer) -> Result[Option[Frame], H2Error] {
         return Ok(waiting);
     }
     const stream = ((number(buffer, 5) & 127) << 24) + (number(buffer, 6) << 16)
-        + (number(buffer, 7) << 8) + number(buffer, 8);
+    + (number(buffer, 7) << 8) + number(buffer, 8);
     return Ok(Some(Frame {
         typ: number(buffer, 3),
         flags: number(buffer, 4),
         stream: stream,
         payload: buffer.slice(9, 9 + length),
         consumed: 9 + length,
-    }));
+    }
+    ));
 }
 
 pub struct IntRead {
@@ -88,13 +91,17 @@ pub struct StrRead {
 
 fn read_int(string block, int cursor, int prefix_bits) -> IntRead {
     if cursor >= block.len() {
-        return IntRead { value: 0, next: cursor, ok: false };
+        return IntRead {
+            value: 0, next: cursor, ok: false
+        };
     }
     const mask = (1 << prefix_bits) - 1;
     let value = number(block, cursor) & mask;
     let next = cursor + 1;
     if value < mask {
-        return IntRead { value: value, next: next, ok: true };
+        return IntRead {
+            value: value, next: next, ok: true
+        };
     }
     let shift = 0;
     while next < block.len() && shift < 28 {
@@ -103,28 +110,40 @@ fn read_int(string block, int cursor, int prefix_bits) -> IntRead {
         value = value + (part & 127) * (1 << shift);
         shift = shift + 7;
         if (part & 128) == 0 {
-            return IntRead { value: value, next: next, ok: true };
+            return IntRead {
+                value: value, next: next, ok: true
+            };
         }
     }
-    return IntRead { value: 0, next: next, ok: false };
+    return IntRead {
+        value: 0, next: next, ok: false
+    };
 }
 
 fn read_string(string block, int cursor) -> StrRead {
     if cursor >= block.len() {
-        return StrRead { text: "", next: cursor, ok: false };
+        return StrRead {
+            text: "", next: cursor, ok: false
+        };
     }
     if (number(block, cursor) & 128) != 0 {
         // Huffman-coded strings are refused, never misdecoded.
-        return StrRead { text: "", next: cursor, ok: false };
+        return StrRead {
+            text: "", next: cursor, ok: false
+        };
     }
     const length = read_int(block, cursor, 7);
     if !length.ok {
-        return StrRead { text: "", next: cursor, ok: false };
+        return StrRead {
+            text: "", next: cursor, ok: false
+        };
     }
     const start = length.next;
     const end = start + length.value;
     if end > block.len() {
-        return StrRead { text: "", next: cursor, ok: false };
+        return StrRead {
+            text: "", next: cursor, ok: false
+        };
     }
     return StrRead {
         text: block.slice(start, end),
@@ -160,190 +179,314 @@ pub struct HpackEntry {
 fn static_entry(int index) -> HpackEntry {
     return switch index {
         case 1 {
-            HpackEntry { name: ":authority", value: "", found: true }
+            HpackEntry {
+                name: ":authority", value: "", found: true
+            }
         }
         case 2 {
-            HpackEntry { name: ":method", value: "GET", found: true }
+            HpackEntry {
+                name: ":method", value: "GET", found: true
+            }
         }
         case 3 {
-            HpackEntry { name: ":method", value: "POST", found: true }
+            HpackEntry {
+                name: ":method", value: "POST", found: true
+            }
         }
         case 4 {
-            HpackEntry { name: ":path", value: "/", found: true }
+            HpackEntry {
+                name: ":path", value: "/", found: true
+            }
         }
         case 5 {
-            HpackEntry { name: ":path", value: "/index.html", found: true }
+            HpackEntry {
+                name: ":path", value: "/index.html", found: true
+            }
         }
         case 6 {
-            HpackEntry { name: ":scheme", value: "http", found: true }
+            HpackEntry {
+                name: ":scheme", value: "http", found: true
+            }
         }
         case 7 {
-            HpackEntry { name: ":scheme", value: "https", found: true }
+            HpackEntry {
+                name: ":scheme", value: "https", found: true
+            }
         }
         case 8 {
-            HpackEntry { name: ":status", value: "200", found: true }
+            HpackEntry {
+                name: ":status", value: "200", found: true
+            }
         }
         case 9 {
-            HpackEntry { name: ":status", value: "204", found: true }
+            HpackEntry {
+                name: ":status", value: "204", found: true
+            }
         }
         case 10 {
-            HpackEntry { name: ":status", value: "206", found: true }
+            HpackEntry {
+                name: ":status", value: "206", found: true
+            }
         }
         case 11 {
-            HpackEntry { name: ":status", value: "304", found: true }
+            HpackEntry {
+                name: ":status", value: "304", found: true
+            }
         }
         case 12 {
-            HpackEntry { name: ":status", value: "400", found: true }
+            HpackEntry {
+                name: ":status", value: "400", found: true
+            }
         }
         case 13 {
-            HpackEntry { name: ":status", value: "404", found: true }
+            HpackEntry {
+                name: ":status", value: "404", found: true
+            }
         }
         case 14 {
-            HpackEntry { name: ":status", value: "500", found: true }
+            HpackEntry {
+                name: ":status", value: "500", found: true
+            }
         }
         case 15 {
-            HpackEntry { name: "accept-charset", value: "", found: true }
+            HpackEntry {
+                name: "accept-charset", value: "", found: true
+            }
         }
         case 16 {
-            HpackEntry { name: "accept-encoding", value: "gzip, deflate", found: true }
+            HpackEntry {
+                name: "accept-encoding", value: "gzip, deflate", found: true
+            }
         }
         case 17 {
-            HpackEntry { name: "accept-language", value: "", found: true }
+            HpackEntry {
+                name: "accept-language", value: "", found: true
+            }
         }
         case 18 {
-            HpackEntry { name: "accept-ranges", value: "", found: true }
+            HpackEntry {
+                name: "accept-ranges", value: "", found: true
+            }
         }
         case 19 {
-            HpackEntry { name: "accept", value: "", found: true }
+            HpackEntry {
+                name: "accept", value: "", found: true
+            }
         }
         case 20 {
-            HpackEntry { name: "access-control-allow-origin", value: "", found: true }
+            HpackEntry {
+                name: "access-control-allow-origin", value: "", found: true
+            }
         }
         case 21 {
-            HpackEntry { name: "age", value: "", found: true }
+            HpackEntry {
+                name: "age", value: "", found: true
+            }
         }
         case 22 {
-            HpackEntry { name: "allow", value: "", found: true }
+            HpackEntry {
+                name: "allow", value: "", found: true
+            }
         }
         case 23 {
-            HpackEntry { name: "authorization", value: "", found: true }
+            HpackEntry {
+                name: "authorization", value: "", found: true
+            }
         }
         case 24 {
-            HpackEntry { name: "cache-control", value: "", found: true }
+            HpackEntry {
+                name: "cache-control", value: "", found: true
+            }
         }
         case 25 {
-            HpackEntry { name: "content-disposition", value: "", found: true }
+            HpackEntry {
+                name: "content-disposition", value: "", found: true
+            }
         }
         case 26 {
-            HpackEntry { name: "content-encoding", value: "", found: true }
+            HpackEntry {
+                name: "content-encoding", value: "", found: true
+            }
         }
         case 27 {
-            HpackEntry { name: "content-language", value: "", found: true }
+            HpackEntry {
+                name: "content-language", value: "", found: true
+            }
         }
         case 28 {
-            HpackEntry { name: "content-length", value: "", found: true }
+            HpackEntry {
+                name: "content-length", value: "", found: true
+            }
         }
         case 29 {
-            HpackEntry { name: "content-location", value: "", found: true }
+            HpackEntry {
+                name: "content-location", value: "", found: true
+            }
         }
         case 30 {
-            HpackEntry { name: "content-range", value: "", found: true }
+            HpackEntry {
+                name: "content-range", value: "", found: true
+            }
         }
         case 31 {
-            HpackEntry { name: "content-type", value: "", found: true }
+            HpackEntry {
+                name: "content-type", value: "", found: true
+            }
         }
         case 32 {
-            HpackEntry { name: "cookie", value: "", found: true }
+            HpackEntry {
+                name: "cookie", value: "", found: true
+            }
         }
         case 33 {
-            HpackEntry { name: "date", value: "", found: true }
+            HpackEntry {
+                name: "date", value: "", found: true
+            }
         }
         case 34 {
-            HpackEntry { name: "etag", value: "", found: true }
+            HpackEntry {
+                name: "etag", value: "", found: true
+            }
         }
         case 35 {
-            HpackEntry { name: "expect", value: "", found: true }
+            HpackEntry {
+                name: "expect", value: "", found: true
+            }
         }
         case 36 {
-            HpackEntry { name: "expires", value: "", found: true }
+            HpackEntry {
+                name: "expires", value: "", found: true
+            }
         }
         case 37 {
-            HpackEntry { name: "from", value: "", found: true }
+            HpackEntry {
+                name: "from", value: "", found: true
+            }
         }
         case 38 {
-            HpackEntry { name: "host", value: "", found: true }
+            HpackEntry {
+                name: "host", value: "", found: true
+            }
         }
         case 39 {
-            HpackEntry { name: "if-match", value: "", found: true }
+            HpackEntry {
+                name: "if-match", value: "", found: true
+            }
         }
         case 40 {
-            HpackEntry { name: "if-modified-since", value: "", found: true }
+            HpackEntry {
+                name: "if-modified-since", value: "", found: true
+            }
         }
         case 41 {
-            HpackEntry { name: "if-none-match", value: "", found: true }
+            HpackEntry {
+                name: "if-none-match", value: "", found: true
+            }
         }
         case 42 {
-            HpackEntry { name: "if-range", value: "", found: true }
+            HpackEntry {
+                name: "if-range", value: "", found: true
+            }
         }
         case 43 {
-            HpackEntry { name: "if-unmodified-since", value: "", found: true }
+            HpackEntry {
+                name: "if-unmodified-since", value: "", found: true
+            }
         }
         case 44 {
-            HpackEntry { name: "last-modified", value: "", found: true }
+            HpackEntry {
+                name: "last-modified", value: "", found: true
+            }
         }
         case 45 {
-            HpackEntry { name: "link", value: "", found: true }
+            HpackEntry {
+                name: "link", value: "", found: true
+            }
         }
         case 46 {
-            HpackEntry { name: "location", value: "", found: true }
+            HpackEntry {
+                name: "location", value: "", found: true
+            }
         }
         case 47 {
-            HpackEntry { name: "max-forwards", value: "", found: true }
+            HpackEntry {
+                name: "max-forwards", value: "", found: true
+            }
         }
         case 48 {
-            HpackEntry { name: "proxy-authenticate", value: "", found: true }
+            HpackEntry {
+                name: "proxy-authenticate", value: "", found: true
+            }
         }
         case 49 {
-            HpackEntry { name: "proxy-authorization", value: "", found: true }
+            HpackEntry {
+                name: "proxy-authorization", value: "", found: true
+            }
         }
         case 50 {
-            HpackEntry { name: "range", value: "", found: true }
+            HpackEntry {
+                name: "range", value: "", found: true
+            }
         }
         case 51 {
-            HpackEntry { name: "referer", value: "", found: true }
+            HpackEntry {
+                name: "referer", value: "", found: true
+            }
         }
         case 52 {
-            HpackEntry { name: "refresh", value: "", found: true }
+            HpackEntry {
+                name: "refresh", value: "", found: true
+            }
         }
         case 53 {
-            HpackEntry { name: "retry-after", value: "", found: true }
+            HpackEntry {
+                name: "retry-after", value: "", found: true
+            }
         }
         case 54 {
-            HpackEntry { name: "server", value: "", found: true }
+            HpackEntry {
+                name: "server", value: "", found: true
+            }
         }
         case 55 {
-            HpackEntry { name: "set-cookie", value: "", found: true }
+            HpackEntry {
+                name: "set-cookie", value: "", found: true
+            }
         }
         case 56 {
-            HpackEntry { name: "strict-transport-security", value: "", found: true }
+            HpackEntry {
+                name: "strict-transport-security", value: "", found: true
+            }
         }
         case 57 {
-            HpackEntry { name: "transfer-encoding", value: "", found: true }
+            HpackEntry {
+                name: "transfer-encoding", value: "", found: true
+            }
         }
         case 58 {
-            HpackEntry { name: "user-agent", value: "", found: true }
+            HpackEntry {
+                name: "user-agent", value: "", found: true
+            }
         }
         case 59 {
-            HpackEntry { name: "vary", value: "", found: true }
+            HpackEntry {
+                name: "vary", value: "", found: true
+            }
         }
         case 60 {
-            HpackEntry { name: "via", value: "", found: true }
+            HpackEntry {
+                name: "via", value: "", found: true
+            }
         }
         case 61 {
-            HpackEntry { name: "www-authenticate", value: "", found: true }
+            HpackEntry {
+                name: "www-authenticate", value: "", found: true
+            }
         }
         default {
-            HpackEntry { name: "", value: "", found: false }
+            HpackEntry {
+                name: "", value: "", found: false
+            }
         }
     };
 }
@@ -376,12 +519,16 @@ fn entry_at(HpackDecoder decoder, int index) -> HpackEntry {
         return static_entry(index);
     }
     if index < 62 {
-        return HpackEntry { name: "", value: "", found: false };
+        return HpackEntry {
+            name: "", value: "", found: false
+        };
     }
     const dynamic_index = index - 62;
     const count = decoder.names.len();
     if dynamic_index >= count {
-        return HpackEntry { name: "", value: "", found: false };
+        return HpackEntry {
+            name: "", value: "", found: false
+        };
     }
     const at = count - 1 - dynamic_index;
     const name = switch decoder.names[at] {
@@ -400,7 +547,9 @@ fn entry_at(HpackDecoder decoder, int index) -> HpackEntry {
             ""
         }
     };
-    return HpackEntry { name: name, value: value, found: true };
+    return HpackEntry {
+        name: name, value: value, found: true
+    };
 }
 
 impl HpackDecoder {
@@ -450,62 +599,64 @@ impl HpackDecoder {
                 cursor = valued.next;
                 out = out + name + ": " + valued.text + "\r\n";
                 let names = self[0].names;
-                    let values = self[0].values;
-                    names.push(name);
-                    values.push(valued.text);
-                    self[0].names = names;
-                    self[0].values = values;
-                    self[0].size = self[0].size + entry_size(name, valued.text);
-                    while self[0].size > self[0].max_size {
-                        let current_names = self[0].names;
-                        if current_names.len() == 0 {
-                            break;
-                        }
-                        let current_values = self[0].values;
-                        const old_name = switch current_names[0] {
-                            case Some(text) {
-                                text
-                            }
-                            default {
-                                ""
-                            }
-                        };
-                        const old_value = switch current_values[0] {
-                            case Some(text) {
-                                text
-                            }
-                            default {
-                                ""
-                            }
-                        };
-                        self[0].size = self[0].size - entry_size(old_name, old_value);
-                        let kept_names = []string {};
-                        let kept_values = []string {};
-                        let index = 1;
-                        while index < current_names.len() {
-                            kept_names.push(switch current_names[index] {
-                                case Some(text) {
-                                    text
-                                }
-                                default {
-                                    ""
-                                }
-                            });
-                            kept_values.push(switch current_values[index] {
-                                case Some(text) {
-                                    text
-                                }
-                                default {
-                                    ""
-                                }
-                            });
-                            index = index + 1;
-                        }
-                        self[0].names = kept_names;
-                        self[0].values = kept_values;
-                        current_names.free();
-                        current_values.free();
+                let values = self[0].values;
+                names.push(name);
+                values.push(valued.text);
+                self[0].names = names;
+                self[0].values = values;
+                self[0].size = self[0].size + entry_size(name, valued.text);
+                while self[0].size > self[0].max_size {
+                    let current_names = self[0].names;
+                    if current_names.len() == 0 {
+                        break;
                     }
+                    let current_values = self[0].values;
+                    const old_name = switch current_names[0] {
+                        case Some(text) {
+                            text
+                        }
+                        default {
+                            ""
+                        }
+                    };
+                    const old_value = switch current_values[0] {
+                        case Some(text) {
+                            text
+                        }
+                        default {
+                            ""
+                        }
+                    };
+                    self[0].size = self[0].size - entry_size(old_name, old_value);
+                    let kept_names = []string {};
+                    let kept_values = []string {};
+                    let index = 1;
+                    while index < current_names.len() {
+                        kept_names.push(switch current_names[index] {
+                            case Some(text) {
+                                text
+                            }
+                            default {
+                                ""
+                            }
+                        }
+                        );
+                        kept_values.push(switch current_values[index] {
+                            case Some(text) {
+                                text
+                            }
+                            default {
+                                ""
+                            }
+                        }
+                        );
+                        index = index + 1;
+                    }
+                    self[0].names = kept_names;
+                    self[0].values = kept_values;
+                    current_names.free();
+                    current_values.free();
+                }
             } else if (first & 32) != 0 {
                 const read = read_int(block, cursor, 5);
                 if !read.ok || read.value > 4096 {
@@ -546,7 +697,8 @@ impl HpackDecoder {
                             default {
                                 ""
                             }
-                        });
+                        }
+                        );
                         kept_values.push(switch values[index] {
                             case Some(text) {
                                 text
@@ -554,7 +706,8 @@ impl HpackDecoder {
                             default {
                                 ""
                             }
-                        });
+                        }
+                        );
                         index = index + 1;
                     }
                     self[0].names = kept_names;
@@ -618,10 +771,10 @@ fn encode_header_lines(string headers) -> string {
 /// Encode a request header block: `:method`, `:scheme https`, `:path`,
 /// `:authority`, then the caller's regular headers as new-name literals.
 pub fn encode_request_headers(
-    string method,
-    string path,
-    string authority,
-    string headers,
+string method,
+string path,
+string authority,
+string headers,
 ) -> string {
     let out = "";
     if method == "GET" {
@@ -672,11 +825,11 @@ fn pseudo_status(string headers) -> int {
 /// response. The connection preface and an empty SETTINGS frame go first;
 /// inbound SETTINGS/PING are acknowledged. One request per call.
 pub unsafe fn request(
-    tls.Tls peer,
-    string method,
-    string target,
-    string authority,
-    string body,
+tls.Tls peer,
+string method,
+string target,
+string authority,
+string body,
 ) -> Result[Response, HttpError] {
     const preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
     const settings = encode_frame(4, 0, 0, "");
@@ -791,5 +944,6 @@ pub unsafe fn request(
         headers: kept,
         body: response_body,
         final_url: "",
-    });
+    }
+    );
 }

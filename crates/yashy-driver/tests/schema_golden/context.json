@@ -4,7 +4,7 @@ stdout:
   "schema_version": 1,
   "tool": "yashyc",
   "task": "fix the bug in main",
-  "tokens": 19,
+  "tokens": 22,
   "budget": 8000,
   "untrusted": true,
   "injected_instructions": [],

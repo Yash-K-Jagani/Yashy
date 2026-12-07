@@ -388,7 +388,8 @@ pub fn parse(string text) -> Parsed {
             default {
                 0
             }
-        }) {
+        }
+        ) {
             return failure("bad big number");
         }
         return Parsed {

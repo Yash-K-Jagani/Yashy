@@ -28,3 +28,9 @@ The `context` payload gained `untrusted` (a boolean saying the assembled
 context is untrusted input) and `injected_instructions` (the prompt-injection
 warnings found in it), both additive (2026-12-05). The `context` golden was
 regenerated with the same change; the schema stays v1.
+
+The `context` payload's `tokens` count changed when the estimator became
+exact GPT-2 BPE counting (vendored merge table, 2026-12-07): same field,
+same meaning (tokens in the rendered pack), different count (19 -> 22 on
+the golden fixture). No field was added, removed or retyped, so the schema
+stays v1; the `context` golden was regenerated.

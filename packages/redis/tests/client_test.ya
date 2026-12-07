@@ -174,9 +174,18 @@ fn main() {
     // (An array of arrays is not a slice element type, so each command
     // arrives already encoded by `resp.command`.)
     let pipeline_commands = []string {
-        resp.command([]string { "SET", "pipe", "1" }),
-        resp.command([]string { "INCR", "pipe" }),
-        resp.command([]string { "GET", "pipe" }),
+        resp.command([]string {
+            "SET", "pipe", "1"
+        }
+        ),
+        resp.command([]string {
+            "INCR", "pipe"
+        }
+        ),
+        resp.command([]string {
+            "GET", "pipe"
+        }
+        ),
     };
     const pipelined = redis.pipeline(session, pipeline_commands);
     assert(switch pipelined {

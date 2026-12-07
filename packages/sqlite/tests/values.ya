@@ -2,8 +2,11 @@
 // lands in the matching `db.value` kind and slot.
 
 import sqlite;
+
 import error;
+
 import row;
+
 import value;
 
 fn kind_of(Result[Option[value.Value], error.DbError] answer) -> string {

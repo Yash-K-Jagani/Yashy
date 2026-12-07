@@ -8,6 +8,7 @@
 // pipe buffer while the harness waits).
 
 import net;
+
 import tls;
 
 fn read_line_socket(Socket peer) -> string {
@@ -117,7 +118,10 @@ fn main() {
             const config = tls.AcceptConfig {
                 cert_file: cert_file,
                 key_file: key_file,
-                alpn: []string { "smtp" },
+                alpn: []string {
+                    "smtp"
+                }
+                ,
             };
             const secured = tls.tls_accept_fd(net.net_fd(socket), config);
             if let Ok(peer) = secured {

@@ -17,11 +17,11 @@ import string;
 
 extern "C" link "../native/yashy_tls_shim.c" {
     unsafe fn yashy_tls_connect(
-        * const u8 host,
-        int port,
-        * const u8 ca_file,
-        * const u8 crl_file,
-        * const u8 alpn_csv,
+    * const u8 host,
+    int port,
+    * const u8 ca_file,
+    * const u8 crl_file,
+    * const u8 alpn_csv,
     ) -> int;
     unsafe fn yashy_tls_last_error() -> int;
 }
@@ -133,11 +133,11 @@ pub struct TlsConfig {
 /// answer: a bad certificate is an `Err`, not a connection.
 pub unsafe fn tls_connect(string host, int port, TlsConfig config) -> Result[Tls, TlsError] {
     const handle = yashy_tls_connect(
-        host,
-        port,
-        config.ca_file,
-        config.crl_file,
-        string.join_list(config.alpn, ","),
+    host,
+    port,
+    config.ca_file,
+    config.crl_file,
+    string.join_list(config.alpn, ","),
     );
     if handle == 0 {
         return Err(tls_last_error());
@@ -154,11 +154,11 @@ pub unsafe fn tls_connect(string host, int port, TlsConfig config) -> Result[Tls
 /// it, and `tls_close` closes it after success.
 pub unsafe fn tls_connect_fd(int fd, string host, TlsConfig config) -> Result[Tls, TlsError] {
     const handle = yashy_tls_connect_fd(
-        fd,
-        host,
-        config.ca_file,
-        config.crl_file,
-        string.join_list(config.alpn, ","),
+    fd,
+    host,
+    config.ca_file,
+    config.crl_file,
+    string.join_list(config.alpn, ","),
     );
     if handle == 0 {
         return Err(tls_last_error());
@@ -187,10 +187,10 @@ pub struct AcceptConfig {
 /// are not requested.
 pub unsafe fn tls_accept_fd(int fd, AcceptConfig config) -> Result[Tls, TlsError] {
     const handle = yashy_tls_accept_fd(
-        fd,
-        config.cert_file,
-        config.key_file,
-        string.join_list(config.alpn, ","),
+    fd,
+    config.cert_file,
+    config.key_file,
+    string.join_list(config.alpn, ","),
     );
     if handle == 0 {
         return Err(tls_last_error());

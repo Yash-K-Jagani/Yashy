@@ -15,6 +15,7 @@
 // connection explicitly.
 
 import row;
+
 import value;
 
 extern "C" link "../native/yashy_my_shim.c" {
@@ -157,7 +158,10 @@ pub fn query(int db, string sql) -> Result[Rows, Error] {
     if id == 0 {
         return Err(failure());
     }
-    return Ok(Rows { id: id });
+    return Ok(Rows {
+        id: id
+    }
+    );
 }
 
 /// A prepared statement: the SQL is parsed and planned once, and bound
@@ -173,7 +177,10 @@ pub fn prepare(int db, string sql) -> Result[Statement, Error] {
     if id == 0 {
         return Err(failure());
     }
-    return Ok(Statement { id: id, db: db });
+    return Ok(Statement {
+        id: id, db: db
+    }
+    );
 }
 
 /// Bind a text parameter, one-based.
@@ -216,7 +223,10 @@ pub fn execute(Statement statement) -> Result[Rows, Error] {
     if id < 0 {
         return Err(failure());
     }
-    return Ok(Rows { id: id });
+    return Ok(Rows {
+        id: id
+    }
+    );
 }
 
 /// Execute a prepared statement that changes rows and answer the affected
@@ -227,7 +237,9 @@ pub fn execute_update(Statement statement) -> Result[int, Error] {
         return Err(failure());
     }
     if id > 0 {
-        const wrapped = Rows { id: id };
+        const wrapped = Rows {
+            id: id
+        };
         free_rows(wrapped);
     }
     return Ok(c_stmt_affected(statement.id));

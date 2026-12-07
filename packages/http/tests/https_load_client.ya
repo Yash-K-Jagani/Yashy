@@ -11,7 +11,9 @@
 // Usage: https_load_client <port>   (CA path in YASHY_HTTPS_CA)
 
 import http;
+
 import time;
+
 import tls;
 
 fn read_response(tls.Tls peer) -> bool {
@@ -50,7 +52,10 @@ fn connect_retry(string host, int port, string ca_file) -> Result[tls.Tls, tls.T
         const config = tls.TlsConfig {
             ca_file: ca_file,
             crl_file: "",
-            alpn: []string { "http/1.1" },
+            alpn: []string {
+                "http/1.1"
+            }
+            ,
         };
         const opened = tls.tls_connect(host, port, config);
         if let Ok(peer) = opened {

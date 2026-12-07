@@ -58,10 +58,10 @@ fn main() {
         key_file: key_file,
     };
     const served = server.serve_tls_with(
-        "127.0.0.1:" + port,
-        handler,
-        server.server_defaults(),
-        tls_config,
+    "127.0.0.1:" + port,
+    handler,
+    server.server_defaults(),
+    tls_config,
     );
     print(switch served {
         case Ok(count) {
@@ -70,5 +70,6 @@ fn main() {
         case Err(_) {
             "serve-error"
         }
-    });
+    }
+    );
 }

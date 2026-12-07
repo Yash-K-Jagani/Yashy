@@ -221,7 +221,8 @@ pub fn pipeline(Client client, []string encoded) -> Result[PipelineReplies, stri
     }
     return Ok(PipelineReplies {
         kinds: kinds, texts: texts, numbers: numbers
-    });
+    }
+    );
 }
 
 fn as_text_reply(Reply reply) -> Option[string] {

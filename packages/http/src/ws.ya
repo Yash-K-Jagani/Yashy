@@ -106,10 +106,10 @@ pub fn decode(string raw) -> Result[Frame, WsError] {
 /// four-byte `mask_key` after the length, payload bytes XORed with the
 /// key cyclically. The key must be exactly four bytes.
 pub fn encode_masked(
-    bool fin,
-    int opcode,
-    string payload,
-    string mask_key,
+bool fin,
+int opcode,
+string payload,
+string mask_key,
 ) -> Result[string, WsError] {
     if opcode < 0 || opcode > 15 || payload.len() > 125 || mask_key.len() != 4 {
         return Err(WsError.Unsupported);

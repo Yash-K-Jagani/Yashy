@@ -3,6 +3,7 @@
 // `Connection` handle.
 
 import error;
+
 import row;
 
 /// The requirement every driver implements.

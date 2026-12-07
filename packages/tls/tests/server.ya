@@ -8,6 +8,7 @@
 // Yashy socket must not be closed again after `accept_fd` takes ownership.
 
 import net;
+
 import tls;
 
 fn main() {
@@ -54,7 +55,10 @@ fn main() {
             const config = tls.AcceptConfig {
                 cert_file: cert_file,
                 key_file: key_file,
-                alpn: []string { "h2", "http/1.1" },
+                alpn: []string {
+                    "h2", "http/1.1"
+                }
+                ,
             };
             const peer_result = tls.tls_accept_fd(net.net_fd(socket), config);
             if let Ok(peer) = peer_result {

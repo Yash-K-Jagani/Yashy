@@ -113,19 +113,31 @@ fn main() {
 
     // The RFC 6455 handshake vector.
     assert(
-        frame_text(ws.accept_key("dGhlIHNhbXBsZSBub25jZQ=="))
-        == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+    frame_text(ws.accept_key("dGhlIHNhbXBsZSBub25jZQ=="))
+    == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
     );
 
     // UTF-8 validation pins: overlong, surrogate and stray-continuation
     // payloads are refused; a well-formed two-byte sequence passes.
-    const overlong = string.from_raw_bytes([]char { 192.to_char(), 128.to_char() });
+    const overlong = string.from_raw_bytes([]char {
+        192.to_char(), 128.to_char()
+    }
+    );
     assert(!ws.valid_text(overlong));
-    const surrogate = string.from_raw_bytes([]char { 237.to_char(), 160.to_char(), 128.to_char() });
+    const surrogate = string.from_raw_bytes([]char {
+        237.to_char(), 160.to_char(), 128.to_char()
+    }
+    );
     assert(!ws.valid_text(surrogate));
-    const stray = string.from_raw_bytes([]char { 128.to_char() });
+    const stray = string.from_raw_bytes([]char {
+        128.to_char()
+    }
+    );
     assert(!ws.valid_text(stray));
-    const two_byte = string.from_raw_bytes([]char { 195.to_char(), 169.to_char() });
+    const two_byte = string.from_raw_bytes([]char {
+        195.to_char(), 169.to_char()
+    }
+    );
     assert(ws.valid_text(two_byte));
 
     const first = sse.parse("id: 7\nevent: tick\ndata: one\ndata: two\n\nnext: 1\n");

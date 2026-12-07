@@ -10,6 +10,7 @@
 // the same types every other driver answers with.
 
 import row;
+
 import value;
 
 extern "C" link "../native/yashy_sqlite_shim.c" {
@@ -262,7 +263,7 @@ pub fn finalize(Statement statement) {
 /// file-backed database; on `:memory:` SQLite answers `memory`.
 pub fn journal_mode(int db, string mode) -> Result[string, string] {
     if mode != "delete" && mode != "truncate" && mode != "persist"
-        && mode != "memory" && mode != "wal" && mode != "off" {
+    && mode != "memory" && mode != "wal" && mode != "off" {
         return Err("unknown journal mode: " + mode);
     }
     const prepared = prepare(db, "PRAGMA journal_mode = " + mode);

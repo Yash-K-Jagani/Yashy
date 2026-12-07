@@ -105,7 +105,10 @@ impl Library {
 pub fn open(string path) -> Result[Library, string] {
     const found = yashy_dlopen(path);
     if found != 0 {
-        return Ok(Library { handle: found });
+        return Ok(Library {
+            handle: found
+        }
+        );
     }
     return Err(yashy_dl_error());
 }
