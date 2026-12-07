@@ -293,7 +293,6 @@ fi
 fib_bytes=$(file_bytes "$fib_yashy")
 hello_bytes=$(file_bytes "$hello_yashy")
 
-c_compile=''
 c_run=''
 c_bytes=''
 c_run=$(measure_run 'clang fib' "$c_out" "$fib_c") || {

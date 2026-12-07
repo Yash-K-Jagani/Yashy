@@ -2226,7 +2226,17 @@ static int tdefl_flush_block(tdefl_compressor *d, int flush)
 }
 
 #if MINIZ_USE_UNALIGNED_LOADS_AND_STORES
-#define TDEFL_READ_UNALIGNED_WORD(p) *(const mz_uint16*)(p)
+/* Patched for UBSan cleanliness (2026-12-07): the vendored cast-deref
+ * load is UB on a misaligned address even on x86, where it happens to
+ * work. A memcpy load is defined everywhere and compiles to the same
+ * unaligned load at -O2. This changes the pinned bytes; NATIVE.lock in
+ * packages/crypto is updated to match. */
+static MZ_FORCEINLINE mz_uint16 tdefl_read_unaligned_word(const mz_uint8 *p) {
+  mz_uint16 v;
+  memcpy(&v, p, sizeof(v));
+  return v;
+}
+#define TDEFL_READ_UNALIGNED_WORD(p) tdefl_read_unaligned_word((const mz_uint8 *)(p))
 static MZ_FORCEINLINE void tdefl_find_match(tdefl_compressor *d, mz_uint lookahead_pos, mz_uint max_dist, mz_uint max_match_len, mz_uint *pMatch_dist, mz_uint *pMatch_len)
 {
   mz_uint dist, pos = lookahead_pos & TDEFL_LZ_DICT_SIZE_MASK, match_len = *pMatch_len, probe_pos = pos, next_probe_pos, probe_len;
