@@ -318,11 +318,11 @@ under the server/client caps).
 
 **Dated exceptions (2026-11-24): server framework.** The framework ships path,
 query and JSON extractors plus middleware combinators and a zero-leak harness
-test. Four rows cannot be met from this checkout:
+test. The four rows this section originally recorded all have a closure:
 
 | Row | Reason | Owner | Closes when |
 |---|---|---|---|
-| 500 from a handler panic | Yashy has no exceptions; `panic` ends the process, so a connection boundary cannot catch it | language owner | a catchable handler fault exists without adding exceptions to the language |
+| 500 from a handler panic | **closed 2026-12-07.** `guard(f, args...)` runs a call behind a per-thread runtime `setjmp` frame and answers `Option[R]`; a caught fault still prints its position and message, and `server.ya` answers `500` and keeps the connection loop alive. `--test http_framework`'s panic-handler test faults one request, serves the next, and checks the zero-leak report. A caught fault skips the abandoned frame's `defer` blocks, which the tutorial and the runtime's fault-boundary section document | — | — |
 | Configurable slowloris caps | **closed 2026-12-06.** `server.ServerConfig` threads header deadline, idle timeout, header/body caps, worker count and per-connection request cap into `serve_with`; the trickle and oversized-head fixtures pin both refusals (`--test http_framework`'s slowloris test) | — | — |
 | Graceful shutdown with two signals | **closed 2026-12-06.** `serve_with` installs the `signal` handlers, polls `signal.requested()` between accepts on a short listener timeout (`net_set_accept_timeout`), then stops accepting, joins the workers and answers the accepted count; the slowloris test drives SIGTERM on Unix and asserts the graceful `served N` exit. The lifecycle drain contract (`lifecycle.ya`) is the in-flight side of the same shutdown | — | — |
 | Field read off a call temporary | **closed 2026-12-06.** `handler(request).status` now releases the temporary's owned references after the read; `packages/http/tests/temporary_field.ya` pins it under the leak report (0 live allocations) | — | — |

@@ -196,8 +196,11 @@ explicit, and every operation has a deadline.
   `crates/yashy-driver/tests/http_framework.rs` pin path parameters, query and
   JSON extraction, header injection, an auth gate, and 200/401/404/405 answers
   with zero live allocations. 413 is already pinned by the server read loop's
-  body cap. The 500-from-panic row is carried forward: Yashy has no exceptions
-  or catchable panic, so a handler fault is a process fault by design.
+  body cap. **Closed 2026-12-07:** the 500-from-panic row is met by `guard` — a
+  call behind a per-thread runtime `setjmp` frame that answers `Option[R]`
+  without adding an exception type. `packages/http/tests/panic_handler.ya`
+  faults one request, answers `500`, serves the next request, and the unix
+  leg asserts the zero-leak report at shutdown.
 - [x] **Step 2: One request pipeline.** Parse → route → extract → handle →
   respond → log. Middleware wraps the pipeline, not the socket. A handler
   returns a `Response`; a panic in a handler is a 500 with a stable body, and
@@ -208,7 +211,8 @@ explicit, and every operation has a deadline.
   connection loop parses, calls the wrapped handler and serializes one
   response per request. Struct fields cannot hold function values, so a router
   is a compile-time dispatch function using `router.ya`'s matchers rather than
-  a mutable route table. The panic row is the carried-forward exception above.
+  a mutable route table. **Closed 2026-12-07:** the handler call is wrapped in
+  `guard`, so a panic is a `500` and the connection loop stays alive.
 - [x] **Step 3: Limits and slowloris.** Header read deadline, body deadline,
   max connections, max per-connection requests, header count and size caps.
   A client that trickles bytes is closed at the deadline. These are defaults

@@ -1,0 +1,48 @@
+// `guard` runs a call at a fault boundary: a panic or a checked-arithmetic
+// fault answers `None` instead of ending the process. This program faults
+// twice, catches both, and keeps running.
+
+fn fire(int value) -> int {
+    if value < 0 {
+        panic("negative");
+    }
+    return value * 3;
+}
+
+fn add(int a, int b) -> int {
+    return a + b;
+}
+
+fn main() {
+    const fine = guard(fire, 4);
+    const broke = guard(fire, -2);
+    const big = guard(add, 9223372036854775807, 1);
+    print(switch fine {
+        case Some(value) {
+            value
+        }
+        case None {
+            -1
+        }
+    }
+    );
+    print(switch broke {
+        case Some(value) {
+            value
+        }
+        case None {
+            -1
+        }
+    }
+    );
+    print(switch big {
+        case Some(value) {
+            value
+        }
+        case None {
+            -1
+        }
+    }
+    );
+    print("after");
+}

@@ -894,6 +894,7 @@ const CALLABLE_EXTRAS: &[&str] = &[
     "Ok",
     "Err",
     "map_new",
+    "guard",
     "thread_spawn",
     "thread_join",
     "mutex_new",
@@ -12415,6 +12416,124 @@ impl<'src> Checker<'src> {
         })
     }
 
+    /// `guard(f, args...) -> Option[R]`.
+    ///
+    /// Runs a call at a fault boundary: a fault inside it (a `panic`, a
+    /// checked overflow, a division by zero, a bad shift or index) prints its
+    /// position and message exactly as an uncaught one does, then answers
+    /// `None` here instead of ending the process; a call that returns answers
+    /// `Some(result)`.
+    ///
+    /// The first argument names an ordinary function or a binding of function
+    /// type (`guard(handler, request)` in a server), and the rest are checked
+    /// against its parameters as a direct call's arguments would be. The body
+    /// must return a value: there is nothing to put in `Some` otherwise.
+    ///
+    /// This is a runtime `setjmp`/`longjmp` frame, not an exception: the
+    /// abandoned frame's `defer` blocks do not run, so a guard belongs at a
+    /// boundary that ends a unit of work (one request, one connection). A
+    /// linear argument passed as a bare name is moved into the guarded call,
+    /// exactly as a direct call would move it, and a fault then leaks it for
+    /// the same reason.
+    fn check_guard(&mut self, args: &[Expr], span: Span) -> Option<HirExpr> {
+        let (first, rest) = match args.split_first() {
+            Some(parts) => parts,
+            None => {
+                self.error(span, "`guard` takes a function and its arguments");
+                return None;
+            }
+        };
+        let Expr::Ident(path, ident_span) = first else {
+            self.error(
+                span,
+                "`guard` needs a function as its first argument, not a temporary",
+            );
+            return None;
+        };
+        if path.len() != 1 {
+            self.error(
+                *ident_span,
+                "`guard` needs a function name, not a field access",
+            );
+            return None;
+        }
+        let body_name = path.last().cloned().unwrap_or_default();
+        let Some(body_ty) = self
+            .scope
+            .resolve(&body_name)
+            .map(|binding| binding.ty.clone())
+        else {
+            self.error(
+                *ident_span,
+                format!("`guard` needs a function, `{body_name}` is not declared"),
+            );
+            return None;
+        };
+        let TypeKind::Func(params, ret) = &body_ty.kind else {
+            self.error(
+                *ident_span,
+                format!("`guard` needs a function, `{body_name}` is `{body_ty}`"),
+            );
+            return None;
+        };
+        if matches!(ret.kind, TypeKind::Unit | TypeKind::Never) {
+            self.error(
+                *ident_span,
+                format!(
+                    "`guard` needs a function that returns a value; `{body_name}` returns `{ret}`"
+                ),
+            );
+            return None;
+        }
+        if params.len() != rest.len() {
+            self.error_code(
+                span,
+                codes::WRONG_ARGUMENT_COUNT,
+                format!("expected {} arguments, found {}", params.len(), rest.len()),
+            );
+            return None;
+        }
+
+        let params = params.clone();
+        let result = option_of((**ret).clone());
+        let mut checked = Vec::with_capacity(args.len());
+        checked.push(HirExpr::Ident(vec![body_name], *ident_span, body_ty));
+        for (argument, parameter) in rest.iter().zip(params.iter()) {
+            let value = self.check_expr_with_expected(argument, parameter)?;
+            let found = expr_ty(&value);
+            if !fits(parameter, &found) {
+                self.error(
+                    expr_span(&value),
+                    format!("expected `{parameter}`, found `{found}`"),
+                );
+                return None;
+            }
+            // A parameter of linear type takes ownership, exactly as it does in
+            // a direct call: passing a bare name moves it out. A caught fault
+            // then leaks that value, because the abandoned frame's `defer`
+            // blocks do not run -- the same rule the runtime documents.
+            if matches!(linearity_of(&parameter.kind), Linearity::Linear) {
+                if let Expr::Ident(path, arg_span) = argument {
+                    if path.len() == 1 {
+                        let arg_name = path.last().cloned().unwrap_or_default();
+                        if let Err(e) = self.move_out(&arg_name, *arg_span) {
+                            self.report(e);
+                        }
+                    }
+                }
+            }
+            checked.push(value);
+        }
+
+        Some(HirExpr::Call {
+            callee: vec!["guard".to_string()],
+            args: checked,
+            unsafe_call: false,
+            span,
+            ty: result,
+        })
+    }
+
     /// `thread_join(handle)`.
     ///
     /// The handle is an `int` at the source level even though the runtime ABI
@@ -13651,6 +13770,9 @@ impl<'src> Checker<'src> {
                         "thread_spawn" | "thread_join" | "mutex_new" | "chan_new"
                     ) {
                         return self.check_thread_builtin(&name, &arg_vals, *span).flatten();
+                    }
+                    if name == "guard" {
+                        return self.check_guard(&arg_vals, *span);
                     }
                 }
                 // A `const fn` has no run-time existence, so a call to one

@@ -2774,6 +2774,41 @@ fn a_fault_deep_in_a_recursion_still_exits_through_the_diagnostic_path() {
 }
 
 #[test]
+fn guard_catches_a_panic_and_a_checked_fault_and_keeps_running() {
+    // `guard` is the language's fault boundary: the guarded call runs behind a
+    // runtime `setjmp` frame, so a fault resumes at the expression as `None`
+    // instead of ending the process. The fault still prints its position and
+    // message first, which is why stderr is asserted, not ignored.
+    let (_dir, exe, compile) = build_program("fault_guard");
+    assert!(
+        compile.status.success(),
+        "compiling fault_guard.ya failed:\n{}",
+        stderr_of(&compile)
+    );
+    let output = run(&exe);
+    assert_eq!(
+        stdout_of(&output),
+        "12\n-1\n-1\nafter\n",
+        "the returned value crosses the boundary, and both faulted calls answer None"
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "a caught fault is not a process exit: {:?}",
+        output.status
+    );
+    let stderr = stderr_of(&output);
+    assert!(
+        stderr.contains("fault_guard.ya:7:9: panic: negative"),
+        "a caught panic still names its position and message:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("fault_guard.ya:13:") && stderr.contains("integer overflow"),
+        "a caught checked-arithmetic fault still names its operation:\n{stderr}"
+    );
+}
+
+#[test]
 fn byte_at_reads_a_byte_and_answers_zero_out_of_range() {
     // The language half of ledger L1's `yashy_str_byte_at`, end to end. `"abc"`
     // is the literal path (a static string, refcount -1), and the byte at 1 is

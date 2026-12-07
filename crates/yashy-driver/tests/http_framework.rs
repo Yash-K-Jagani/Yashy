@@ -319,3 +319,139 @@ fn slowloris_deadline_and_header_cap_close_the_connection() {
         let _ = child.wait();
     }
 }
+
+/// A handler `panic` is caught at the connection boundary: the client gets a
+/// `500`, the process stays up for the next request, and stopping the server
+/// leaves no leak. This is the gate row's "catchable handler fault without
+/// adding exceptions": `guard` runs the handler behind a runtime `setjmp`
+/// frame, so a fault resumes at the request instead of ending the process.
+#[test]
+fn a_panicking_handler_answers_500_and_keeps_serving() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let paths = common::search_path(&[
+        root.join("crates/yashy-stdlib/yashy"),
+        root.join("packages/net/src"),
+        root.join("packages/http/src"),
+    ]);
+    let dir = common::work_dir("http-panic-handler");
+    let binary = dir.join(format!("panic_handler{}", std::env::consts::EXE_SUFFIX));
+    let build = Command::new(common::yashyc())
+        .arg("build")
+        .arg(root.join("packages/http/tests/panic_handler.ya"))
+        .arg("-o")
+        .arg(&binary)
+        .env("YASHY_PATH", &paths)
+        .current_dir(&root)
+        .output()
+        .expect("the compiler must run");
+    assert!(
+        build.status.success(),
+        "building the panic handler server failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a free port");
+    let port = listener.local_addr().expect("fixture address").port();
+    drop(listener);
+    let mut child = Command::new(&binary)
+        .arg(port.to_string())
+        .env("YASHY_LEAK_REPORT", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the panic handler server must start");
+    let pid = child.id();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(stream) => {
+                drop(stream);
+                break;
+            }
+            Err(error) => {
+                if let Some(status) = child.try_wait().expect("server status must read") {
+                    panic!("the panic handler server exited before listening: {status}");
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the panic handler server never listened: {error}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+
+    // The faulting request is answered 500 rather than killing the process.
+    {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect to the server");
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("read timeout");
+        stream
+            .write_all(b"GET /boom HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .expect("write request");
+        let got = read_to_close(&mut stream);
+        let text = String::from_utf8_lossy(&got);
+        assert!(
+            text.contains("500"),
+            "a handler fault is answered 500: {text}"
+        );
+    }
+
+    // The process is still up: a healthy request is routed as usual.
+    {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("reconnect to the server");
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("read timeout");
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .expect("write request");
+        let got = read_to_close(&mut stream);
+        let text = String::from_utf8_lossy(&got);
+        assert!(
+            text.contains("200"),
+            "the server keeps serving after a caught fault: {text}"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        let killed = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        assert!(killed, "kill(1) must deliver SIGTERM");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match child.try_wait().expect("wait for the server") {
+                Some(_) => break,
+                None if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                None => {
+                    let _ = child.kill();
+                    panic!("the server did not stop on SIGTERM");
+                }
+            }
+        }
+        let output = child.wait_with_output().expect("server output");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains("served "),
+            "graceful shutdown reports the accepted count: {stdout}"
+        );
+        assert!(
+            stderr.contains("yashy: leak report: 0 live allocations"),
+            "a caught handler fault leaks nothing:\n{stderr}"
+        );
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}

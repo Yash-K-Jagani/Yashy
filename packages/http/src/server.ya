@@ -358,7 +358,24 @@ int initial_timeout_ms,
                 peer_write(peer, text);
                 break;
             }
-            const reply = handler(found.request);
+            const keep = wants_keep_alive(found.request);
+            // A handler fault (a `panic`, a checked overflow, a bad index) is
+            // caught at this boundary instead of taking the process with it:
+            // the fault still names its position on stderr, and the client
+            // gets a `500`. The guard is per connection and ends here, so the
+            // request's own strings are still owned by `found` and released
+            // when the loop leaves. See the runtime's fault-boundary section
+            // for what a caught fault does not do (`defer` in the abandoned
+            // handler frame does not run).
+            const outcome = guard(handler, found.request);
+            const reply = switch outcome {
+                case Some(value) {
+                    value
+                }
+                case None {
+                    failure_response(500)
+                }
+            };
             let status = reply.status;
             if status <= 99 || status > 999 {
                 status = 500;
@@ -369,7 +386,6 @@ int initial_timeout_ms,
                 body: reply.body,
                 final_url: "",
             };
-            const keep = wants_keep_alive(found.request);
             const text = serialize_response(normalized, keep);
             const sent = peer_write(peer, text);
             if let Err(_) = sent {

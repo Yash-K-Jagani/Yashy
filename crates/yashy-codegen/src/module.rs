@@ -203,6 +203,10 @@ pub struct Module {
     /// synthesized per `thread_spawn` site, so the argument struct's shape is
     /// already known when the entry is written.
     next_thread_entry: u32,
+    /// The index the next `@yashy_guard_entry_N` will use. One thunk is
+    /// synthesized per `guard` site, so the argument struct's shape is already
+    /// known when the thunk is written.
+    next_guard_entry: u32,
     /// A suffix appended to every synthesized symbol name.
     ///
     /// Empty for a whole-program module, whose names are the ones the golden
@@ -305,6 +309,7 @@ impl Module {
             next_value: 0,
             synthesized: Vec::new(),
             next_thread_entry: 0,
+            next_guard_entry: 0,
             unit_tag: String::new(),
             fn_signatures: HashMap::new(),
             fn_value_thunks: HashMap::new(),
@@ -863,6 +868,13 @@ impl Module {
         index
     }
 
+    /// The next guard-entry index, for `@yashy_guard_entry_N`.
+    pub fn next_guard_entry(&mut self) -> u32 {
+        let index = self.next_guard_entry;
+        self.next_guard_entry += 1;
+        index
+    }
+
     /// Set the suffix every synthesized symbol name carries.
     ///
     /// Empty for a whole-program module. A driver that emits one module per
@@ -1064,6 +1076,11 @@ impl Module {
         // the struct's own layout.
         out.push_str("declare i32 @yashy_thread_spawn(i8*, i8*, i64)\n");
         out.push_str("declare i32 @yashy_thread_join(i32)\n");
+        // A fault boundary: the thunk runs the guarded call, and the runtime
+        // answers 0 when it returned and 1 when a fault resumed at the frame
+        // (see `guard` in the codegen and the runtime's fault-boundary
+        // section).
+        out.push_str("declare i32 @yashy_fault_run(i8*, i8*)\n");
         out.push_str("declare i8* @yashy_mutex_new()\n");
         out.push_str("declare void @yashy_mutex_lock(i8*)\n");
         out.push_str("declare void @yashy_mutex_unlock(i8*)\n");

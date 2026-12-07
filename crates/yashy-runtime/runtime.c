@@ -10,12 +10,17 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+
+/* Defined with the fault-boundary section further down; the string panics
+ * above it resume at a guard or end the process through the same helper. */
+static void yashy_fault_stop(void);
 
 #if defined(_WIN32)
 #include <direct.h>
@@ -2015,7 +2020,7 @@ unsigned char yashy_char_from_int(long long value) {
             value
         );
         fflush(stderr);
-        exit(1);
+        yashy_fault_stop();
     }
     return (unsigned char)value;
 }
@@ -3691,6 +3696,66 @@ static void yashy_debug_dump_if_enabled(void) {
     }
 }
 
+/* ---- Fault boundaries --------------------------------------------------
+ *
+ *     declare i32 @yashy_fault_run(i8*, i8*)
+ *
+ * `guard(f, args...)` runs the call and answers `Option[result]`: `None` when
+ * the body faulted, `Some(result)` when it finished. The boundary is a
+ * `setjmp` in this runtime frame, so a fault leaves an abandoned Yashy frame
+ * by `longjmp` instead of ending the process; that is the whole mechanism,
+ * and it adds no exception type, no unwind table and no `catch` block to the
+ * language. A guarded fault still prints its position and message first,
+ * exactly as an uncaught one does, so it is never silent.
+ *
+ * The frame is per thread: a guard in one connection's worker cannot catch a
+ * fault on another thread, and a fault with no frame on its own thread still
+ * ends the process. Frames nest, and the innermost one resumes.
+ *
+ * What a caught fault does *not* do is run the abandoned frame's `defer`
+ * blocks: `longjmp` jumps past the code that would, and Yashy has no
+ * unwinding tables (there is nothing to unwind -- no destructors, no
+ * exceptions). A guard therefore belongs at a boundary that ends a unit of
+ * work, such as one HTTP request, and the guarded body must not be the only
+ * owner of something the rest of the program still needs. This is the C rule
+ * for `setjmp`, written down rather than implied.
+ */
+
+typedef struct yashy_fault_frame {
+    jmp_buf environment;
+    struct yashy_fault_frame *previous;
+} yashy_fault_frame;
+
+static YASHY_THREAD_LOCAL yashy_fault_frame *yashy_fault_top = NULL;
+
+/* Resume at the innermost guard on this thread, or end the process when
+ * there is none. The frame is popped before the jump, so a fault while the
+ * resumed code is running is caught by the next guard out (or ends the
+ * process) rather than re-entering the frame that just fired. */
+static void yashy_fault_stop(void) {
+    if (yashy_fault_top != NULL) {
+        yashy_fault_frame *frame = yashy_fault_top;
+        yashy_fault_top = frame->previous;
+        longjmp(frame->environment, 1);
+    }
+    exit(1);
+}
+
+/* Run `body(context)` at a fault boundary. Answers 0 when it returned and 1
+ * when a fault resumed here; the caller's thunk has already stored the
+ * result by then, and left the slot untouched on the fault path. */
+int yashy_fault_run(void (*body)(void *), void *context) {
+    yashy_fault_frame frame;
+    frame.previous = yashy_fault_top;
+    yashy_fault_top = &frame;
+    if (setjmp(frame.environment) != 0) {
+        return 1;
+    }
+    body(context);
+    yashy_fault_top = frame.previous;
+    return 0;
+}
+
 void yashy_panic(const yashy_str *message, const yashy_str *file, long long line, long long column) {
     fflush(stdout);
     fprintf(
@@ -3703,7 +3768,7 @@ void yashy_panic(const yashy_str *message, const yashy_str *file, long long line
     );
     yashy_debug_dump_if_enabled();
     fflush(stderr);
-    exit(1);
+    yashy_fault_stop();
 }
 
 /* ---- Exiting -----------------------------------------------------------
@@ -3753,10 +3818,13 @@ void yashy_exit(long long code) {
  * closer to not being there at all -- so the cheaper split is the comparison
  * here, on the cold path, rather than the second test on the hot one.
  *
- * Neither unwinds; both end the process, exactly as `yashy_panic` does and for
- * the same reasons (`stdout` flushed first, `exit` rather than `abort`). The
- * same statement about the panicking function's own `defer` bodies applies to
- * all three: they run before the runtime call, and a caller's do not. */
+ * Neither unwinds: a fault resumes at the innermost `guard` on this thread
+ * when there is one, and otherwise ends the process exactly as `yashy_panic`
+ * does (both for the same reasons: `stdout` flushed first, `exit` rather than
+ * `abort`). The same statement about the panicking function's own `defer`
+ * bodies applies to all three: they run before the runtime call, and a
+ * caller's do not -- a guard's `longjmp` skips the abandoned frame's
+ * `defer` blocks, which is what the fault-boundary section documents. */
 
 static void yashy_fault(
     const char *what,
@@ -3781,7 +3849,7 @@ static void yashy_fault(
     );
     yashy_debug_dump_if_enabled();
     fflush(stderr);
-    exit(1);
+    yashy_fault_stop();
 }
 
 void yashy_panic_overflow(
@@ -3847,7 +3915,7 @@ void yashy_panic_shift(
     );
     yashy_debug_dump_if_enabled();
     fflush(stderr);
-    exit(1);
+    yashy_fault_stop();
 }
 
 /* ---- Threads, mutexes and channels ------------------------------------
@@ -5259,7 +5327,7 @@ void yashy_str_grapheme_at_into(yashy_str *out, const yashy_str *s, long long in
     fprintf(stderr, "panic: grapheme index %lld out of range (string has %lld clusters)\n",
             index, count);
     fflush(stderr);
-    exit(1);
+    yashy_fault_stop();
 }
 
 void yashy_str_grapheme_slice_into(yashy_str *out, const yashy_str *s,
@@ -5327,7 +5395,7 @@ yashy_str *yashy_str_grapheme_at(const yashy_str *s, long long index) {
     fprintf(stderr, "panic: grapheme index %lld out of range (string has %lld clusters)\n",
             index, count);
     fflush(stderr);
-    exit(1);
+    yashy_fault_stop();
 }
 
 /* The clusters in `[start, end)`, clamped to the string. A cluster is never

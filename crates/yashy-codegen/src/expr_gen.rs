@@ -2002,6 +2002,14 @@ fn gen_call(
             crate::threads::gen_thread_spawn(ctx, body, rest)
         }
         "thread_join" => crate::threads::gen_thread_join(ctx, args),
+        // A fault boundary (`guard`): the sync counterpart of a thread entry,
+        // with the runtime owning the `setjmp` frame the thunk returns to.
+        "guard" => {
+            let Some((callee, rest)) = args.split_first() else {
+                return unit();
+            };
+            crate::guard::gen_guard(ctx, callee, rest, ty)
+        }
         "mutex_new" => crate::threads::gen_mutex_new(ctx),
         "mutex_lock" => crate::threads::gen_mutex_call(ctx, args, "yashy_mutex_lock"),
         "mutex_unlock" => crate::threads::gen_mutex_call(ctx, args, "yashy_mutex_unlock"),
