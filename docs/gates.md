@@ -277,8 +277,8 @@ plain spellings keep the historical defaults (1 MiB headers, 10 MiB
 body); `limits.check` remains the guard for hand-rolled readers.
 
 **Dated exception (2026-11-24): HTTP/2 framing.** ALPN selection closed
-2026-12-07 with TLS above: `tls.connect` offers the configured protocol
-list, `tls.negotiated` reports the peer's choice, and the fixture server
+2026-12-07 with TLS above: `tls.tls_connect` offers the configured protocol
+list, `tls.tls_negotiated` reports the peer's choice, and the fixture server
 selects `h2` (`--test tls`). What remains is the HTTP/2 wire itself —
 frames and HPACK behind the same request/response types. Owner:
 TLS/runtime maintainer with the HTTP package maintainer. Closes when an
@@ -325,7 +325,7 @@ and the four rows owned then have landed:
 
 **Dated exception (2026-11-24): HTTPS load test — closed 2026-12-07.**
 `serve_tls`/`serve_tls_with` terminate TLS on each accepted socket
-(`tls.accept_fd`, ALPN `http/1.1`) and then run the same bounded request
+(`tls.tls_accept_fd`, ALPN `http/1.1`) and then run the same bounded request
 loop as plain `serve_with`. `--test https_load` runs the closing shape:
 50 client processes, each holding one verified TLS connection for 20
 keep-alive requests at mixed response sizes (2 B to 4 KiB) — 1,000
@@ -353,7 +353,7 @@ end: ALPN selects `h2`, one echoed message round-trips under a zero leak
 report, and the expired, wrong-host, self-signed and CRL-revoked
 certificates are each refused for their named cause (recorded on Windows
 x86-64; the same test is the gate on the other targets). Server-side TLS
-landed with it: `tls.accept_fd` handshakes a server session on an
+landed with it: `tls.tls_accept_fd` handshakes a server session on an
 accepted descriptor (client certificates not requested), the Yashy echo
 server in `packages/tls/tests/server.ya` proves it against the same
 client, and `server.serve_tls` layers it under the HTTP handler loop for
@@ -415,14 +415,22 @@ each, and `docs/packages.md` links it from a new worked-example section.
 The chapter's blocks are executed by `--test tutorial` like every other
 chapter's.
 
-**Dated exception (2026-11-24): 50-client shop load.** The shop example and a
-single-worker load program are committed; the smoke reports zero leaks and one
-worker completes 20/20 GETs. The 50-client / 1,000-request row does not pass:
-three runs completed 32, 376 and 253 of 1,000 requests against the current
-`serve` (one thread per accepted connection, joined in batches). Owner: HTTP
-server maintainer with the db maintainer. Closes when a bounded pool and a
-bounded worker set serve 1,000 keep-alive requests from 50 clients with zero
-errors and a recorded p99.
+**Dated exception (2026-11-24): 50-client shop load — closed 2026-12-07.**
+The shop now serves from a file-backed store (`YASHY_SHOP_DB`, table created
+once at startup) behind a bounded worker set (`serve_with` at
+`max_workers = 50`); handler threads open per-request handles under the
+SQLite shim's bounded (64) handle table. `load.ya` is a keep-alive worker
+(one connection, a latency line per request), and `--test shop_load` runs
+50 concurrent workers × 20 requests — 1,000 keep-alive GETs, zero failures,
+zero worker leaks, p99 recorded on every run (186 ms in the proving run on
+this host). Two real bugs surfaced and were fixed on the way: the SQLite
+shim's handle/statement/cache tables were unsynchronized across handler
+threads (now mutex-guarded around slot allocation, close, cache and
+finalize), and the TLS package's unprefixed `close`/`describe` collided
+with `sqlite.close`/`db.error.describe` in the shared root scope — all TLS
+public functions are now `tls_`-prefixed, following the `net` convention.
+Historical runs completed only 32, 376 and 253 of 1,000 against the old
+in-memory, per-request-connection shape.
 
 **Dated exceptions (2026-11-24): migration CLI and pool hooks — closed
 2026-12-06.** `migrate.load_from_dir` reads `migrations/*.sql` from disk in
@@ -515,7 +523,7 @@ coverage in CI. Owner: db/runtime maintainer.
 builder, codecs, migrations, pool and shop example are landed with green
 zero-leak harnesses, and the PostgreSQL and MySQL/MariaDB connectors landed on
 2026-12-07. The carried-forward rows are the Docker two-OS matrix, TLS/ALPN,
-the 50-client load, compiler codec derives, migration/CLI and pool hooks, the
+compiler codec derives, migration/CLI and pool hooks, the
 shop tutorial chapter, and the rows specific to SQLite and Redis. Each has a
 date, owner and closing condition above; none blocks the phase.
 

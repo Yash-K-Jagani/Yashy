@@ -26,7 +26,7 @@ fn read_response(tls.Tls peer) -> bool {
                 }
             }
         }
-        const chunk = tls.read(peer);
+        const chunk = tls.tls_read(peer);
         if let Ok(message) = chunk {
             if let Some(text) = message {
                 pending = pending + text;
@@ -47,12 +47,12 @@ fn connect_retry(string host, int port, string ca_file) -> Result[tls.Tls, tls.T
     let tls.TlsError last = tls.TlsError.Handshake;
     let int attempt = 0;
     while attempt < 10 {
-        const config = tls.Config {
+        const config = tls.TlsConfig {
             ca_file: ca_file,
             crl_file: "",
             alpn: []string { "http/1.1" },
         };
-        const opened = tls.connect(host, port, config);
+        const opened = tls.tls_connect(host, port, config);
         if let Ok(peer) = opened {
             return Ok(peer);
         }
@@ -110,7 +110,7 @@ fn main() {
             }
             const request = "GET /size/${size} HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n";
             const started = time.monotonic_ns();
-            const sent = tls.write(peer, request);
+            const sent = tls.tls_write(peer, request);
             let bool ok = false;
             if let Ok(count) = sent {
                 if count == request.len() {
@@ -128,11 +128,11 @@ fn main() {
             }
             round = round + 1;
         }
-        tls.close(peer);
+        tls.tls_close(peer);
     } else {
         failures = failures + 1;
         if let Err(error) = opened {
-            print("failure connect ${tls.describe(error)}");
+            print("failure connect ${tls.tls_describe(error)}");
         } else {
             print("failure connect");
         }

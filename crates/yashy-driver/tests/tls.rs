@@ -79,7 +79,7 @@ fn build_server(dir: &Path) -> PathBuf {
     binary
 }
 
-/// Build the Yashy server fixture once; it proves `tls.accept_fd` transfers
+/// Build the Yashy server fixture once; it proves `tls.tls_accept_fd` transfers
 /// an accepted `net` socket into a server-side TLS session.
 fn build_yashy_server(dir: &Path) -> PathBuf {
     let binary = common::exe(dir, "tls-yashy-server");

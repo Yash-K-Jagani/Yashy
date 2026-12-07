@@ -1,16 +1,48 @@
-// One load worker: send `count` GETs to the shop service.
-// Usage: load <port> <count>
+// One load worker: `count` keep-alive GETs on a single connection to the
+// shop service. Usage: load <port> <count>
+//
+// Prints one `latency_us <n>` line per completed request and a final
+// `ok/total` line. The shop load harness (`--test shop_load`) runs 50 of
+// these workers concurrently: 1,000 keep-alive requests in all.
 
-import client;
+import http;
+import net;
+import time;
+
+fn read_response(Socket peer) -> bool {
+    let pending = "";
+    while true {
+        const boundary = header_end(pending);
+        if boundary >= 0 {
+            const length = content_length(pending.slice(0, boundary));
+            if let Some(count) = length {
+                if pending.len() >= boundary + count {
+                    return pending.starts_with("HTTP/1.1 200");
+                }
+            }
+        }
+        const chunk = net.net_read(peer);
+        if let Ok(message) = chunk {
+            if let Some(text) = message {
+                pending = pending + text;
+            } else {
+                return false;
+            }
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
 
 fn main() {
     const arguments = args();
-    let string port = "0";
+    let string port_text = "0";
     let string rounds = "1";
     let index = 0;
     for argument in arguments {
         if index == 0 {
-            port = argument;
+            port_text = argument;
         }
         if index == 1 {
             rounds = argument;
@@ -18,25 +50,40 @@ fn main() {
         index = index + 1;
     }
     arguments.free();
-    const parsed_rounds = rounds.parse_i64();
-    let int total = 0;
-    let int ok = 0;
-    while total < switch parsed_rounds {
-        case Some(value) {
-            value
-        }
-        case None {
-            0
-        }
+    let int port = 0;
+    if let Some(value) = port_text.parse_i64() {
+        port = value;
     }
-    {
-        const answer = client.get("http://127.0.0.1:" + port + "/products");
-        if let Ok(response) = answer {
-            if response.status == 200 {
-                ok = ok + 1;
+    let int total_wanted = 0;
+    if let Some(value) = rounds.parse_i64() {
+        total_wanted = value;
+    }
+    let int ok = 0;
+    let int total = 0;
+    const opened = net.net_connect("127.0.0.1", port);
+    if let Ok(peer) = opened {
+        net.net_set_timeout(peer, 10000);
+        let bool broken = false;
+        while total < total_wanted && !broken {
+            const request = "GET /products HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n";
+            const started = time.monotonic_ns();
+            const sent = net.net_write(peer, request);
+            let bool good = false;
+            if let Ok(count) = sent {
+                if count == request.len() {
+                    good = read_response(peer);
+                }
             }
+            if good {
+                const elapsed = (time.monotonic_ns() - started) / 1000;
+                ok = ok + 1;
+                print("latency_us ${elapsed}");
+            } else {
+                broken = true;
+            }
+            total = total + 1;
         }
-        total = total + 1;
+        net.net_close(peer);
     }
     print(str_from_i64(ok) + "/" + str_from_i64(total));
 }

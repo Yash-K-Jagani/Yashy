@@ -94,10 +94,10 @@ explicit, and every operation has a deadline.
 > paths and link clauses glob (`link "../native/mbedtls/library/*.c"`), so
 > the pinned mbedTLS 3.6.8 vendored in `packages/tls/native/` builds the way
 > SQLite's amalgamation does. `packages/tls` wraps it client-side
-> (`Config { ca_file, crl_file, alpn }`; verification always on; failures as
+> (`TlsConfig { ca_file, crl_file, alpn }`; verification always on; failures as
 > distinct `TlsError` values), and `--test tls` is Step 1's fixture with
 > ALPN selecting `h2`. Server-side TLS landed the same day:
-> `tls.accept_fd` terminates a session on an accepted descriptor and
+> `tls.tls_accept_fd` terminates a session on an accepted descriptor and
 > `server.serve_tls` layers it under the HTTP handler loop (`--test
 > https_load`). HTTP/2 framing remains the dated exception in
 > `docs/gates.md`.

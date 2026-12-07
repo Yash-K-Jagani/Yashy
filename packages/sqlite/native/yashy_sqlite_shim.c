@@ -43,6 +43,31 @@ typedef struct {
 static yashy_stmt_cache_entry yashy_stmt_cache[YASHY_SQLITE_CACHE_MAX];
 static int yashy_stmt_cache_next = 0;
 
+/* The handle, statement and cache tables above are process-global, and a
+ * server handler opens a connection per request on its own thread, so
+ * slot allocation/free and cache upkeep run under one lock. SQLite calls
+ * on a connection stay outside it (a connection is owned by one thread);
+ * only the brief table mutations are serialized. */
+#if defined(_WIN32)
+#include <windows.h>
+static SRWLOCK yashy_sqlite_lock = SRWLOCK_INIT;
+#define YASHY_SQLITE_LOCK() AcquireSRWLockExclusive(&yashy_sqlite_lock)
+#define YASHY_SQLITE_UNLOCK() ReleaseSRWLockExclusive(&yashy_sqlite_lock)
+#else
+#include <pthread.h>
+static pthread_mutex_t yashy_sqlite_lock = PTHREAD_MUTEX_INITIALIZER;
+#define YASHY_SQLITE_LOCK() pthread_mutex_lock(&yashy_sqlite_lock)
+#define YASHY_SQLITE_UNLOCK() pthread_mutex_unlock(&yashy_sqlite_lock)
+#endif
+
+/* Locked write of the shared error message. Callers must not already hold
+ * the lock. */
+static void yashy_sqlite_set_message(const char *text) {
+    YASHY_SQLITE_LOCK();
+    strcpy(yashy_sqlite_message, text);
+    YASHY_SQLITE_UNLOCK();
+}
+
 static char *yashy_sqlite_dup(const char *text) {
     size_t n = strlen(text) + 1;
     char *copy = (char *)malloc(n);
@@ -58,10 +83,12 @@ static yashy_str *yashy_sqlite_string(const char *text, long long len) {
 
 static void yashy_sqlite_note(sqlite3 *db, int rc) {
     const char *message = db != NULL ? sqlite3_errmsg(db) : "invalid database handle";
+    YASHY_SQLITE_LOCK();
     size_t n = strlen(message);
     if (n >= sizeof(yashy_sqlite_message)) n = sizeof(yashy_sqlite_message) - 1;
     memcpy(yashy_sqlite_message, message, n);
     yashy_sqlite_message[n] = '\0';
+    YASHY_SQLITE_UNLOCK();
     (void)rc;
 }
 
@@ -76,22 +103,28 @@ long long yashy_sqlite_open(const yashy_str *path) {
         if (db != NULL) sqlite3_close(db);
         return 0;
     }
+    YASHY_SQLITE_LOCK();
     for (int i = 1; i < YASHY_SQLITE_MAX_DB; i++) {
         if (yashy_dbs[i] == NULL) {
             yashy_dbs[i] = db;
+            YASHY_SQLITE_UNLOCK();
             return i;
         }
     }
+    YASHY_SQLITE_UNLOCK();
     sqlite3_close(db);
-    yashy_sqlite_message[0] = '\0';
-    strcpy(yashy_sqlite_message, "database table full");
+    yashy_sqlite_set_message("database table full");
     return 0;
 }
 
 void yashy_sqlite_close(long long handle) {
     if (handle <= 0 || handle >= YASHY_SQLITE_MAX_DB) return;
+    YASHY_SQLITE_LOCK();
     sqlite3 *db = yashy_dbs[handle];
-    if (db == NULL) return;
+    if (db == NULL) {
+        YASHY_SQLITE_UNLOCK();
+        return;
+    }
     /* Cached statements belong to this connection: finalize and forget
      * them before the handle goes away, so a reused handle number can
      * never inherit a dead statement. */
@@ -110,12 +143,13 @@ void yashy_sqlite_close(long long handle) {
     }
     sqlite3_close(db);
     yashy_dbs[handle] = NULL;
+    YASHY_SQLITE_UNLOCK();
 }
 
 /* Execute a statement that returns no rows. 0 means success. */
 int yashy_sqlite_exec(long long handle, const yashy_str *sql) {
     if (handle <= 0 || handle >= YASHY_SQLITE_MAX_DB || yashy_dbs[handle] == NULL) {
-        strcpy(yashy_sqlite_message, "invalid database handle");
+        yashy_sqlite_set_message("invalid database handle");
         return 1;
     }
     const char *text = sql == NULL ? "" : yashy_str_ptr(sql);
@@ -126,7 +160,7 @@ int yashy_sqlite_exec(long long handle, const yashy_str *sql) {
         if (error != NULL) sqlite3_free(error);
         return 1;
     }
-    yashy_sqlite_message[0] = '\0';
+    yashy_sqlite_set_message("");
     return 0;
 }
 
@@ -138,22 +172,25 @@ static long long yashy_sqlite_prepare_text(sqlite3 *db, const char *text) {
         yashy_sqlite_note(db, rc);
         return 0;
     }
+    YASHY_SQLITE_LOCK();
     for (int i = 1; i < YASHY_SQLITE_MAX_STMT; i++) {
         if (yashy_stmts[i] == NULL) {
             yashy_stmts[i] = stmt;
             yashy_sqlite_message[0] = '\0';
+            YASHY_SQLITE_UNLOCK();
             return i;
         }
     }
+    YASHY_SQLITE_UNLOCK();
     sqlite3_finalize(stmt);
-    strcpy(yashy_sqlite_message, "statement table full");
+    yashy_sqlite_set_message("statement table full");
     return 0;
 }
 
 /* Prepare a parameterised statement. Returns 0 on failure. */
 long long yashy_sqlite_prepare(long long handle, const yashy_str *sql) {
     if (handle <= 0 || handle >= YASHY_SQLITE_MAX_DB || yashy_dbs[handle] == NULL) {
-        strcpy(yashy_sqlite_message, "invalid database handle");
+        yashy_sqlite_set_message("invalid database handle");
         return 0;
     }
     const char *text = sql == NULL ? "" : yashy_str_ptr(sql);
@@ -164,10 +201,11 @@ long long yashy_sqlite_prepare(long long handle, const yashy_str *sql) {
  * connection answers the same (reset) statement. Returns 0 on failure. */
 long long yashy_sqlite_prepare_cached(long long handle, const yashy_str *sql) {
     if (handle <= 0 || handle >= YASHY_SQLITE_MAX_DB || yashy_dbs[handle] == NULL) {
-        strcpy(yashy_sqlite_message, "invalid database handle");
+        yashy_sqlite_set_message("invalid database handle");
         return 0;
     }
     const char *text = sql == NULL ? "" : yashy_str_ptr(sql);
+    YASHY_SQLITE_LOCK();
     for (int i = 0; i < YASHY_SQLITE_CACHE_MAX; i++) {
         yashy_stmt_cache_entry *entry = &yashy_stmt_cache[i];
         if (entry->db == (int)handle && entry->sql != NULL &&
@@ -178,6 +216,7 @@ long long yashy_sqlite_prepare_cached(long long handle, const yashy_str *sql) {
                 sqlite3_reset(yashy_stmts[stmt_id]);
                 sqlite3_clear_bindings(yashy_stmts[stmt_id]);
                 yashy_sqlite_message[0] = '\0';
+                YASHY_SQLITE_UNLOCK();
                 return stmt_id;
             }
             entry->db = 0;
@@ -187,8 +226,10 @@ long long yashy_sqlite_prepare_cached(long long handle, const yashy_str *sql) {
             break;
         }
     }
+    YASHY_SQLITE_UNLOCK();
     long long stmt_id = yashy_sqlite_prepare_text(yashy_dbs[handle], text);
     if (stmt_id == 0) return 0;
+    YASHY_SQLITE_LOCK();
     int slot = yashy_stmt_cache_next;
     yashy_stmt_cache_next = (yashy_stmt_cache_next + 1) % YASHY_SQLITE_CACHE_MAX;
     yashy_stmt_cache_entry *entry = &yashy_stmt_cache[slot];
@@ -201,10 +242,12 @@ long long yashy_sqlite_prepare_cached(long long handle, const yashy_str *sql) {
     entry->sql = yashy_sqlite_dup(text);
     if (entry->sql == NULL) {
         strcpy(yashy_sqlite_message, "out of memory caching statement");
+        YASHY_SQLITE_UNLOCK();
         return stmt_id;
     }
     entry->db = (int)handle;
     entry->stmt_id = stmt_id;
+    YASHY_SQLITE_UNLOCK();
     return stmt_id;
 }
 
@@ -212,14 +255,19 @@ long long yashy_sqlite_prepare_cached(long long handle, const yashy_str *sql) {
  * instead of finalizing it. Unknown ids are ignored. */
 void yashy_sqlite_release_cached(long long stmt_id) {
     if (stmt_id <= 0 || stmt_id >= YASHY_SQLITE_MAX_STMT) return;
-    if (yashy_stmts[stmt_id] == NULL) return;
+    YASHY_SQLITE_LOCK();
+    if (yashy_stmts[stmt_id] == NULL) {
+        YASHY_SQLITE_UNLOCK();
+        return;
+    }
     sqlite3_reset(yashy_stmts[stmt_id]);
     sqlite3_clear_bindings(yashy_stmts[stmt_id]);
+    YASHY_SQLITE_UNLOCK();
 }
 
 int yashy_sqlite_bind_text(long long stmt_id, int index, const yashy_str *value) {
     if (stmt_id <= 0 || stmt_id >= YASHY_SQLITE_MAX_STMT || yashy_stmts[stmt_id] == NULL) {
-        strcpy(yashy_sqlite_message, "invalid statement handle");
+        yashy_sqlite_set_message("invalid statement handle");
         return 1;
     }
     const char *text = value == NULL ? "" : yashy_str_ptr(value);
@@ -234,7 +282,7 @@ int yashy_sqlite_bind_text(long long stmt_id, int index, const yashy_str *value)
 
 int yashy_sqlite_bind_int(long long stmt_id, int index, long long value) {
     if (stmt_id <= 0 || stmt_id >= YASHY_SQLITE_MAX_STMT || yashy_stmts[stmt_id] == NULL) {
-        strcpy(yashy_sqlite_message, "invalid statement handle");
+        yashy_sqlite_set_message("invalid statement handle");
         return 1;
     }
     int rc = sqlite3_bind_int64(yashy_stmts[stmt_id], index, value);
@@ -247,7 +295,7 @@ int yashy_sqlite_bind_int(long long stmt_id, int index, long long value) {
 
 int yashy_sqlite_bind_null(long long stmt_id, int index) {
     if (stmt_id <= 0 || stmt_id >= YASHY_SQLITE_MAX_STMT || yashy_stmts[stmt_id] == NULL) {
-        strcpy(yashy_sqlite_message, "invalid statement handle");
+        yashy_sqlite_set_message("invalid statement handle");
         return 1;
     }
     int rc = sqlite3_bind_null(yashy_stmts[stmt_id], index);
@@ -261,7 +309,7 @@ int yashy_sqlite_bind_null(long long stmt_id, int index) {
 /* 1: a row is available. 0: done. -1: error. */
 int yashy_sqlite_step(long long stmt_id) {
     if (stmt_id <= 0 || stmt_id >= YASHY_SQLITE_MAX_STMT || yashy_stmts[stmt_id] == NULL) {
-        strcpy(yashy_sqlite_message, "invalid statement handle");
+        yashy_sqlite_set_message("invalid statement handle");
         return -1;
     }
     int rc = sqlite3_step(yashy_stmts[stmt_id]);
@@ -319,12 +367,17 @@ yashy_str *yashy_sqlite_column_name(long long stmt_id, int column) {
 
 void yashy_sqlite_finalize(long long stmt_id) {
     if (stmt_id <= 0 || stmt_id >= YASHY_SQLITE_MAX_STMT) return;
+    YASHY_SQLITE_LOCK();
     if (yashy_stmts[stmt_id] != NULL) sqlite3_finalize(yashy_stmts[stmt_id]);
     yashy_stmts[stmt_id] = NULL;
+    YASHY_SQLITE_UNLOCK();
 }
 
 yashy_str *yashy_sqlite_error_message(void) {
-    return yashy_sqlite_string(yashy_sqlite_message, -1);
+    YASHY_SQLITE_LOCK();
+    yashy_str *result = yashy_sqlite_string(yashy_sqlite_message, -1);
+    YASHY_SQLITE_UNLOCK();
+    return result;
 }
 
 void yashy_sqlite_busy_timeout(long long handle, int millis) {

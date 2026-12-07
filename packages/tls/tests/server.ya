@@ -3,7 +3,7 @@
 //
 // Usage: tls_server <port> <cert.pem> <key.pem>
 //
-// It accepts one plain socket, transfers its descriptor to `tls.accept_fd`,
+// It accepts one plain socket, transfers its descriptor to `tls.tls_accept_fd`,
 // echoes one application message, and closes. The transfer is the point: the
 // Yashy socket must not be closed again after `accept_fd` takes ownership.
 
@@ -56,12 +56,12 @@ fn main() {
                 key_file: key_file,
                 alpn: []string { "h2", "http/1.1" },
             };
-            const peer_result = tls.accept_fd(net.net_fd(socket), config);
+            const peer_result = tls.tls_accept_fd(net.net_fd(socket), config);
             if let Ok(peer) = peer_result {
-                const received = tls.read(peer);
+                const received = tls.tls_read(peer);
                 if let Ok(message) = received {
                     if let Some(text) = message {
-                        const sent = tls.write(peer, text);
+                        const sent = tls.tls_write(peer, text);
                         if let Ok(count) = sent {
                             print("echo ${count}");
                         } else {
@@ -73,10 +73,10 @@ fn main() {
                 } else {
                     print("echo error");
                 }
-                tls.close(peer);
+                tls.tls_close(peer);
             } else {
                 if let Err(error) = peer_result {
-                    print("accept error ${tls.describe(error)}");
+                    print("accept error ${tls.tls_describe(error)}");
                 }
             }
         } else {

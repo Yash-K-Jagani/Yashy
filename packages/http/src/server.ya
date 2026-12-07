@@ -117,21 +117,21 @@ fn server_write_or(Socket peer, string text) -> Result[int, HttpError] {
 }
 
 fn tls_read_or(tls.Tls peer) -> Result[Option[string], HttpError] {
-    if let Ok(value) = tls.read(peer) {
+    if let Ok(value) = tls.tls_read(peer) {
         return Ok(value);
     }
     return Err(HttpError.Failure);
 }
 
 fn tls_write_or(tls.Tls peer, string text) -> Result[int, HttpError] {
-    if let Ok(value) = tls.write(peer, text) {
+    if let Ok(value) = tls.tls_write(peer, text) {
         return Ok(value);
     }
     return Err(HttpError.Failure);
 }
 
 fn tls_set_timeout_or(tls.Tls peer, int millis) -> Result[int, HttpError] {
-    if let Ok(value) = tls.set_timeout(peer, millis) {
+    if let Ok(value) = tls.tls_set_timeout(peer, millis) {
         return Ok(value);
     }
     return Err(HttpError.Failure);
@@ -176,7 +176,7 @@ fn peer_close(Peer peer) {
             net_close(socket)
         }
         case Secure(secure) {
-            tls.close(secure)
+            tls.tls_close(secure)
         }
     };
 }
@@ -422,7 +422,7 @@ unsafe fn connection_tls(
         key_file: tls_config.key_file,
         alpn: []string { "http/1.1" },
     };
-    const opened = tls.accept_fd(net_fd(peer), tls_config_full);
+    const opened = tls.tls_accept_fd(net_fd(peer), tls_config_full);
     if let Ok(secure) = opened {
         // The first read gets the hand-shake's generous bound too: under a
         // connection burst a worker can be descheduled past the plain

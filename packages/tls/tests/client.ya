@@ -29,14 +29,14 @@ fn port_or(string name, int fallback) -> int {
 }
 
 fn good_path(tls.Tls peer) {
-    print("alpn ${tls.negotiated(peer)}");
-    const written = tls.write(peer, "hello tls");
+    print("alpn ${tls.tls_negotiated(peer)}");
+    const written = tls.tls_write(peer, "hello tls");
     if let Ok(count) = written {
         print("wrote ${count}");
     } else {
         print("wrote error");
     }
-    const received = tls.read(peer);
+    const received = tls.tls_read(peer);
     if let Ok(message) = received {
         switch message {
             case Some(text) { print("read ${text}"); }
@@ -45,19 +45,19 @@ fn good_path(tls.Tls peer) {
     } else {
         print("read error");
     }
-    tls.close(peer);
+    tls.tls_close(peer);
     print("closed");
 }
 
 fn main() {
-    const config = tls.Config {
+    const config = tls.TlsConfig {
         ca_file: env_or("TLS_CA", "ca.crt"),
         crl_file: env_or("TLS_CRL", ""),
         alpn: []string { "h2", "http/1.1" }
     };
-    const opened = tls.connect(env_or("TLS_HOST", "localhost"), port_or("TLS_PORT", 0), config);
+    const opened = tls.tls_connect(env_or("TLS_HOST", "localhost"), port_or("TLS_PORT", 0), config);
     if let Err(error) = opened {
-        print("connect error ${tls.describe(error)}");
+        print("connect error ${tls.tls_describe(error)}");
     } else {
         if let Ok(peer) = opened {
             good_path(peer);
