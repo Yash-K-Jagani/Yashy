@@ -2966,7 +2966,9 @@ impl<'src> Checker<'src> {
                             "an enum field cannot have a function type yet",
                         );
                     }
-                    self.forbid_handle_field(&ty, field.span(), "an enum field");
+                    if !matches!(ty.kind, TypeKind::Mutex | TypeKind::Channel(_)) {
+                        self.forbid_handle_field(&ty, field.span(), "an enum field");
+                    }
                     field_tys.push(ty.kind);
                 }
                 payloads.push(field_tys);
@@ -4312,7 +4314,9 @@ impl<'src> Checker<'src> {
                                 "an enum field cannot have a function type yet",
                             );
                         }
-                        self.forbid_handle_field(&ty, field.span(), "an enum field");
+                        if !matches!(ty.kind, TypeKind::Mutex | TypeKind::Channel(_)) {
+                            self.forbid_handle_field(&ty, field.span(), "an enum field");
+                        }
                         field_tys.push(ty.kind);
                     }
                     payloads.push(field_tys);

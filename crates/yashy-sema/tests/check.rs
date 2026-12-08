@@ -95,7 +95,12 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
         "struct Guard { handle: *mut int }\nfn main() { }\n",
         "cannot hold",
     );
-    assert_error("enum E { A(Mutex) }\nfn main() { }\n", "cannot hold");
+    assert_error(
+        "enum E { A(*mut int) }\nfn main() { let e = E.A(alloc(1)); }\n",
+        "cannot hold",
+    );
+    // A `Mutex`/`Channel` enum payload is admitted under the same
+    // discipline; a pointer payload stays refused.
     // Locking through the field is fine; freeing through it is not: free
     // spends the handle, so it keeps the binding requirement.
     let (result, _, _) = check_source(
@@ -122,10 +127,11 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
          fn main() { let Channel[int] ch = chan_new(1); let p = Pipe { ch: ch }; p.ch.free(); }\n",
         "bind the field first",
     );
-    assert_error(
-        "enum E { A(Channel[int]) }\nfn main() { }\n",
-        "cannot hold",
+    let (result, _, _) = check_source(
+        "enum E { A(Channel[int]) }\n\
+         fn main() { let Channel[int] c = chan_new(1); let e = E.A(c); }\n",
     );
+    assert!(result.is_ok(), "{:?}", result.err());
     // Handle slice elements are admitted for literal/push/index, but the
     // operations that would drop a handle without freeing it are not.
     let (result, _, _) = check_source(

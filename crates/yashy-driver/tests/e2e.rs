@@ -585,6 +585,12 @@ fn a_slice_of_channels_round_trips_values() {
 }
 
 #[test]
+fn a_mutex_carried_by_an_enum_locks_and_frees() {
+    let output = build_and_run("enum_handle");
+    assert_eq!(stdout_of(&output), "41\n-1\n");
+}
+
+#[test]
 fn a_mutex_field_is_admitted_but_other_handles_are_not() {
     let output = build_and_run("mutex_field");
     assert_eq!(stdout_of(&output), "2\n");

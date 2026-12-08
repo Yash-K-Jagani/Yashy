@@ -1,0 +1,23 @@
+// A `Mutex` carried as an enum payload: the payload binds out of the
+// match as a copy of the handle, locks and frees through that binding,
+// exactly once.
+
+enum Holder {
+    Empty,
+    Locked(Mutex),
+}
+
+fn with_lock(Holder h) -> int {
+    if let Locked(m) = h {
+        m.lock();
+        m.unlock();
+        m.free();
+        return 41;
+    }
+    return 0 - 1;
+}
+
+fn main() {
+    print(with_lock(Holder.Locked(mutex_new())));
+    print(with_lock(Holder.Empty));
+}
