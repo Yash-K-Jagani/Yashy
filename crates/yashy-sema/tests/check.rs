@@ -156,6 +156,12 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
         "fn main() { let pair = (alloc(1), 41); }\n",
         "cannot hold",
     );
+    // A fixed array may hold handle elements; a pointer element stays
+    // refused.
+    let (result, _, _) = check_source(
+        "fn main() { let [Mutex; 2] handles = [mutex_new(), mutex_new()]; if let Some(m) = handles[0] { m.lock(); m.unlock(); m.free(); } if let Some(m) = handles[1] { m.free(); } }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
 }
 
 #[test]

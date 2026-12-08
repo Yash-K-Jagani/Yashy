@@ -597,6 +597,12 @@ fn a_mutex_carried_by_a_tuple_locks_and_frees() {
 }
 
 #[test]
+fn mutexes_in_a_fixed_array_lock_and_free() {
+    let output = build_and_run("fixed_handle");
+    assert_eq!(stdout_of(&output), "fixed-ok\n");
+}
+
+#[test]
 fn a_mutex_field_is_admitted_but_other_handles_are_not() {
     let output = build_and_run("mutex_field");
     assert_eq!(stdout_of(&output), "2\n");

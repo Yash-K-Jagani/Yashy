@@ -1,0 +1,15 @@
+// `Mutex` handles as fixed-array elements: indexing copies a handle out,
+// each element is freed exactly once through such a copy.
+
+fn main() {
+    let [Mutex; 2] handles = [mutex_new(), mutex_new()];
+    if let Some(m) = handles[0] {
+        m.lock();
+        m.unlock();
+        m.free();
+    }
+    if let Some(m) = handles[1] {
+        m.free();
+    }
+    print("fixed-ok");
+}

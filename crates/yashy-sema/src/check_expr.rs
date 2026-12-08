@@ -5171,7 +5171,9 @@ impl<'src> Checker<'src> {
                         format!(
                             "a fixed array cannot hold `{inner}`: a fixed array is copied by \
                              copying its bytes, which is exact for the built-in number and \
-                             `bool` types and not yet defined for anything that owns a reference"
+                             `bool` types, for a `Mutex` or `Channel` element under the \
+                             free-once discipline, and not yet defined for anything else \
+                             that owns a reference"
                         ),
                     ));
                 }
@@ -14683,7 +14685,9 @@ impl<'src> Checker<'src> {
                         format!(
                             "a fixed array cannot hold `{elem_ty}`: a fixed array is copied by \
                              copying its bytes, which is exact for the built-in number and \
-                             `bool` types and not yet defined for anything that owns a reference"
+                             `bool` types, for a `Mutex` or `Channel` element under the \
+                             free-once discipline, and not yet defined for anything else \
+                             that owns a reference"
                         ),
                     );
                     return None;
@@ -17080,17 +17084,27 @@ fn fixed_array_element_is_supported(kind: &TypeKind) -> bool {
             | TypeKind::CUInt(_)
             | TypeKind::CFloat(_)
             | TypeKind::CSize
+            // Handles ride the same discipline as struct fields: the array
+            // is copied by copying its bytes, so each element handle may
+            // be aliased by copies and must be freed exactly once through
+            // a binding.
+            | TypeKind::Mutex
+            | TypeKind::Channel(_)
     )
 }
 
 /// Whether a tuple may hold `kind`.
 ///
+/// Whether a tuple may hold `kind`.
+///
 /// The byte-copy rule is the same one fixed arrays use, with one addition:
 /// a tuple may hold another tuple of supported elements, because the nested
-/// value is itself plain bytes. Nothing that owns a reference or a linear
-/// pointer is allowed -- copying a tuple copies its bytes, so a `string`
-/// element would hand out a second reference the compiler never retained,
-/// and a `*mut T` element would produce two owners of one allocation.
+/// value is itself plain bytes. Nothing else that owns a reference or a
+/// linear pointer is allowed -- copying a tuple copies its bytes, so a
+/// `string` element would hand out a second reference the compiler never
+/// retained, and a `*mut T` element would produce two owners of one
+/// allocation. `Mutex` and `Channel` elements ride the handle discipline
+/// (copies alias the handle; free exactly once through a binding).
 fn tuple_element_is_supported(kind: &TypeKind) -> bool {
     matches!(
         kind,
