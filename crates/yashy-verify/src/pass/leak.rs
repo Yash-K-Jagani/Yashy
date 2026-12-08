@@ -881,21 +881,20 @@ mod tests {
     }
 
     #[test]
-    fn a_struct_field_cannot_hold_an_owned_pointer() {
-        // The aggregate is copied by value and has no destructor, so two copies
-        // would free one handle; the language refuses the field before the leak
-        // pass sees it (`docs/tutorial/04-structs.md`). The supported spelling
-        // is an `int` handle.
+    fn a_struct_field_holds_an_owned_pointer() {
+        // Admitted since 2026-12-08 under the slice-field discipline: the
+        // struct is `Copy`, the field load copies the pointer out, and the
+        // one free happens through that binding. The verifier withholds
+        // bare-pointer facts from bodies that touch pointer fields (see
+        // `pass::params`), so the aliasing a copy mints cannot be
+        // optimized as if unique.
         let source = "struct Holder { p: *mut int } \
-                      fn main() { let buf = alloc(16); let h = Holder { p: buf }; }";
+                      fn main() { let buf = alloc(16); let h = Holder { p: buf }; const q = h.p; q.free(); }";
         let report = verify_source(source);
-        assert_eq!(codes(&report), vec!["<uncoded>"]);
         assert!(
-            report.diagnostics[0]
-                .message
-                .contains("a struct field cannot hold `*mut int`"),
-            "{}",
-            report.diagnostics[0].message
+            report.diagnostics.is_empty(),
+            "{:?}",
+            report.diagnostics
         );
     }
 

@@ -2914,8 +2914,14 @@ impl<'src> Checker<'src> {
                 // so the handle may be aliased by copies and must be
                 // freed/awaited exactly once through a bound copy
                 // (`const h = self.handle; h.free()`), as `Vec::free` does
-                // for its slice. Other handles (pointers) stay refused.
-                if !handle_field_admitted(&ty.kind) {
+                // for its slice. Pointer fields ride the same discipline;
+                // the verifier withholds bare-pointer facts (`noalias`,
+                // `readonly`) from any function that touches a pointer
+                // field, so the copies a field load mints cannot be
+                // optimized as if unique.
+                if !(handle_field_admitted(&ty.kind)
+                    || matches!(ty.kind, TypeKind::Ptr(_) | TypeKind::CPtr(_)))
+                {
                     self.forbid_handle_field(&ty, field.span, "a struct field");
                 }
                 field_tys.push((field.name.clone(), ty));
@@ -4199,7 +4205,9 @@ impl<'src> Checker<'src> {
                         if matches!(ty.kind, TypeKind::Func(_, _)) {
                             self.error(f.span, "a struct field cannot have a function type yet");
                         }
-                        if !handle_field_admitted(&ty.kind) {
+                        if !(handle_field_admitted(&ty.kind)
+                            || matches!(ty.kind, TypeKind::Ptr(_) | TypeKind::CPtr(_)))
+                        {
                             self.forbid_handle_field(&ty, f.span, "a struct field");
                         }
                         (f.name.clone(), ty)

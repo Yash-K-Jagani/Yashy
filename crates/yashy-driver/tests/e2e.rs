@@ -615,6 +615,12 @@ fn a_task_in_a_struct_field_awaits_through_a_bound_copy() {
 }
 
 #[test]
+fn a_pointer_field_alias_reads_the_store_through_it() {
+    let output = build_and_run("ptr_field");
+    assert_eq!(stdout_of(&output), "42\n");
+}
+
+#[test]
 fn awaiting_a_locally_bound_task_at_top_level() {
     let output = build_and_run("await_local");
     assert_eq!(stdout_of(&output), "41\n");

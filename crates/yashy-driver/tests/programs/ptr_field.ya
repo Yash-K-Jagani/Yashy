@@ -1,0 +1,25 @@
+// A `*mut int` held in a struct field, aliased through a bound copy of
+// the field. The store through `b.ptr` must be visible through `p`
+// (both name the one allocation): the verifier withholds `noalias`/
+// `readonly` from `p` because the body touches a pointer field, so the
+// optimizer cannot cache the read across the store.
+
+import alloc;
+
+pub struct Box {
+    ptr: *mut int,
+}
+
+fn bump(Box b, *mut int p) -> int {
+    b.ptr[0] = b.ptr[0] + 1;
+    let v = p[0];
+    p.free();
+    return v;
+}
+
+fn main() {
+    let cell = alloc_one(41);
+    let b = Box { ptr: cell };
+    const alias = b.ptr;
+    print(bump(b, alias));
+}

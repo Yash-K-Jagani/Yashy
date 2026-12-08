@@ -92,10 +92,6 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
     );
     assert!(result.is_ok(), "{:?}", result.err());
     assert_error(
-        "struct Guard { handle: *mut int }\nfn main() { }\n",
-        "cannot hold",
-    );
-    assert_error(
         "enum E { A(*mut int) }\nfn main() { let e = E.A(alloc(1)); }\n",
         "cannot hold",
     );
@@ -155,6 +151,18 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
     assert_error(
         "fn main() { let pair = (alloc(1), 41); }\n",
         "cannot hold",
+    );
+    // A pointer struct field is admitted (the verifier withholds
+    // bare-pointer facts from bodies that touch pointer fields); pointer
+    // slice elements stay refused.
+    let (result, _, _) = check_source(
+        "struct Box { ptr: *mut int }\n\
+         fn main() { let b = Box { ptr: alloc(1) }; const alias = b.ptr; alias.free(); }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_error(
+        "fn main() { let xs = []*mut int {}; xs.push(alloc(1)); }\n",
+        "not supported yet",
     );
     // `Option`/`Result` wrappers of admitted handles are admitted too;
     // wrappers of pointers are not.

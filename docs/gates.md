@@ -1413,7 +1413,11 @@ dropped:
   is `Copy`; free exactly once through a bound copy —
   `crates/yashy-driver/tests/programs/mutex_field.ya` and
   `channel_field.ya`), which is the shape
-  a future `Locked[T]` guard needs. `Mutex`/`Channel` slice elements
+  a future `Locked[T]` guard needs. `*mut T`/`*T` struct fields followed
+  the same day, with the verifier withholding `noalias`/`readonly` facts
+  from any function that touches a pointer field (a field load may alias
+  a bare pointer parameter); pointer positions in enums, tuples, slices
+  and fixed arrays stay refused. `Mutex`/`Channel` slice elements
   followed the same day (literal/push/index/insert/remove admitted;
   `set`/`clear` refused because they would drop a handle unfreed),
   `Mutex`/`Channel` enum payloads after that, `Mutex`/`Channel` tuple

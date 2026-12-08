@@ -20,10 +20,13 @@
 //!   allocator returns memory aligned to the element it was asked for, so this
 //!   is the alignment the pointer itself carries. A declared pointee has no
 //!   layout here (`NoDecls`) and therefore no `align`, which is conservative.
-//! * `noalias` when the parameter never escapes the body. A pointer parameter
-//!   arrives as the unique live owner of its allocation (linear values cannot
-//!   be copied), and if the body never returns it, stores it, or hands it to a
-//!   call, no second reference can name the same memory during the call.
+//! * `noalias` when the parameter never escapes the body and the body
+//!   never touches a pointer-typed struct field (such a field may name
+//!   the same allocation as the parameter, copied in alongside it). A
+//!   pointer parameter arrives as the unique live owner of its allocation
+//!   (linear values cannot be copied), and if the body never returns it,
+//!   stores it, or hands it to a call, no second reference can name the
+//!   same memory during the call.
 //! * `readonly` when the body neither writes through the parameter nor lets it
 //!   escape. Escape always defeats `readonly`: a callee may write through the
 //!   pointer, and this pass does not look across functions. `.free()` is a
@@ -72,9 +75,9 @@ fn analyse<'f>(function: &'f HirFn, facts: &mut ProofFacts) {
         .enumerate()
         .map(|(index, param)| match &param.ty.kind {
             TypeKind::Ptr(pointee) => ParamAttrs {
-                noalias: !scan.escapes[index],
+                noalias: !scan.escapes[index] && !scan.saw_ptr_field,
                 nonnull: true,
-                readonly: !scan.writes[index] && !scan.escapes[index],
+                readonly: !scan.writes[index] && !scan.escapes[index] && !scan.saw_ptr_field,
                 align: layout(&pointee.kind, &NoDecls)
                     .and_then(|layout| u32::try_from(layout.align).ok())
                     .filter(|align| *align > 1),
@@ -116,6 +119,11 @@ struct Scan<'f> {
     params: &'f [yashy_hir::hir::HirParam],
     writes: Vec<bool>,
     escapes: Vec<bool>,
+    /// The body loaded or stored through a struct field of pointer type.
+    /// Such a field may name the same allocation as a bare pointer
+    /// parameter (both were copied in), so no uniqueness fact about any
+    /// pointer parameter survives it.
+    saw_ptr_field: bool,
     /// Lambdas found while walking, to be analysed as functions of their own.
     lambdas: Vec<&'f HirFn>,
 }
@@ -126,6 +134,7 @@ impl<'f> Scan<'f> {
             params,
             writes: vec![false; params.len()],
             escapes: vec![false; params.len()],
+            saw_ptr_field: false,
             lambdas: Vec::new(),
         }
     }
@@ -327,6 +336,12 @@ impl<'f> Scan<'f> {
             }
             // A read through the pointer, not a use of its value.
             HirExpr::FieldAccess { base, .. } => {
+                if matches!(
+                    yashy_hir::hir::expr_ty(expr).kind,
+                    TypeKind::Ptr(_) | TypeKind::CPtr(_)
+                ) {
+                    self.saw_ptr_field = true;
+                }
                 if self.bare_param(base).is_none() {
                     self.expr(base);
                 }
@@ -465,6 +480,25 @@ fn main() { }
         assert!(!attrs.noalias);
         assert!(attrs.nonnull);
         assert!(!attrs.readonly);
+    }
+
+    #[test]
+    fn touching_a_pointer_field_suppresses_bare_pointer_facts() {
+        // `b.ptr` and `p` may name the same allocation (both copies were
+        // handed in), so neither uniqueness fact survives a field touch.
+        let source = "\
+struct Box { ptr: *mut int }
+fn bump(Box b, *mut int p) -> int {
+    b.ptr[0] = b.ptr[0] + 1;
+    return p[0];
+}
+fn main() { }
+";
+        let facts = params_of(source, "bump").expect("bump has facts");
+        let attrs = facts.get(1).expect("the pointer parameter has facts");
+        assert!(!attrs.noalias);
+        assert!(!attrs.readonly);
+        assert!(attrs.nonnull);
     }
 
     #[test]
