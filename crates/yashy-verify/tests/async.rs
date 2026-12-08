@@ -166,3 +166,72 @@ fn main() { print(0); }
     }
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
 }
+
+#[test]
+fn locking_two_mutexes_in_opposite_orders_is_rejected() {
+    let source = "\
+fn main() {
+    let a = mutex_new();
+    let b = mutex_new();
+    a.lock();
+    b.lock();
+    b.unlock();
+    a.unlock();
+    b.lock();
+    a.lock();
+    a.unlock();
+    b.unlock();
+}
+";
+    let report = verify_source(source);
+    for d in &report.diagnostics {
+        eprintln!("DIAG: code={:?} msg={}", d.code, d.message);
+    }
+    assert_eq!(codes(&report), vec!["E1704"], "{:?}", report.diagnostics);
+}
+
+#[test]
+fn locking_two_mutexes_in_one_order_is_legal() {
+    let source = "\
+fn main() {
+    let a = mutex_new();
+    let b = mutex_new();
+    a.lock();
+    b.lock();
+    b.unlock();
+    a.unlock();
+    a.lock();
+    b.lock();
+    b.unlock();
+    a.unlock();
+}
+";
+    let report = verify_source(source);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn opposite_orders_in_exclusive_branches_are_legal() {
+    // The two orders live on paths that cannot both run in one execution,
+    // so neither branch is checked against the other's edges.
+    let source = "\
+fn main() {
+    let a = mutex_new();
+    let b = mutex_new();
+    let flag = true;
+    if flag {
+        a.lock();
+        b.lock();
+        b.unlock();
+        a.unlock();
+    } else {
+        b.lock();
+        a.lock();
+        a.unlock();
+        b.unlock();
+    }
+}
+";
+    let report = verify_source(source);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}

@@ -990,8 +990,10 @@ claimed green here.
   selects every test. Unit tests pin both the transitive selection and its
   negative case. Selection runs only when `--affected` is passed, so an ordinary
   CI run is already an all-tests run and needs no separate `--all` default.
-- **Phase 8 rows still open** — Argon2id, STARTTLS, Redis store, two-OS load,
-  full WebAuthn attestation and OTLP transport remain dated rows above.
+- **Phase 8 rows still open** — none of the rows this line once named remain
+  open: Argon2id closed 2026-12-06, STARTTLS 2026-12-07, the Redis store and
+  its two-OS load rows closed 2026-12-06/07, full WebAuthn attestation and
+  OTLP transport closed 2026-12-06 (each recorded above with its date).
 
 ## Phase 10 — carried forward (2026-11-26)
 
@@ -1075,9 +1077,12 @@ claimed green here.
 
 - **Lock guard typestate and lock-order diagnostics** — owner: compiler/core.
   `RwLock`, `Condvar`, `Barrier` and `Once` are implemented with generation-based
-  waits and tested under threads. `Locked[T]`, static lock-order checking and
-  the `Condvar` predicate lint remain; closes when those are diagnostics rather
-  than documentation.
+  waits and tested under threads. Static lock-order checking landed
+  2026-12-08 as `E1704`: the hold walker records each nesting edge in
+  statement order (per function, branches kept separate until they join) and
+  reports a reversed nesting. `Locked[T]` as a language-level guard type and
+  the `Condvar` predicate lint remain; closes when those are diagnostics
+  rather than documentation.
 
 - **Atomic verifier effect and generic `AtomicPtr[T]`** — owner: compiler/core.
   `AtomicI64`, `AtomicU64`, `AtomicBool` and an opaque `AtomicPtr` handle now

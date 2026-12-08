@@ -39,9 +39,10 @@ fn check_async_rules(program: &HirProgram, out: &mut Vec<Diagnostic>) {
     for item in &program.items {
         if let HirItem::Fn(function) = item {
             check_escape_fn(function, out);
-            if function.is_async {
-                check_hold_fn(function, out);
-            }
+            // The hold walk also records lock-order edges (E1704), which
+            // apply in synchronous functions too; its E1702 half only fires
+            // at `await` nodes, which the checker keeps out of sync fns.
+            check_hold_fn(function, out);
         }
     }
 }
@@ -587,12 +588,17 @@ fn is_task_ty(expr: &HirExpr) -> bool {
 /// `E1702`: a resource held across an `await`. Tracks, in statement order,
 /// mutexes in `Locked` state and linear (allocated) resources, and fires when
 /// a statement suspends while one is held and no `defer` in scope releases it.
+///
+/// The same walk records lock nesting as ordering edges and fires `E1704`
+/// when a later nesting reverses an earlier one in the same function.
 fn check_hold_fn(function: &HirFn, out: &mut Vec<Diagnostic>) {
     let mut held: Vec<(String, &'static str, bool)> = Vec::new();
     let mut walker = HoldWalker {
         out,
         file: function.file,
         held: &mut held,
+        edges: Vec::new(),
+        reported: Vec::new(),
     };
     walker.block(&function.body);
 }
@@ -601,6 +607,12 @@ struct HoldWalker<'a> {
     out: &'a mut Vec<Diagnostic>,
     file: FileId,
     held: &'a mut Vec<(String, &'static str, bool)>,
+    /// Lock-ordering edges `(outer, inner)` recorded so far in this
+    /// function, in statement order.
+    edges: Vec<(String, String)>,
+    /// Unordered lock pairs already reported, so one inversion is one
+    /// diagnostic even if the reversed nesting is spelled twice.
+    reported: Vec<(String, String)>,
 }
 
 impl HoldWalker<'_> {
@@ -658,11 +670,22 @@ impl HoldWalker<'_> {
                 }
                 self.expr(cond);
                 let saved = self.held.clone();
+                let saved_edges = self.edges.clone();
                 self.block(then_block);
                 let then_held = self.held.clone();
+                let then_edges = self.edges.clone();
                 *self.held = saved;
+                self.edges = saved_edges;
                 if let Some(else_block) = else_block {
                     self.block(else_block);
+                }
+                // Edges from exclusive branches union at the join (two
+                // threads may take different branches), but neither branch
+                // is checked against the other's edges.
+                for edge in then_edges {
+                    if !self.edges.contains(&edge) {
+                        self.edges.push(edge);
+                    }
                 }
                 // Conservative join: a held flag set on either branch stays.
                 for entry in then_held {
@@ -705,12 +728,21 @@ impl HoldWalker<'_> {
             }
             HirStmt::Switch { subject, arms, .. } => {
                 self.expr(subject);
+                let saved_edges = self.edges.clone();
+                let mut all_edges = saved_edges.clone();
                 for arm in arms {
+                    self.edges = saved_edges.clone();
                     if let Some(guard) = &arm.guard {
                         self.expr(guard);
                     }
                     self.expr(&arm.body);
+                    for edge in self.edges.clone() {
+                        if !all_edges.contains(&edge) {
+                            all_edges.push(edge);
+                        }
+                    }
                 }
+                self.edges = all_edges;
             }
             HirStmt::IfLet {
                 subject,
@@ -719,9 +751,16 @@ impl HoldWalker<'_> {
                 ..
             } => {
                 self.expr(subject);
+                let saved_edges = self.edges.clone();
                 self.block(then_block);
+                let then_edges = std::mem::replace(&mut self.edges, saved_edges);
                 if let Some(else_block) = else_block {
                     self.block(else_block);
+                }
+                for edge in then_edges {
+                    if !self.edges.contains(&edge) {
+                        self.edges.push(edge);
+                    }
                 }
             }
             HirStmt::Expr(expr, ..) => self.expr(expr),
@@ -751,6 +790,50 @@ impl HoldWalker<'_> {
         }
     }
 
+    /// Record the nesting `held -> name` for a lock of `name` taken while
+    /// `held` locks are held, and fire `E1704` when the reverse nesting was
+    /// already recorded. Entries flagged deferred are releases scheduled at
+    /// block exit; they are still physically held, but the hold walker's
+    /// flag conflates them with never-locked mutexes, so only certainly-held
+    /// locks (flag clear) form edges.
+    fn note_lock_order(&mut self, name: &str, span: yashy_common::Span) {
+        let held_names: Vec<String> = self
+            .held
+            .iter()
+            .filter(|(_, kind, deferred)| *kind == "mutex" && !*deferred)
+            .map(|(held, _, _)| held.clone())
+            .collect();
+        for held in held_names {
+            if held == name {
+                continue;
+            }
+            let pair = if held.as_str() < name {
+                (held.clone(), name.to_string())
+            } else {
+                (name.to_string(), held.clone())
+            };
+            if self.edges.contains(&(name.to_string(), held.clone()))
+                && !self.reported.contains(&pair)
+            {
+                self.reported.push(pair);
+                self.out.push(
+                    Diagnostic::new(
+                        Severity::Error,
+                        self.file,
+                        span,
+                        format!(
+                            "lock-order inversion: `{name}` is locked while holding `{held}`, but `{held}` was locked while holding `{name}`"
+                        ),
+                    )
+                    .with_code(codes::LOCK_ORDER_INVERSION),
+                );
+            }
+            if !self.edges.contains(&(held.clone(), name.to_string())) {
+                self.edges.push((held, name.to_string()));
+            }
+        }
+    }
+
     fn note_init(&mut self, name: &str, init: &HirExpr) {
         let HirExpr::Call { callee, .. } = init else {
             return;
@@ -770,10 +853,13 @@ impl HoldWalker<'_> {
 
     fn expr(&mut self, expr: &HirExpr) {
         match expr {
-            HirExpr::Call { callee, args, .. } => {
+            HirExpr::Call {
+                callee, args, span, ..
+            } => {
                 match callee.last().map(|s| s.as_str()).unwrap_or("") {
                     "mutex_lock" | "lock" => {
                         if let Some(name) = first_arg_name(args) {
+                            self.note_lock_order(&name, *span);
                             if let Some(entry) =
                                 self.held.iter_mut().find(|(held, ..)| held == &name)
                             {

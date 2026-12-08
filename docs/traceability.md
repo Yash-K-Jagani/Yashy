@@ -81,6 +81,14 @@ Tests:
 
 - `crates/yashy-sema/tests/async_effect.rs`
 
+## `ASYNC-5`
+
+Codes: `E1704`
+
+Tests:
+
+- `crates/yashy-verify/tests/async.rs`
+
 ## `CALL-1`
 
 Codes: `E0700`

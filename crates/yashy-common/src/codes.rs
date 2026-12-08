@@ -178,6 +178,9 @@ pub const TASK_ESCAPE: &str = "E1701";
 pub const HOLD_ACROSS_AWAIT: &str = "E1702";
 /// An `async` method appears in a trait: traits have no async methods.
 pub const ASYNC_TRAIT: &str = "E1703";
+/// Two mutexes are locked in opposite orders in one function: a lock-order
+/// inversion waits at once for each of two threads.
+pub const LOCK_ORDER_INVERSION: &str = "E1704";
 /// An `import` is never used.
 pub const UNUSED_IMPORT: &str = "E2001";
 /// `impl Trait for Type` names a trait that is not declared.
@@ -612,6 +615,12 @@ pub const CODES: &[Code] = &[
         title: "async method in a trait",
         summary: "A trait method may not be `async`; declare a synchronous method instead.",
         page: include_str!("../../../docs/errors/E1703.md"),
+    },
+    Code {
+        id: LOCK_ORDER_INVERSION,
+        title: "lock-order inversion",
+        summary: "Two mutexes are locked in opposite orders in one function, so two threads can each hold one and wait for the other forever.",
+        page: include_str!("../../../docs/errors/E1704.md"),
     },
     Code {
         id: MANIFEST_SYNTAX,
@@ -1107,6 +1116,7 @@ pub fn rule_for(id: &str) -> &'static str {
         TASK_ESCAPE => "ASYNC-2",
         HOLD_ACROSS_AWAIT => "ASYNC-3",
         ASYNC_TRAIT => "ASYNC-4",
+        LOCK_ORDER_INVERSION => "ASYNC-5",
         MANIFEST_SYNTAX => "PKG-1",
         DEPENDENCY_CYCLE => "PKG-2",
         LOCKFILE_MISMATCH => "PKG-3",

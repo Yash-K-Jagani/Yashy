@@ -83,6 +83,7 @@ the declaration or import involved when that is not obvious.
 | [E1701](errors/E1701.md) | task handle escapes its scope |
 | [E1702](errors/E1702.md) | resource held across an await |
 | [E1703](errors/E1703.md) | async method in a trait |
+| [E1704](errors/E1704.md) | lock-order inversion |
 | [E1800](errors/E1800.md) | manifest syntax |
 | [E1801](errors/E1801.md) | dependency cycle |
 | [E1802](errors/E1802.md) | lockfile mismatch |
