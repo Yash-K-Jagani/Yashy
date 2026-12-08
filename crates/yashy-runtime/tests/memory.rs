@@ -261,3 +261,48 @@ fn a_safe_allocation_reads_as_zeroes() {
         }
     }
 }
+
+#[test]
+fn pooled_blocks_rezero_and_realloc_crosses_size_classes() {
+    // Size-class bins: a freed pooled block serves the next request of its
+    // class (re-zeroed), and realloc walks pooled -> pooled -> direct
+    // without losing the live bytes.
+    unsafe {
+        let first = yashy_runtime::yashy_alloc(64, 8);
+        assert!(!first.is_null());
+        std::ptr::write_bytes(first as *mut u8, 0x5A, 64);
+        yashy_runtime::yashy_free(first);
+
+        let second = yashy_runtime::yashy_alloc(64, 8);
+        assert!(!second.is_null());
+        let zeroes = std::slice::from_raw_parts(second as *const u8, 64);
+        assert!(
+            zeroes.iter().all(|byte| *byte == 0),
+            "a reused pooled block must be re-zeroed"
+        );
+        assert!(touch_pattern(second, 64, 0x11));
+
+        let grown = yashy_runtime::yashy_realloc(second, 64, 4096, 8);
+        assert!(!grown.is_null(), "pooled-to-pooled realloc must succeed");
+        let head = std::slice::from_raw_parts(grown as *const u8, 64);
+        assert!(
+            head.iter()
+                .enumerate()
+                .all(|(index, byte)| *byte == 0x11u8.wrapping_add(index as u8)),
+            "realloc across classes must carry the live bytes"
+        );
+        assert!(touch_pattern(grown, 4096, 0x22));
+
+        let huge = yashy_runtime::yashy_realloc(grown, 4096, 1024 * 1024, 8);
+        assert!(!huge.is_null(), "pooled-to-direct realloc must succeed");
+        let huge_bytes = std::slice::from_raw_parts(huge as *const u8, 4096);
+        assert!(
+            huge_bytes
+                .iter()
+                .enumerate()
+                .all(|(index, byte)| *byte == 0x22u8.wrapping_add(index as u8)),
+            "realloc into the direct path must carry the live bytes"
+        );
+        yashy_runtime::yashy_free(huge);
+    }
+}

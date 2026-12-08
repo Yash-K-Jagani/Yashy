@@ -9298,16 +9298,21 @@ fn alloc_report(input: PathBuf, no_verify: bool) -> ExitCode {
         unsafe_: bool,
     }
 
-    /// A display bucket, not a claim about the allocator's own size classes.
+    /// The allocator's own size classes (`yashy_runtime.h`): a request is
+    /// served by the smallest class covering it, up to 64 KiB pooled;
+    /// anything larger is direct-malloc.
     fn size_class(bytes: i64) -> String {
-        if bytes > 4096 {
-            return "large".to_string();
+        const CLASSES: [i64; 24] = [
+            16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096,
+            6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536,
+        ];
+        let wanted = if bytes < 1 { 1 } else { bytes };
+        for class in CLASSES {
+            if wanted <= class {
+                return class.to_string();
+            }
         }
-        let mut class = 8i64;
-        while class < bytes {
-            class *= 2;
-        }
-        class.to_string()
+        "large".to_string()
     }
 
     fn record_site<'a>(

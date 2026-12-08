@@ -1267,9 +1267,11 @@ claimed green here.
   trait, size classes and the stack-promoted view ship; the 1M-key map row and
   the two-OS startup gate have the dated rows above. Still owed and named, not
   dropped: a used niche (Task 1 Step 2, the backend has no ABI-safe niche
-  encoding), real runtime size classes (the report's `size_class` is a display
-  bucket and there is no sized free), and the three feature rows' 1.3x budget
-  (recorded below with a remedy each). What shipped is recorded in the plan's
+  encoding). Landed since: real runtime size classes (2026-12-08 — pooled
+  bins to 64 KiB behind a sized free, and the report's `size_class` now
+  mirrors the allocator's own table), and the three feature rows' budget
+  (all closed 2026-12-07/08 inside their gates on both OSes; see the
+  feature-row table). What shipped is recorded in the plan's
   closing notes and the dated rows; no owed item is silently dropped.
 
 ### Phase 11B — Code generation
@@ -1366,11 +1368,11 @@ Every checkbox in the active plans now has a closing note naming its condition.
 The following groups remain unimplemented and are tracked in those plans, not
 dropped:
 
-- Phase 11A: real runtime size classes (the report's `size_class` is a display
-  bucket, not the allocator's own) and a used niche (no ABI-safe encoding), plus
-  the three feature rows' 1.3x budget (`map_array` is 1.27x on Linux but
-  `debug_format` is 1.22x/1.46x and `map_scan` 1.96x/2.11x; the ratios are
-  recorded so the gap is visible, not re-argued). Everything else closed: every
+- Phase 11A: a used niche (no ABI-safe encoding) remains. Real runtime size
+  classes landed 2026-12-08 (pooled bins to 64 KiB behind a sized free; the
+  report's `size_class` mirrors the allocator's table), and the three
+  feature rows closed 2026-12-07/08 inside their gates on both OSes
+  (recorded in the feature-row table). Everything else closed: every
   fresh-string constructor has an `*_into` twin so a short result allocates
   nothing (2026-12-01); closure captures use by-value environment payloads and
   the checker refuses a string map value; recursion-depth accounting ships as

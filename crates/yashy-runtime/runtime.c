@@ -502,10 +502,12 @@ static void yashy_leak_arm(void) {
 
 /* ---- Heap allocation -------------------------------------------------
  *
- * `yashy_alloc` over-allocates by one pointer plus up to `align - 1` bytes so
+ * `yashy_alloc` over-allocates by two pointers plus up to `align - 1` bytes so
  * it can hand back a correctly aligned address on any platform, and it stashes
- * the address `malloc` returned immediately in front of the aligned block.
- * `yashy_free` walks back to that stash. The alternative -- `aligned_alloc` on
+ * the address `malloc` returned plus a size-class tag immediately in front of
+ * the aligned block. `yashy_free` walks back to that stash and routes by tag:
+ * pooled blocks return to their size-class bin, direct blocks to the OS. The
+ * alternative -- `aligned_alloc` on
  * POSIX and `_aligned_malloc`/`_aligned_free` on Windows -- would make the two
  * functions a matched pair that cannot be told apart from `malloc`/`free`, and
  * a program that mixed them would corrupt the heap instead of leaking. One
@@ -555,14 +557,116 @@ void *yashy_alloc_bytes(long long size) {
     return yashy_alloc_small(size, 1);
 }
 
+/* ---- Size-class bins ---------------------------------------------------
+ *
+ * Requests up to 64 KiB at 16-byte alignment are served from per-class free
+ * lists instead of malloc on every call: a freed block goes back to its
+ * class bin (up to a per-class depth cap) and the next allocation of that
+ * class reuses it. Larger blocks and wider alignments keep the direct
+ * malloc path. Every block, pooled or direct, carries a two-word header
+ * immediately before the user pointer: the raw block pointer at [-2] and a
+ * class tag at [-1] (class index + 1, or 0 for direct), which is what makes
+ * the free sized: `yashy_free` routes by tag without being told the size.
+ *
+ * The bins are process-global behind one spinlock. Critical sections are a
+ * pointer pop/push, and the live-block counter still counts only blocks
+ * handed to the program, so bin-held blocks are invisible to the leak
+ * report and the sandbox cap exactly as freed-to-OS blocks were. */
+
+#define YASHY_POOL_BIN_CAP 128
+
+static void *yashy_pool_heads[YASHY_POOL_CLASS_COUNT];
+static int yashy_pool_depths[YASHY_POOL_CLASS_COUNT];
+
+#if defined(_MSC_VER)
+static volatile long yashy_pool_lock = 0;
+
+static void yashy_pool_lock_acquire(void) {
+    while (_InterlockedExchange(&yashy_pool_lock, 1) != 0) {
+    }
+}
+
+static void yashy_pool_lock_release(void) {
+    _InterlockedExchange(&yashy_pool_lock, 0);
+}
+#else
+static volatile int yashy_pool_lock = 0;
+
+static void yashy_pool_lock_acquire(void) {
+    while (__sync_lock_test_and_set(&yashy_pool_lock, 1)) {
+    }
+}
+
+static void yashy_pool_lock_release(void) {
+    __sync_lock_release(&yashy_pool_lock);
+}
+#endif
+
+void *yashy_pool_alloc(int cls, size_t wanted, int zero) {
+    unsigned char *user = NULL;
+
+    yashy_pool_lock_acquire();
+    if (yashy_pool_heads[cls] != NULL) {
+        user = (unsigned char *)yashy_pool_heads[cls];
+        yashy_pool_heads[cls] = *(void **)user;
+        yashy_pool_depths[cls]--;
+    }
+    yashy_pool_lock_release();
+    if (user == NULL) {
+        size_t total = yashy_pool_class_sizes[cls] + 2 * sizeof(void *);
+        unsigned char *raw = (unsigned char *)yashy_os_malloc(total);
+        if (raw == NULL) {
+            return NULL;
+        }
+        user = raw + 2 * sizeof(void *);
+    }
+    /* The user pointer always sits 16 bytes into its block, pooled or
+     * fresh, so the raw pointer is recomputed rather than trusted. */
+    ((void **)user)[-2] = (void *)(user - 2 * sizeof(void *));
+    ((uintptr_t *)user)[-1] = (uintptr_t)(cls + 1);
+    if (zero) {
+        memset(user, 0, wanted);
+    }
+    yashy_alloc_note(1);
+    yashy_trace_record(zero ? YASHY_TRACE_ALLOC : YASHY_TRACE_ALLOC_UNINIT,
+                       (long long)wanted, YASHY_TRACE_CALLER(),
+                       (unsigned long long)(uintptr_t)user);
+    return (void *)user;
+}
+
+/* Route a pooled block back to its bin, or to the OS once the bin is full. */
+static void yashy_pool_free(void *user, int cls) {
+    int keep = 0;
+
+    yashy_pool_lock_acquire();
+    if (yashy_pool_depths[cls] < YASHY_POOL_BIN_CAP) {
+        *(void **)user = yashy_pool_heads[cls];
+        yashy_pool_heads[cls] = user;
+        yashy_pool_depths[cls]++;
+        keep = 1;
+    }
+    yashy_pool_lock_release();
+    if (!keep) {
+        yashy_os_free(((void **)user)[-2]);
+    }
+}
+
 void yashy_free(void *ptr) {
+    uintptr_t tag;
+
     if (ptr == NULL) {
         return;
     }
     yashy_trace_record(YASHY_TRACE_FREE, 0,
                        YASHY_TRACE_CALLER(),
                        (unsigned long long)(size_t)ptr);
-    yashy_os_free(((void **)ptr)[-1]);    yashy_count_add(&yashy_live_allocations, -1);
+    tag = ((uintptr_t *)ptr)[-1];
+    if (tag != 0) {
+        yashy_pool_free(ptr, (int)tag - 1);
+    } else {
+        yashy_os_free(((void **)ptr)[-2]);
+    }
+    yashy_count_add(&yashy_live_allocations, -1);
 }
 
 /* Resizes a block from `yashy_alloc`, in place when the allocator can.
@@ -578,36 +682,64 @@ void yashy_free(void *ptr) {
  * Returns NULL and leaves the old block untouched when the allocation fails.
  */
 void *yashy_realloc(void *ptr, long long used, long long size, long long align) {
+    size_t alignment;
+    size_t wanted;
+    size_t carried;
+    uintptr_t tag;
+    size_t total;
+    unsigned char *raw;
+    size_t offset;
+    unsigned char *moved;
+    uintptr_t base;
+    uintptr_t aligned;
+    unsigned char *data;
+
     if (ptr == NULL) {
         return yashy_alloc(size, align);
     }
-    size_t alignment = yashy_normalise_align(align);
-    size_t wanted = size > 0 ? (size_t)size : 1;
-    size_t total = wanted + alignment + sizeof(void *);
-    if (total < wanted) {
-        return NULL;
-    }
-    unsigned char *raw = (unsigned char *)((void **)ptr)[-1];
-    /* The data's offset from the raw pointer, read before `realloc`: the old
-     * block may be freed by the call, so its address must not be used after. */
-    size_t offset = (size_t)((unsigned char *)ptr - raw);
-    unsigned char *moved = (unsigned char *)yashy_os_realloc(raw, total);
-    if (moved == NULL) {
-        return NULL;
-    }
-    uintptr_t base = (uintptr_t)moved + sizeof(void *);
-    uintptr_t aligned = (base + (alignment - 1)) & ~(uintptr_t)(alignment - 1);
-    /* `realloc` preserves the block's bytes at their old offsets, so the data
-     * is still at its old offset from the raw pointer. */
-    unsigned char *data = moved + offset;
-    size_t carried = used > 0 ? (size_t)used : 0;
+    alignment = yashy_normalise_align(align);
+    wanted = size > 0 ? (size_t)size : 1;
+    carried = used > 0 ? (size_t)used : 0;
     if (carried > wanted) {
         carried = wanted;
     }
+    tag = ((uintptr_t *)ptr)[-1];
+    if (tag != 0) {
+        /* A pooled block is a fixed size class; resizing it is an
+         * allocation, a copy of the live bytes, and a free back to its
+         * bin. The live count goes up and down with the pair, so a grow
+         * that fails leaves the old block untouched, as direct realloc
+         * promises. */
+        void *next = yashy_alloc(size, align);
+        if (next == NULL) {
+            return NULL;
+        }
+        memcpy(next, ptr, carried);
+        yashy_free(ptr);
+        return next;
+    }
+    total = wanted + alignment + 2 * sizeof(void *);
+    if (total < wanted) {
+        return NULL;
+    }
+    raw = (unsigned char *)((void **)ptr)[-2];
+    /* The data's offset from the raw pointer, read before `realloc`: the old
+     * block may be freed by the call, so its address must not be used after. */
+    offset = (size_t)((unsigned char *)ptr - raw);
+    moved = (unsigned char *)yashy_os_realloc(raw, total);
+    if (moved == NULL) {
+        return NULL;
+    }
+    base = (uintptr_t)moved + 2 * sizeof(void *);
+    aligned = (base + (alignment - 1)) & ~(uintptr_t)(alignment - 1);
+    /* `realloc` preserves the block's bytes at their old offsets, so the data
+     * is still at its old offset from the raw pointer. */
+    data = moved + offset;
     if (data != (unsigned char *)aligned) {
         memmove((void *)aligned, data, carried);
     }
-    ((void **)aligned)[-1] = moved;
+    ((void **)aligned)[-2] = moved;
+    ((uintptr_t *)aligned)[-1] = 0;
     /* A grow is a free plus an allocation, not an invisible extension. Without
      * these events the report would miss every slice growth after the first
      * reserve and count a live block as absent. */

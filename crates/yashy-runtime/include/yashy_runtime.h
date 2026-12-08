@@ -163,11 +163,39 @@ void yashy_alloc_note(long long delta);
  * one byte for a non-positive request, exactly as the public contract says. The
  * overflow guard is here because the total is what can wrap, and the counter is
  * updated only after `malloc` succeeded, so a failed call counts nothing. */
+/* Size classes for the pooled allocator (runtime.c): a request is served by
+ * the smallest class whose usable size covers it, up to 64 KiB; anything
+ * larger, or aligned past 16 bytes, keeps the direct-malloc path. This table
+ * is the single definition both sides share — the driver report mirrors it. */
+static const size_t yashy_pool_class_sizes[] = {
+    16,    32,    48,    64,    96,    128,   192,   256,
+    384,   512,   768,   1024,  1536,  2048,  3072,  4096,
+    6144,  8192,  12288, 16384, 24576, 32768, 49152, 65536
+};
+#define YASHY_POOL_CLASS_COUNT \
+    (sizeof(yashy_pool_class_sizes) / sizeof(yashy_pool_class_sizes[0]))
+
+static YASHY_ALWAYS_INLINE int yashy_pool_classify(size_t wanted) {
+    size_t i;
+    for (i = 0; i < YASHY_POOL_CLASS_COUNT; i++) {
+        if (wanted <= yashy_pool_class_sizes[i]) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+/* Pooled allocation and its bookkeeping live in runtime.c, where the bins
+ * are. The returned block carries a two-word header (raw block pointer,
+ * class tag) immediately before the user pointer; `yashy_free` reads the
+ * tag to route the block back to its bin or to the OS. */
+void *yashy_pool_alloc(int cls, size_t wanted, int zero);
+
 static YASHY_ALWAYS_INLINE void *yashy_alloc_with(long long size,
                                                   size_t alignment,
                                                   int zero) {
     size_t wanted = size > 0 ? (size_t)size : 1;
-    size_t total = wanted + alignment + sizeof(void *);
+    size_t total = wanted + alignment + 2 * sizeof(void *);
     unsigned char *raw;
     uintptr_t base;
     uintptr_t aligned;
@@ -188,13 +216,23 @@ static YASHY_ALWAYS_INLINE void *yashy_alloc_with(long long size,
             }
         }
     }
+    /* Pooled path: 16-byte alignment is all a bin block promises (malloc
+     * blocks are 16-aligned on the supported targets and the user pointer
+     * sits 16 bytes into the block), so wider alignments stay direct. */
+    if (alignment <= 16) {
+        int cls = yashy_pool_classify(wanted);
+        if (cls >= 0) {
+            return yashy_pool_alloc(cls, wanted, zero);
+        }
+    }
     raw = (unsigned char *)malloc(total);
     if (raw == NULL) {
         return NULL;
     }
-    base = (uintptr_t)raw + sizeof(void *);
+    base = (uintptr_t)raw + 2 * sizeof(void *);
     aligned = (base + (alignment - 1)) & ~(uintptr_t)(alignment - 1);
-    ((void **)aligned)[-1] = raw;
+    ((void **)aligned)[-2] = raw;
+    ((uintptr_t *)aligned)[-1] = 0;
     /* Safe `alloc` is zeroed from Phase 4 on: uninitialised bytes would make
      * the same program print different numbers on different machines, which
      * breaks the determinism contract. `alloc_uninit` is the explicit unsafe
