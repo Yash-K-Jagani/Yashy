@@ -314,7 +314,7 @@ fn find_ld_lld() -> Option<PathBuf> {
     let dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
     for dir in &dirs {
         if dir.join("clang.exe").is_file() || dir.join("clang").is_file() {
-            for name in ["ld.lld.exe", "ld.lld", "lld-link.exe", "lld-link"] {
+            for name in ["ld.lld.exe", "ld.lld", "lld-link.exe", "lld-link", "ld64.lld.exe", "ld64.lld"] {
                 let candidate = dir.join(name);
                 if candidate.is_file() {
                     return Some(candidate);
@@ -323,7 +323,7 @@ fn find_ld_lld() -> Option<PathBuf> {
         }
     }
     for dir in &dirs {
-        for name in ["ld.lld.exe", "ld.lld", "lld-link.exe", "lld-link"] {
+        for name in ["ld.lld.exe", "ld.lld", "lld-link.exe", "lld-link", "ld64.lld.exe", "ld64.lld"] {
             let candidate = dir.join(name);
             if candidate.is_file() {
                 return Some(candidate);
@@ -334,10 +334,11 @@ fn find_ld_lld() -> Option<PathBuf> {
 }
 
 /// The direct link supports exactly the hosts whose default target it
-/// can link: Linux ELF, MinGW COFF and MSVC COFF. Everywhere else the
-/// refusal is the behaviour under test.
+/// can link: Linux ELF, MinGW COFF, MSVC COFF and Mach-O. Everywhere
+/// else the refusal is the behaviour under test.
 #[cfg(not(any(
     target_os = "linux",
+    target_os = "macos",
     all(windows, any(target_env = "gnu", target_env = "msvc"))
 )))]
 #[test]
@@ -362,6 +363,7 @@ fn the_direct_lld_link_refuses_an_unsupported_target_by_name() {
 
 #[cfg(any(
     all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
+    all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64")),
     all(
         windows,
         any(target_env = "gnu", target_env = "msvc"),

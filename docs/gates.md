@@ -1445,14 +1445,13 @@ claimed green here.
   supplies it) and `--emit-object <dir>` writes `unit-NN.o` per module;
   pinned by `--test emit_object`, the link itself still going through the
   C driver. Coverage gained its CI job (below) and the LLVM 20 profile
-  runtime name. Still owed: direct linking for Mach-O
-  (the `--linker=lld` path landed 2026-12-08 for Linux ELF executables
-  with the sysroot and startup files queried from clang, for MinGW
-  COFF mirroring the driver's line, and for MSVC COFF by capturing the
-  driver's composed `lld-link` line via `clang -###` — VS/Kit
-  discovery is not reachable through `-print-*` queries), ThinLTO/PGO
-  on `llvm-*` tools alone, the signed toolchain package, and the
-  clean-machine matrix.
+  runtime name. Direct linking landed 2026-12-08 for every executable
+  shape: Linux ELF (sysroot/startup files queried from clang), MinGW
+  COFF (the driver's line mirrored), MSVC COFF and Mach-O (the
+  driver's composed `lld-link`/`ld64.lld` line captured via
+  `clang -###` — VS/Kit and SDK discovery are not reachable through
+  `-print-*` queries). Still owed: ThinLTO/PGO on `llvm-*` tools
+  alone, the signed toolchain package, and the clean-machine matrix.
 
 ## Plan obligations deferred with exceptions (2026-11-26)
 

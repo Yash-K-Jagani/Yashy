@@ -2959,14 +2959,15 @@ fn sanitizer_flags(value: Option<&str>) -> &'static [&'static str] {
 /// plain `crtbegin.o` relocations refuse a PIE link). MinGW COFF links
 /// mirror the line the clang driver itself composes (`-m i386pep`,
 /// `crt2.o`/`crtbegin.o`, the mingw library groups, `crtend.o` last).
-/// MSVC COFF has no equivalently queryable startup/libpath surface —
-/// the Visual Studio and Windows Kit directories are the clang
-/// driver's own discovery — so the direct link captures the driver's
-/// composed `lld-link` line (`clang -###`, which prints without
-/// executing) and runs it with the found `lld-link`: clang remains
-/// the configuration oracle, the C driver still does not link.
-/// Anything outside Linux ELF, MinGW COFF and MSVC COFF executables
-/// is refused by name before any tool runs.
+/// MSVC COFF and Mach-O have no equivalently queryable
+/// startup/libpath surface — the Visual Studio and Windows Kit
+/// directories, and the macOS SDK selection, are the clang driver's
+/// own discovery — so those direct links capture the driver's
+/// composed linker line (`clang -###`, which prints without
+/// executing) and run it with the found `lld-link` / `ld64.lld`:
+/// clang remains the configuration oracle, the C driver still does
+/// not link. Anything outside Linux ELF, MinGW COFF, MSVC COFF and
+/// Mach-O executables is refused by name before any tool runs.
 #[allow(clippy::too_many_arguments)]
 fn direct_lld_link(
     toolchain: &Toolchain,
@@ -2986,6 +2987,7 @@ fn direct_lld_link(
         Elf { machine: &'static str, interpreter: &'static str },
         Coff { machine: &'static str },
         Msvc,
+        Macho,
     }
     let family = if target.starts_with("x86_64") && target.contains("linux") {
         Family::Elf {
@@ -3005,42 +3007,58 @@ fn direct_lld_link(
         Family::Msvc
     } else if target.starts_with("aarch64") && target.contains("windows-msvc") {
         Family::Msvc
+    } else if target.contains("apple-darwin") {
+        Family::Macho
     } else {
         return Err(vec![toolchain_diagnostic(
             entry_name,
             format!(
-                "`--linker=lld` supports Linux ELF, MinGW COFF and MSVC COFF executables \
-                 only; target `{target}` must use the default clang link"
+                "`--linker=lld` supports Linux ELF, MinGW COFF, MSVC COFF and Mach-O \
+                 executables only; target `{target}` must use the default clang link"
             ),
         )]);
     };
     // The tool differs by family: `ld.lld` (GNU flavor) for ELF and
-    // MinGW COFF, `lld-link` (LINK flavor) for MSVC. An `ld.lld` found
-    // for the MSVC family still works with `-flavor link` in front.
-    let (lld, lld_flavor_link) = match &family {
+    // MinGW COFF, `lld-link` (LINK flavor) for MSVC, `ld64.lld`
+    // (Darwin flavor) for Mach-O. An `ld.lld` found for a COFF/Mach-O
+    // family still works with the `-flavor` prefix in front, which
+    // the search reports alongside the path.
+    let flavored_tool_error = |tool: &str| {
+        vec![toolchain_diagnostic(
+            entry_name,
+            format!(
+                "cannot find `{tool}` for `--linker=lld`: looked beside the selected \
+                 clang, on `PATH`, and at $YASHY_LLD; install lld or use the default \
+                 clang link"
+            ),
+        )]
+    };
+    let (lld, lld_prefix): (PathBuf, Vec<String>) = match &family {
         Family::Msvc => match find_lld_link(toolchain) {
-            Some(found) => found,
-            None => {
-                return Err(vec![toolchain_diagnostic(
-                    entry_name,
-                    "cannot find `lld-link` for `--linker=lld`: looked beside the selected \
-                     clang, on `PATH`, and at $YASHY_LLD; install lld or use the default \
-                     clang link"
-                        .to_string(),
-                )]);
-            }
+            Some((path, needs_link)) => (
+                path,
+                if needs_link {
+                    vec!["-flavor".to_string(), "link".to_string()]
+                } else {
+                    Vec::new()
+                },
+            ),
+            None => return Err(flavored_tool_error("lld-link")),
+        },
+        Family::Macho => match find_ld64_lld(toolchain) {
+            Some((path, needs_darwin)) => (
+                path,
+                if needs_darwin {
+                    vec!["-flavor".to_string(), "darwin".to_string()]
+                } else {
+                    Vec::new()
+                },
+            ),
+            None => return Err(flavored_tool_error("ld64.lld")),
         },
         _ => match find_lld(toolchain) {
-            Some(found) => (found, false),
-            None => {
-                return Err(vec![toolchain_diagnostic(
-                    entry_name,
-                    "cannot find `ld.lld` for `--linker=lld`: looked beside the selected \
-                     clang, on `PATH`, and at $YASHY_LLD; install lld or use the default \
-                     clang link"
-                        .to_string(),
-                )]);
-            }
+            Some(found) => (found, Vec::new()),
+            None => return Err(flavored_tool_error("ld.lld")),
         },
     };
 
@@ -3233,7 +3251,7 @@ fn direct_lld_link(
             // objects in LINK-flavor spelling (`-lfoo` -> `foo.lib`,
             // `-Ldir` -> `-libpath:dir`).
             let Some(mut driver_args) =
-                clang_driver_link_args(toolchain, target, &objects, out)
+                clang_driver_link_args(toolchain, target, &objects, out, &["lld-link"])
             else {
                 return Err(vec![toolchain_diagnostic(
                     entry_name,
@@ -3265,10 +3283,45 @@ fn direct_lld_link(
             }
             args = driver_args;
         }
+        Family::Macho => {
+            // The captured Darwin line: `-syslibroot` SDK selection,
+            // `-platform_version`, `-arch` and `-lSystem` are the
+            // driver's; `ld64.lld` accepts the same flags. The
+            // platform flags for other targets name libraries macOS
+            // folds into libSystem (`-ldl`, `-lpthread` have no SDK
+            // libraries of their own), so they are dropped here and
+            // only here; a user's own `-lfoo` directives pass through.
+            let Some(mut driver_args) = clang_driver_link_args(
+                toolchain,
+                target,
+                &objects,
+                out,
+                &["ld64.lld", "ld.lld", "ld"],
+            ) else {
+                return Err(vec![toolchain_diagnostic(
+                    entry_name,
+                    format!(
+                        "the selected clang would not name its `ld64.lld` line for \
+                         `--linker=lld` (queried with `--target={target} -###`); use the \
+                         default clang link"
+                    ),
+                )]);
+            };
+            for dir in &native_lib_dirs {
+                driver_args.push(format!("-L{}", display(dir)));
+            }
+            for flag in &libraries {
+                if flag == "-ldl" || flag == "-lpthread" {
+                    continue;
+                }
+                driver_args.push(flag.clone());
+            }
+            args = driver_args;
+        }
     }
-    // The MSVC flavor names its output inside the captured line
-    // (`-out:`); the GNU flavor takes `-o` here.
-    if !matches!(family, Family::Msvc) {
+    // The MSVC and Darwin flavors name their output inside the
+    // captured line (`-out:` / `-o`); the GNU flavor takes `-o` here.
+    if !matches!(family, Family::Msvc | Family::Macho) {
         args.push("-o".to_string());
         args.push(display(out));
     }
@@ -3277,9 +3330,7 @@ fn direct_lld_link(
         eprintln!("LINK (lld): {}", args.join(" "));
     }
     let mut command = Command::new(&lld);
-    if lld_flavor_link {
-        command.args(["-flavor", "link"]);
-    }
+    command.args(&lld_prefix);
     command.args(&args);
     if let Some(epoch) = epoch {
         command.env("SOURCE_DATE_EPOCH", epoch);
@@ -3379,18 +3430,64 @@ fn find_lld_link(toolchain: &Toolchain) -> Option<(PathBuf, bool)> {
     None
 }
 
-/// The selected clang's own composed `lld-link` argument list for a
-/// link of `objects` to `out`, captured by asking the driver to print
-/// its subcommands (`-###` prints without executing). The leading
-/// tool token is dropped; everything else — `-defaultlib:` choices,
-/// Visual Studio and Windows Kit `-libpath:`s, `-out:` — is the
-/// driver's, because MSVC discovery is not reachable through the
-/// `-print-*` queries the other families use.
+/// Find `ld64.lld` for the Darwin flavor: `$YASHY_LLD` (an `ld.lld`
+/// there is accepted and flagged for `-flavor darwin`), beside the
+/// selected clang, then `PATH`. The boolean is whether the found
+/// tool needs the flavor prefix.
+fn find_ld64_lld(toolchain: &Toolchain) -> Option<(PathBuf, bool)> {
+    fn needs_flavor(path: &Path) -> Option<bool> {
+        let name = path.file_name()?.to_str()?;
+        if name.starts_with("ld64.lld") {
+            Some(false)
+        } else if name.starts_with("ld.lld") {
+            Some(true)
+        } else {
+            None
+        }
+    }
+    if let Ok(explicit) = std::env::var("YASHY_LLD") {
+        let path = PathBuf::from(explicit);
+        if path.is_file() {
+            if let Some(flavor) = needs_flavor(&path) {
+                return Some((path, flavor));
+            }
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(parent) = toolchain.llc.parent() {
+        candidates.push(parent.to_path_buf());
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        candidates.extend(std::env::split_paths(&path));
+    }
+    for dir in candidates {
+        for name in ["ld64.lld.exe", "ld64.lld", "ld.lld.exe", "ld.lld"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                let flavor = needs_flavor(&candidate)?;
+                return Some((candidate, flavor));
+            }
+        }
+    }
+    None
+}
+
+/// The selected clang's own composed linker argument list for a link
+/// of `objects` to `out`, captured by asking the driver to print its
+/// subcommands (`-###` prints without executing). The leading tool
+/// token is dropped; everything else — `-defaultlib:` choices,
+/// Visual Studio and Windows Kit `-libpath:`s, `-out:`, the Darwin
+/// `-syslibroot`/`-platform_version` selection — is the driver's,
+/// because that discovery is not reachable through the `-print-*`
+/// queries the ELF/MinGW families use. `tool_prefixes` names the
+/// acceptable tool basenames (`lld-link` for MSVC; the Darwin `ld`
+/// spellings for Mach-O).
 fn clang_driver_link_args(
     toolchain: &Toolchain,
     target: &str,
     objects: &[PathBuf],
     out: &Path,
+    tool_prefixes: &[&str],
 ) -> Option<Vec<String>> {
     let mut command = Command::new(&toolchain.llc);
     command.arg(format!("--target={target}"));
@@ -3411,7 +3508,7 @@ fn clang_driver_link_args(
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("");
-        if tool_name.starts_with("lld-link") {
+        if tool_prefixes.iter().any(|p| tool_name.starts_with(p)) {
             return Some(tokens.into_iter().skip(1).collect());
         }
     }

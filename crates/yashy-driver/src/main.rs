@@ -167,7 +167,7 @@ usage:
                of them changes what a program prints
   --opt-list   list the optimization passes in order with their bench rows
   --linker=<lld|clang>  link executables with ld.lld directly (no C driver
-                at the link step; Linux ELF, MinGW COFF and MSVC COFF only;
+                at the link step; Linux ELF, COFF and Mach-O only;
                 $YASHY_LLD overrides the search), or keep the default link
   --inventory  with `verify`: list every `extern` declaration, `unsafe` call,
                and `unsafe` block, with the reason for each; never changes the exit code
