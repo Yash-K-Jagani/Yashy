@@ -354,10 +354,58 @@ long long yashy_map_contains_key(const yashy_map *map, const void *key) {
  *
  * A failed allocation leaves `out` empty, which is the only state a caller
  * could observe -- the same rule `push` follows for slices. */
-void yashy_map_keys(yashy_slice *out, const yashy_map *map) {
+/* Copy the occupied slots of one parallel array into a dense array.
+ *
+ * `size` is the element stride the table stores and `stride` is the dense
+ * array's; they are the same here. The common element sizes get a typed loop:
+ * a runtime-sized `memcpy` is an out-of-line call per element, and a million
+ * of those cost far more than the eight bytes each one moves. Only an
+ * unexpected size falls back to `memcpy`. */
+static long long yashy_map_copy_entries(unsigned char *dst,
+                                        const unsigned char *src,
+                                        const unsigned char *states,
+                                        long long cap,
+                                        long long stride,
+                                        long long size) {
     long long index;
     long long count = 0;
+
+    if (size == 8) {
+        for (index = 0; index < cap; index++) {
+            if (states[index] != YASHY_MAP_OCCUPIED) {
+                continue;
+            }
+            *(unsigned long long *)(dst + count * stride) =
+                *(const unsigned long long *)(src + index * stride);
+            count++;
+        }
+        return count;
+    }
+    if (size == 1) {
+        for (index = 0; index < cap; index++) {
+            if (states[index] != YASHY_MAP_OCCUPIED) {
+                continue;
+            }
+            dst[count * stride] = src[index * stride];
+            count++;
+        }
+        return count;
+    }
+    for (index = 0; index < cap; index++) {
+        if (states[index] != YASHY_MAP_OCCUPIED) {
+            continue;
+        }
+        memcpy(dst + count * stride, src + index * stride, (size_t)size);
+        count++;
+    }
+    return count;
+}
+
+void yashy_map_keys(yashy_slice *out, const yashy_map *map) {
+    long long index;
+    long long count;
     unsigned char *data;
+    long long stride;
 
     if (out == NULL) {
         return;
@@ -365,43 +413,44 @@ void yashy_map_keys(yashy_slice *out, const yashy_map *map) {
     out->data = NULL;
     out->len = 0;
     out->cap = 0;
-    if (map == NULL || map->cap == 0) {
+    if (map == NULL || map->cap == 0 || map->len == 0) {
         return;
     }
-    for (index = 0; index < map->cap; index++) {
-        if (map->states[index] == YASHY_MAP_OCCUPIED) {
-            count++;
-        }
-    }
-    if (count == 0) {
-        return;
-    }
-    long long stride = map->key_kind == 2
+    /* `len` counts the occupied slots, so the copy needs one walk and no
+     * counting pass. The array is then written front to back in that walk, so
+     * an uninitialised block is fully overwritten and does not need zeroing:
+     * zeroing an 8 MB array only to copy 8 MB over it doubles the memory
+     * traffic of every `keys()` call. */
+    count = map->len;
+    stride = map->key_kind == 2
         ? yashy_str_layout_size()
         : map->key_size;
-    data = (unsigned char *)yashy_alloc_small(count * stride, 8);
+    data = (unsigned char *)yashy_alloc_uninit(count * stride, 8);
     if (data == NULL) {
         return;
     }
     count = 0;
-    for (index = 0; index < map->cap; index++) {
-        if (map->states[index] != YASHY_MAP_OCCUPIED) {
-            continue;
-        }
-        if (map->key_kind == 2) {
+    if (map->key_kind == 2) {
+        for (index = 0; index < map->cap; index++) {
+            yashy_str *key;
+            if (map->states[index] != YASHY_MAP_OCCUPIED) {
+                continue;
+            }
             /* The table stores a pointer; the returned slice holds values. */
-            yashy_str *key = *(yashy_str *const *)(map->keys + index * map->key_size);
+            key = *(yashy_str *const *)(map->keys + index * map->key_size);
             yashy_str_retain(key);
             yashy_str_copy_into((yashy_str *)(data + count * stride), key);
             count++;
-            continue;
         }
-        memcpy(
-            data + count * stride,
-            map->keys + index * map->key_size,
-            (size_t)map->key_size
+    } else {
+        count = yashy_map_copy_entries(
+            data,
+            map->keys,
+            map->states,
+            map->cap,
+            stride,
+            map->key_size
         );
-        count++;
     }
     out->data = data;
     out->len = count;
@@ -411,10 +460,10 @@ void yashy_map_keys(yashy_slice *out, const yashy_map *map) {
 /* Fills `out` with the table's values, in the same order as `yashy_map_keys`.
  *
  * A map value is always a number or a `bool`, so the copy owns nothing and
- * the table keeps every value it holds. */
+ * the table keeps every value it holds. Like `yashy_map_keys`, the copy is one
+ * walk over `len` occupied slots into an uninitialised block. */
 void yashy_map_values(yashy_slice *out, const yashy_map *map) {
-    long long index;
-    long long count = 0;
+    long long count;
     unsigned char *data;
 
     if (out == NULL) {
@@ -423,33 +472,22 @@ void yashy_map_values(yashy_slice *out, const yashy_map *map) {
     out->data = NULL;
     out->len = 0;
     out->cap = 0;
-    if (map == NULL || map->cap == 0) {
+    if (map == NULL || map->cap == 0 || map->len == 0) {
         return;
     }
-    for (index = 0; index < map->cap; index++) {
-        if (map->states[index] == YASHY_MAP_OCCUPIED) {
-            count++;
-        }
-    }
-    if (count == 0) {
-        return;
-    }
-    data = (unsigned char *)yashy_alloc_small(count * map->value_size, 8);
+    count = map->len;
+    data = (unsigned char *)yashy_alloc_uninit(count * map->value_size, 8);
     if (data == NULL) {
         return;
     }
-    count = 0;
-    for (index = 0; index < map->cap; index++) {
-        if (map->states[index] != YASHY_MAP_OCCUPIED) {
-            continue;
-        }
-        memcpy(
-            data + count * map->value_size,
-            map->values + index * map->value_size,
-            (size_t)map->value_size
-        );
-        count++;
-    }
+    count = yashy_map_copy_entries(
+        data,
+        map->values,
+        map->states,
+        map->cap,
+        map->value_size,
+        map->value_size
+    );
     out->data = data;
     out->len = count;
     out->cap = count;

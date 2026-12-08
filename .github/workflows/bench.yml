@@ -139,6 +139,25 @@ jobs:
           pwsh benchmarks/ci.ps1 -Output '${{ matrix.output }}' -Runs 5 2>&1 | Tee-Object -FilePath bench-output.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # The feature rows are recorded separately from the scalar baseline: a
+      # row's ratio is only comparable with a reading from the same recording
+      # run, so an intended change re-records all three interleaved rows on the
+      # runner that is about to be compared. The artifact keeps that file for
+      # the commit; only the rows whose code changed are taken from it.
+      - name: Record the feature rows (Linux)
+        if: runner.os == 'Linux' && github.event.inputs.update_baseline == 'true'
+        shell: bash
+        run: |
+          cargo test -q -p yashy-driver --test feature_rows -- --ignored record_baseline
+          cat benchmarks/baselines/features-linux.bench
+
+      - name: Record the feature rows (Windows)
+        if: runner.os == 'Windows' && github.event.inputs.update_baseline == 'true'
+        shell: pwsh
+        run: |
+          cargo test -q -p yashy-driver --test feature_rows -- --ignored record_baseline
+          Get-Content benchmarks/baselines/features-windows.bench
+
       # Phase 4's gate calls the sanitizer corpus the proof that a pass keeps
       # semantics. It is a second run of the e2e programs, with the compiler
       # linking them under ASan and UBSan (YASHY_SANITIZE=1); the plain run and
@@ -221,6 +240,7 @@ jobs:
           name: bench-${{ matrix.os }}
           path: |
             ${{ matrix.output }}
+            benchmarks/baselines/features-*.bench
             bench-output.txt
             sanitizer-output.txt
             pgo-output.txt
