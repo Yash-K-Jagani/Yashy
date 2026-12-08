@@ -40,6 +40,18 @@ bit-identically:
   task: handle id, state (ready/running/blocked/done), and a copy of
   its fiber stack plus its saved `ucontext`. Stack buffers are already
   runtime-owned (`sched.c`), so copying them is defined behaviour.
+  **Platform split (found while scoping phase 2, 2026-12-08):** a
+  POSIX `ucontext_t` is a plain struct and byte-copyable; a Windows
+  fiber's context is an opaque OS object and is not. Mid-execution
+  restore by stack/context copy is therefore POSIX-only. On Windows
+  the same observable state is reached by restart-and-replay:
+  re-execute from the start applying recorded decisions, which in
+  deterministic mode rebuilds heap contents and addresses exactly
+  (the same allocation sequence), with checkpoints bounding only the
+  re-execution distance. Phase 2 is thus two mechanisms behind one
+  interface — snapshot restore where contexts are copyable,
+  bounded re-execution elsewhere — and the `reverse_step` gate is
+  written against the interface, not the mechanism.
 - **Channels**: for every live channel, its id, capacity, the queued
   values in order, and the blocked sender/receiver task ids. Queued
   values are words (the channel ABI moves one word per element) and
@@ -143,9 +155,11 @@ channel decisions, and the debugger cannot name what it stopped on.
    channel hand-off order appears in the trace and is identical
    across two deterministic runs.
 2. **Checkpoint capture and restore.** `sched.c` gains
-   capture/restore of the state in question 1, invoked by the driver
-   every N events when recording in deterministic mode; format schema
-   2; restore refuses on hash mismatch. Gate:
+   capture/restore of the state in question 1 (snapshot restore on
+   POSIX, bounded restart-and-replay on Windows per the platform
+   split above), invoked by the driver every N events when recording
+   in deterministic mode; format schema 2; restore refuses on hash
+   mismatch. Gate:
    `cargo test -p yashy-driver --test reverse_step` — a recorded
    multi-task program steps backward over a channel receive and a
    lock acquire, sees the same values forward stepping saw, resumes
