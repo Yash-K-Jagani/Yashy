@@ -82,14 +82,33 @@ fn a_remote_hit_links_the_cleancut_binary_and_corruption_falls_back() {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         wait_up(port);
 
+        // Every build writes the same output basename in its own
+        // directory: Mach-O embeds the output file name in the binary,
+        // so differently-named outputs differ by that name alone and
+        // the byte comparison below would measure the name, not the
+        // cache.
+        for sub in ["a", "b", "c"] {
+            std::fs::create_dir_all(dir.join(sub)).expect("the output directory");
+        }
+
         // First build: local miss, local emit, remote receives the entry.
-        let first = build(&source, &dir.join("cache-a"), &remote, &dir.join("a.exe"));
+        let first = build(
+            &source,
+            &dir.join("cache-a"),
+            &remote,
+            &dir.join("a").join("prog.exe"),
+        );
         let served = entry_dirs(&server_root);
         assert_eq!(served.len(), 1, "one entry must reach the server");
 
         // Second build, fresh local cache: the entry comes from the
         // remote, is seeded locally, and links the identical binary.
-        let second = build(&source, &dir.join("cache-b"), &remote, &dir.join("b.exe"));
+        let second = build(
+            &source,
+            &dir.join("cache-b"),
+            &remote,
+            &dir.join("b").join("prog.exe"),
+        );
         assert_eq!(first, second, "a remote hit must link the identical binary");
         assert_eq!(
             entry_dirs(&dir.join("cache-b").join("ir")).len(),
@@ -103,11 +122,16 @@ fn a_remote_hit_links_the_cleancut_binary_and_corruption_falls_back() {
         let mut corrupted = std::fs::read(&ir).expect("the served ir");
         corrupted.extend_from_slice(b"junk");
         std::fs::write(&ir, &corrupted).expect("corrupt the served entry");
-        let third = build(&source, &dir.join("cache-c"), &remote, &dir.join("c.exe"));
+        let third = build(
+            &source,
+            &dir.join("cache-c"),
+            &remote,
+            &dir.join("c").join("prog.exe"),
+        );
         assert_eq!(first, third, "a corrupt remote entry must fall back");
 
         // And the fetched-and-run binary still answers.
-        let output = Command::new(dir.join("b.exe"))
+        let output = Command::new(dir.join("b").join("prog.exe"))
             .output()
             .expect("the fetched binary must run");
         assert_eq!(String::from_utf8_lossy(&output.stdout), "41\n");
