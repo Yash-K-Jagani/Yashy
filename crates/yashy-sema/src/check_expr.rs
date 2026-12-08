@@ -4061,7 +4061,18 @@ impl<'src> Checker<'src> {
                     .iter()
                     .map(|f| {
                         let ty = self.resolve_or_report_field(&f.ty, f.span, allow_c);
-                        self.forbid_handle_field(&ty, f.span, "an object field");
+                        // An object is a struct for field purposes, so it
+                        // rides the struct-field discipline: `Mutex`/
+                        // `Channel`/`Task` fields (and `Option`/`Result`
+                        // wrappers of them) and pointer fields are admitted
+                        // under the copy discipline described at the struct
+                        // declaration, with the verifier withholding
+                        // bare-pointer facts from bodies that touch them.
+                        if !(handle_field_admitted(&ty.kind)
+                            || matches!(ty.kind, TypeKind::Ptr(_) | TypeKind::CPtr(_)))
+                        {
+                            self.forbid_handle_field(&ty, f.span, "an object field");
+                        }
                         (f.name.clone(), ty)
                     })
                     .collect();

@@ -1,0 +1,66 @@
+// Pointer and `Mutex` fields on an `object`, under the same discipline
+// as struct fields: the object is copied by value, the field pointer
+// aliases the caller's allocation (a store through the object reads back
+// through the original binding), and the cell/handle is released exactly
+// once through a bound copy of the field.
+
+import alloc;
+
+object Cell {
+    pub ptr: *mut int,
+    fn new(*mut int p) -> Cell {
+        return Cell {
+            ptr: p
+        };
+    }
+    ,
+    fn bump(self: *mut Cell) {
+        self[0].ptr[0] = self[0].ptr[0] + 1;
+    }
+    ,
+    fn value(self) -> int {
+        return self.ptr[0];
+    }
+    ,
+}
+
+object GuardBox {
+    handle: Mutex,
+    fn new(Mutex m) -> GuardBox {
+        return GuardBox {
+            handle: m
+        };
+    }
+    ,
+    fn lock_it(self) {
+        const h = self.handle;
+        h.lock();
+    }
+    ,
+    fn unlock_it(self) {
+        const h = self.handle;
+        h.unlock();
+    }
+    ,
+    fn free(self) {
+        const h = self.handle;
+        h.free();
+    }
+    ,
+}
+
+fn main() {
+    let raw = alloc_one(41);
+    let c = Cell.new(raw);
+    c.bump();
+    print(c.value());
+    print(raw[0]);
+    const p = c.ptr;
+    p.free();
+
+    let g = GuardBox.new(mutex_new());
+    g.lock_it();
+    g.unlock_it();
+    g.free();
+    print(7);
+}

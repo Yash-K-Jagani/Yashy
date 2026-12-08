@@ -175,6 +175,30 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
         "struct Box { handle: Option[*mut int] }\nfn main() { }\n",
         "cannot hold",
     );
+    // An object is a struct for field purposes: pointer and handle fields
+    // ride the same admission (and the same wrapper refusal).
+    let (result, _, _) = check_source(
+        "object Box {\n\
+         pub ptr: *mut int,\n\
+         fn new(*mut int p) -> Box { return Box { ptr: p }; },\n\
+         fn value(self) -> int { return self.ptr[0]; },\n\
+         }\n\
+         fn main() { let b = Box.new(alloc(1)); const alias = b.ptr; alias.free(); }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
+    let (result, _, _) = check_source(
+        "object Box {\n\
+         handle: Mutex,\n\
+         fn new(Mutex m) -> Box { return Box { handle: m }; },\n\
+         fn free(self) { const h = self.handle; h.free(); },\n\
+         }\n\
+         fn main() { let b = Box.new(mutex_new()); b.free(); }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_error(
+        "object Box { handle: Option[*mut int] }\nfn main() { }\n",
+        "cannot hold",
+    );
     // A fixed array may hold handle elements; a pointer element stays
     // refused.
     let (result, _, _) = check_source(

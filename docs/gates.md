@@ -1438,9 +1438,14 @@ dropped:
   handles in every position above after that, and handle map values last
   (`Mutex`/`Channel`/pointer and `Option` of them; the runtime releases
   the old handle on overwrite, and `map_free` never releases values).
-  `Task` map values and pointer positions on `object`s stay refused. The
+  `Task` map values stay refused. The
   `Locked[T]` guard from `sync` landed on top of these admissions
   (2026-12-08; see the lock-guard row above for its consumption limits).
+  Pointer and handle fields on `object`s followed the same day under the
+  identical struct-field discipline — an object registers as a struct, so
+  the admission guard and the verifier's bare-pointer fact withholding
+  apply unchanged (`crates/yashy-driver/tests/programs/object_ptr_field.ya`);
+  wrappers of pointers (`Option[*mut T]`) stay refused there as on structs.
   `thread_spawn` also looks through an
   aggregate, so a struct that hides an array or pointer cannot cross a thread
   boundary. An array or map field is still a non-owning header by design

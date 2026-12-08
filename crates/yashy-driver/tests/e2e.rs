@@ -639,6 +639,12 @@ fn a_pointer_enum_payload_alias_reads_the_store_through_it() {
 }
 
 #[test]
+fn an_object_field_can_hold_a_pointer_and_a_mutex() {
+    let output = build_and_run("object_ptr_field");
+    assert_eq!(stdout_of(&output), "42\n42\n7\n");
+}
+
+#[test]
 fn a_locked_guard_reads_writes_and_unlocks() {
     let output = build_and_run("locked_guard");
     assert_eq!(stdout_of(&output), "41\n42\n");
