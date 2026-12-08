@@ -3250,8 +3250,17 @@ fn direct_lld_link(
             // `-print-*` query exposes. Our libraries join after the
             // objects in LINK-flavor spelling (`-lfoo` -> `foo.lib`,
             // `-Ldir` -> `-libpath:dir`).
-            let Some(mut driver_args) =
-                clang_driver_link_args(toolchain, target, &objects, out, &["lld-link"])
+            // The driver's line may name `lld-link` itself or, on a
+            // host whose clang has no lld beside it, the MSVC
+            // `link.exe` — the LINK-flavor arguments are the same
+            // either way, and the found `lld-link` runs them.
+            let Some(mut driver_args) = clang_driver_link_args(
+                toolchain,
+                target,
+                &objects,
+                out,
+                &["lld-link", "link"],
+            )
             else {
                 return Err(vec![toolchain_diagnostic(
                     entry_name,
@@ -3509,7 +3518,25 @@ fn clang_driver_link_args(
             .and_then(|name| name.to_str())
             .unwrap_or("");
         if tool_prefixes.iter().any(|p| tool_name.starts_with(p)) {
-            return Some(tokens.into_iter().skip(1).collect());
+            // A driver that puts a long argument list in a response
+            // file (`link.exe @tmp.rsp`) names only the file; splice
+            // its tokens when clang wrote it, so the found linker
+            // sees the same list either way.
+            let mut expanded: Vec<String> = Vec::new();
+            for token in tokens.into_iter().skip(1) {
+                let rsp = token.strip_prefix('@').map(Path::new);
+                match rsp {
+                    Some(path) if path.is_file() => {
+                        if let Ok(text) = std::fs::read_to_string(path) {
+                            expanded.extend(split_quoted(&text));
+                            continue;
+                        }
+                        expanded.push(token);
+                    }
+                    _ => expanded.push(token),
+                }
+            }
+            return Some(expanded);
         }
     }
     None

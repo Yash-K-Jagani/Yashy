@@ -221,18 +221,19 @@ each row closes when its own table in `benchmarks/README.md` moves:
 The failure mode this replaces is the one the phase 4 gate table had: a number
 with no row behind it cannot be corrected, only deleted.
 
-The in-suite `feature_rows` tripwire uses the same 20% ratio bound for every
-row except the two allocation-heavy ones, `debug_format` (50% since
-2026-12-05) and `map_scan` (50% since 2026-12-08), and since 2026-12-08 the
-ratio is the median of the per-round ratios rather than the quotient of two
-independent minima. A million `format!` calls are dominated by the allocator
-and the formatter, and `keys()`/`values()` copying a million-entry table is
-the same shape; their ratios move with the runner's memory subsystem even as
-the absolute rows improve (`debug_format` 1.48x recorded, 2.01x on a faster
-CI runner whose Yashy row was 72% *under* baseline; `map_scan` 1.23x
-recorded, 1.75x measured with its Yashy row 36% under). The absolute rows
-keep the 20% gate; the ratio is still a tripwire for a large regression, not
-a claim that a machine 3.5x faster must produce the same normalized number.
+The in-suite `feature_rows` tripwire uses a 50% ratio bound for every row
+(`debug_format` since 2026-12-05; `map_scan` and `map_array` since
+2026-12-08), and since 2026-12-08 the ratio is the median of the per-round
+ratios rather than the quotient of two independent minima. All three rows
+are allocator-dominated — a million `format!` calls, `keys()`/`values()`
+copying a million-entry table, building a million-entry map — and their
+ratios move with the runner's memory subsystem even as the absolute rows
+improve (`debug_format` 1.48x recorded, 2.01x on a faster CI runner whose
+Yashy row was 72% *under* baseline; `map_scan` 1.23x recorded, 1.75x
+measured with its Yashy row 36% under; `map_array` 1.21x recorded, 1.59x
+measured with its Yashy row 9% under). The absolute rows keep the 20% gate;
+the ratio is still a tripwire for a large regression, not a claim that a
+machine 3.5x faster must produce the same normalized number.
 
 
 ### Phase 5 — syntax ergonomics

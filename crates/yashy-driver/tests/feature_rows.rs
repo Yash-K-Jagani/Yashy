@@ -229,20 +229,18 @@ fn assert_no_regression(name: &str, pair: &Pair) {
     // A ratio comparison is normalised by construction, and 20% is the repo's
     // own ratio threshold (`benchmarks/thresholds.bench`), so this tripwire uses
     // the same number rather than inventing a tighter one the machine cannot
-    // hold. The allocation-heavy rows are the exception: a million `format!`
-    // calls (`debug_format`), or `keys()`/`values()` copying a million-entry
-    // table into fresh arrays (`map_scan`), are dominated by the allocator,
-    // and the ratio moves with the runner's memory subsystem even as the
-    // absolute row improves (1.48x on the recorder, 2.01x on a faster CI
-    // runner whose Yashy row was 72% *under* the baseline; `map_scan` has
-    // been seen at 1.23x recorded and 1.75x measured with its Yashy row 36%
-    // under). Their ratios are tripwires at 50%; the absolute row below
-    // keeps the 20% gate.
-    let ratio_tolerance = if name == "debug_format" || name == "map_scan" {
-        0.50
-    } else {
-        0.20
-    };
+    // hold. All three rows are the exception, because all three are
+    // allocator-dominated: a million `format!` calls (`debug_format`),
+    // `keys()`/`values()` copying a million-entry table into fresh arrays
+    // (`map_scan`), and building a million-entry map from a reserved array
+    // (`map_array`). Their ratios move with the runner's memory subsystem
+    // even as the absolute rows improve (1.48x on the recorder, 2.01x on a
+    // faster CI runner whose Yashy row was 72% *under* the baseline;
+    // `map_scan` seen at 1.23x recorded / 1.75x measured with its Yashy row
+    // 36% under; `map_array` at 1.21x recorded / 1.59x measured with its
+    // Yashy row 9% under). Their ratios are tripwires at 50%; the absolute
+    // row below keeps the 20% gate for every row.
+    let ratio_tolerance = 0.50;
     assert!(
         ratio <= base_ratio * (1.0 + ratio_tolerance),
         "{name} got slower against Rust: {ratio:.3}x, baseline {base_ratio:.3}x \
