@@ -117,7 +117,7 @@ loosen one.
 | Attributes only where proven | `cargo test -p yashy-codegen --test attributes` | every attribute traced to a fact; no facts ⇒ no attributes |
 | Escape promotion sound | `cargo test -p yashy-codegen --test escape` + ASan/UBSan corpus | no promoted value is reachable after its scope; corpus clean |
 | Allocation and size | `benchmarks/ci.sh` / `ci.ps1` promotion row + `yashy-bench` | `promote.ya` reports exactly one promoted site (`promoted_sites == 1`): the allocation that stays in its function moves, the returned one does not, and the program still answers `43`; `hello_binary_bytes` stays inside the phase 3 budget |
-| Runtime, like for like | `benchmarks/ci.sh` / `ci.ps1` on both OSes | `fib_wrap_ratio ≤ 1.20` — the `wrapping_*` row is the row the `fib ≤ 1.1× C` claim is about, because `fib.ya`'s `+` is checked and C's wraps. `fib_checked_ratio` records what the check costs (1.8× on the development host, 1.6-1.7× on the CI runners) and is not gated. The development host measures 1.00-1.06; the Windows runner measured 1.05-1.18 across four runs of one compiler, of which 4.4-7.8 ms is the executable's fixed cost (`hello_run_ms`). 1.10 stays open as the **`fib` ratio on Windows** follow-up below |
+| Runtime, like for like | `benchmarks/ci.sh` / `ci.ps1` on both OSes | `fib_wrap_ratio ≤ 1.20` — the `wrapping_*` row is the row the `fib ≤ 1.1× C` claim is about, because `fib.ya`'s `+` is checked and C's wraps. `fib_checked_ratio` records what the check costs (1.8× on the development host, 1.6-1.7× on the CI runners) and is not gated. The development host measures 1.00-1.06; the Windows runner measured 1.05-1.18 across four runs of one compiler, of which 4.4-7.8 ms is the executable's fixed cost (`hello_run_ms`). 1.10 closed 2026-12-08 as the **`fib` ratio on Windows** follow-up below (five consecutive adjusted readings ≤1.10) |
 | PGO | `scripts/pgo.sh` / `pgo.ps1` on both OSes | every program answers correctly with `--pgo`, and the per-program size and speed table is published in `benchmarks/build/pgo-<os>.txt`. 2026-11-15 (run 43711532592): Linux is 7.3-14.6% smaller and four of six rows ≥5% faster (`hello` and `fib` flat); Windows is 3.0-4.4% smaller and mixed (`json_text` +12.4%, `maps` +10.2%, `fib` 1.3% slower). PGO is not a blanket win, and the table is the row rather than a threshold that would have to be walked back |
 | Per-pass gate | `yashy-bench --per-pass` on a quiet machine | no pass regresses its own row by more than 2%. The comparator and both exit codes are unit-tested on synthetic measurement files (`crates/yashy-bench`), and `yashyc build --opt-list` names the row each pass is held to. A real run needs one measurement per registered pass, and the suite produces no `async_run_ms` row yet; on the CI runners the same row moves ~25% run to run, so a 2% threshold on sequential measurements is noise. Carried as the **per-pass run** follow-up below |
 | Explained | `cargo test -p yashy-driver --test opt_report` | every surviving check and allocation has a reason |
@@ -153,9 +153,16 @@ and move it by less than the noise). Linux records ~0.95. The 1.10 bound is *not
 met in every run, so the row below stays open; what changed is that the
 measurement the condition asked for now exists and is the gated one.
 
+**Update 2026-12-08.** Five consecutive Bench runs on the Windows runner
+then recorded startup-adjusted ratios **1.06, 1.05, 1.06, 1.07, 1.05** (runs
+48007342750, 48010132908, 48010908041, 48011763592, 48014637819) — every one
+inside 1.10, so the closing condition below is met and the row is closed.
+The 1.20 bound in `benchmarks/ci.ps1` / `ci.sh` remains the regression
+tripwire; 1.10 was the row's closing condition, not a second gate.
+
 | Row | Measured (2026-11-15) | Why it is where it is | Owner | Closes when | Re-run |
 |---|---|---|---|---|---|
-| `fib_wrap_ratio ≤ 1.10` on the Windows runner | 1.05-1.18 across four runs of one compiler in Nov; startup-adjusted 1.08-1.24 across four December runs of one binary (see update above) | the arithmetic is comparable; the excess is the executable's fixed cost (`hello_run_ms`, 4.4-7.8 ms), paid before `fib` starts, plus pool host variance around the adjusted value | runtime owner | startup-adjusted `fib_wrap_ratio_adj` ≤ 1.10 in five consecutive Bench runs on the Windows runner, or the job moves to a dedicated runner with a measured noise band under the bound; the gated bound until then is 1.20 on both the raw paired and adjusted rows | `benchmarks/ci.ps1` in the Bench job |
+| `fib_wrap_ratio ≤ 1.10` on the Windows runner | **closed 2026-12-08.** Startup-adjusted readings 1.06, 1.05, 1.06, 1.07, 1.05 across five consecutive Bench runs (48007342750, 48010132908, 48010908041, 48011763592, 48014637819), against 1.08-1.24 across four December runs before | the arithmetic is comparable; the excess is the executable's fixed cost (`hello_run_ms`, 4.4-7.8 ms), paid before `fib` starts, plus pool host variance around the adjusted value | runtime owner | **closed 2026-12-08** — five consecutive adjusted readings ≤1.10 met the condition; the 1.20 bound on the paired and adjusted rows in `ci.ps1`/`ci.sh` remains the regression tripwire | `benchmarks/ci.ps1` in the Bench job |
 
 #### The per-pass run — closed 2026-12-07
 
