@@ -1,0 +1,18 @@
+// A `Task` held in a struct field, awaited through a bound copy of the
+// handle (the same discipline as freeing a `Mutex` field through one):
+// the field's own copy is never awaited directly. The task is created by
+// calling the async function (not `spawn`, whose handle may not be
+// stored into an aggregate).
+
+async fn g() -> int { return 41; }
+
+pub struct Job {
+    task: Task[int],
+}
+
+async fn run(Job job) -> int {
+    const t = job.task;
+    return t.await;
+}
+
+fn main() { print(block_on(run(Job { task: g() }))); }

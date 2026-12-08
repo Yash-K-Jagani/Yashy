@@ -162,6 +162,22 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
         "fn main() { let [Mutex; 2] handles = [mutex_new(), mutex_new()]; if let Some(m) = handles[0] { m.lock(); m.unlock(); m.free(); } if let Some(m) = handles[1] { m.free(); } }\n",
     );
     assert!(result.is_ok(), "{:?}", result.err());
+    // A `Task` field is admitted for storage; awaiting it through the
+    // field is refused in favour of the bound-copy spelling.
+    let (result, _, _) = check_source(
+        "async fn g() -> int { return 1; }\n\
+         struct Job { task: Task[int] }\n\
+         async fn run(Job job) -> int { const t = job.task; return t.await; }\n\
+         fn main() { }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_error(
+        "async fn g() -> int { return 1; }\n\
+         struct Job { task: Task[int] }\n\
+         async fn run(Job job) -> int { return job.task.await; }\n\
+         fn main() { }\n",
+        "bind the field first",
+    );
 }
 
 #[test]

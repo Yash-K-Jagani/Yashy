@@ -603,6 +603,18 @@ fn mutexes_in_a_fixed_array_lock_and_free() {
 }
 
 #[test]
+fn a_task_in_a_struct_field_awaits_through_a_bound_copy() {
+    let output = build_and_run("task_field");
+    assert_eq!(stdout_of(&output), "41\n");
+}
+
+#[test]
+fn awaiting_a_locally_bound_task_at_top_level() {
+    let output = build_and_run("await_local");
+    assert_eq!(stdout_of(&output), "41\n");
+}
+
+#[test]
 fn a_mutex_field_is_admitted_but_other_handles_are_not() {
     let output = build_and_run("mutex_field");
     assert_eq!(stdout_of(&output), "2\n");

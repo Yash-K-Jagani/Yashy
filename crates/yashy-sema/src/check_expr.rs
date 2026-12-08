@@ -2908,14 +2908,13 @@ impl<'src> Checker<'src> {
                 if matches!(ty.kind, TypeKind::Func(_, _)) {
                     self.error(field.span, "a struct field cannot have a function type yet");
                 }
-                // `Mutex` and `Channel` fields are admitted under the same
-                // discipline as slice fields: the struct is Copy (see
+                // `Mutex`, `Channel` and `Task` fields are admitted under the
+                // same discipline as slice fields: the struct is Copy (see
                 // `linearity_of`), so the handle may be aliased by copies
-                // and must be freed exactly once through a bound copy
-                // (`const h = self.handle; h.free()`), as `Vec::free` does
-                // for its slice. Other handles (pointers, tasks) stay
-                // refused.
-                if !matches!(ty.kind, TypeKind::Mutex | TypeKind::Channel(_)) {
+                // and must be freed/awaited exactly once through a bound
+                // copy (`const h = self.handle; h.free()`), as `Vec::free`
+                // does for its slice. Other handles (pointers) stay refused.
+                if !matches!(ty.kind, TypeKind::Mutex | TypeKind::Channel(_) | TypeKind::Task(_)) {
                     self.forbid_handle_field(&ty, field.span, "a struct field");
                 }
                 field_tys.push((field.name.clone(), ty));
@@ -4199,7 +4198,10 @@ impl<'src> Checker<'src> {
                         if matches!(ty.kind, TypeKind::Func(_, _)) {
                             self.error(f.span, "a struct field cannot have a function type yet");
                         }
-                        if !matches!(ty.kind, TypeKind::Mutex | TypeKind::Channel(_)) {
+                        if !matches!(
+                            ty.kind,
+                            TypeKind::Mutex | TypeKind::Channel(_) | TypeKind::Task(_)
+                        ) {
                             self.forbid_handle_field(&ty, f.span, "a struct field");
                         }
                         (f.name.clone(), ty)
@@ -15127,6 +15129,18 @@ impl<'src> Checker<'src> {
                         *span,
                         codes::AWAIT_OUTSIDE_ASYNC,
                         "`await` outside an `async fn`: make the enclosing function `async`, or drive the task where one already runs",
+                    );
+                    return None;
+                }
+                if matches!(expr.as_ref(), Expr::FieldAccess { .. })
+                    || matches!(expr.as_ref(), Expr::Ident(path, ..) if path.len() > 1)
+                {
+                    // Awaiting through the field would copy the task handle
+                    // and leave the field's own copy spendable again; the
+                    // bind-first spelling spends exactly one binding.
+                    self.error(
+                        *span,
+                        "`await` needs a task binding: bind the field first (`const t = ...; t.await`)",
                     );
                     return None;
                 }

@@ -1406,7 +1406,9 @@ dropped:
   followed the same day (literal/push/index/insert/remove admitted;
   `set`/`clear` refused because they would drop a handle unfreed),
   `Mutex`/`Channel` enum payloads after that, `Mutex`/`Channel` tuple
-  elements next, and `Mutex`/`Channel` fixed-array elements last. `thread_spawn` also looks through an
+  elements next, `Mutex`/`Channel` fixed-array elements after that, and
+  `Task` struct fields last (await through a bound copy; direct field
+  await refused). `thread_spawn` also looks through an
   aggregate, so a struct that hides an array or pointer cannot cross a thread
   boundary. An array or map field is still a non-owning header by design
   (`docs/tutorial/04-structs.md`), so copying that header and freeing through

@@ -1,0 +1,11 @@
+// A top-level await of a locally bound task: the binding is used only by
+// the await operand, so liveness must still give it a frame field.
+
+async fn g() -> int { return 41; }
+
+async fn f() -> int {
+    let t = spawn(g);
+    return t.await;
+}
+
+fn main() { print(block_on(f())); }

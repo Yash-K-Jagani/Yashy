@@ -415,23 +415,45 @@ pub fn lower_async(f: &HirFn) -> (FrameLayout, String) {
     // await and used after it lives in the frame.
     let mut live: Vec<(String, TypeKind)> = Vec::new();
     let mut used_after: Vec<String> = Vec::new();
-    for segment in segmentation.segments.iter().rev() {
+    for (seg_index, segment) in segmentation.segments.iter().enumerate().rev() {
         let mut uses = Vec::new();
         for stmt in segment {
             collect_uses(stmt, &mut uses);
+        }
+        // The await that ends this segment reads its operand at the
+        // boundary, after this segment's definitions: a binding defined
+        // here and awaited there lives in the frame like any other
+        // live-across binding. Without this the operand's alloca dies
+        // with the segment scope and the await polls null.
+        let mut boundary_uses = Vec::new();
+        if seg_index < segmentation.awaits.len() {
+            let (child, _) = &segmentation.awaits[seg_index];
+            collect_uses(
+                &HirStmt::Expr(
+                    child.clone(),
+                    yashy_hir::hir::expr_span(child),
+                    yashy_sema::hir::expr_ty(child),
+                ),
+                &mut boundary_uses,
+            );
         }
         let mut defs = Vec::new();
         for stmt in segment {
             collect_bindings(stmt, &mut defs);
         }
         for (name, ty) in &defs {
-            if used_after.iter().any(|used| used == name)
+            if (used_after.iter().any(|used| used == name)
+                || boundary_uses.iter().any(|used| used == name))
                 && !live.iter().any(|(live_name, _)| live_name == name)
             {
                 live.push((name.clone(), ty.clone()));
             }
         }
-        used_after = uses.into_iter().chain(used_after).collect::<Vec<_>>();
+        used_after = uses
+            .into_iter()
+            .chain(boundary_uses)
+            .chain(used_after)
+            .collect::<Vec<_>>();
         // Bindings of this segment that no later segment uses are dead by
         // the backwards pass; definitions in the last segment are never
         // live-across, so nothing to add for them.
