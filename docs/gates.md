@@ -1418,8 +1418,10 @@ dropped:
   the same day, with the verifier withholding `noalias`/`readonly` facts
   from any function that touches a pointer field or destructures/indexes
   a pointer tuple (such a load may alias a bare pointer parameter);
-  pointer tuple elements were admitted with it, while pointer positions
-  in enums, slices and fixed arrays stay refused. `Mutex`/`Channel` slice elements
+  pointer tuple elements were admitted with it, and pointer enum
+  payloads, slice elements and fixed-array elements after that, with the
+  same fact withholding extended to enum matches and pointer-element
+  indexing. `Mutex`/`Channel` slice elements
   followed the same day (literal/push/index/insert/remove admitted;
   `set`/`clear` refused because they would drop a handle unfreed),
   `Mutex`/`Channel` enum payloads after that, `Mutex`/`Channel` tuple
