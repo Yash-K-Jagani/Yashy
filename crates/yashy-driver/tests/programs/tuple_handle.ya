@@ -1,0 +1,11 @@
+// A `Mutex` carried as a tuple element: destructuring binds a copy of
+// the handle, which locks, unlocks, and frees exactly once.
+
+fn main() {
+    let pair = (mutex_new(), 41);
+    let (held, value) = pair;
+    held.lock();
+    print(value);
+    held.unlock();
+    held.free();
+}

@@ -14718,8 +14718,10 @@ impl<'src> Checker<'src> {
                             format!(
                                 "a tuple cannot hold `{element_ty}` (element {}): a tuple is \
                                  copied by copying its bytes, which is exact for the built-in \
-                                 number and `bool` types and for other tuples of them, and not \
-                                 yet defined for anything that owns a reference",
+                                 number and `bool` types, for tuples of them, and for a \
+                                 `Mutex` or `Channel` element under the usual free-once \
+                                 discipline, and not yet defined for anything else that \
+                                 owns a reference",
                                 index + 1
                             ),
                         );
@@ -17099,6 +17101,11 @@ fn tuple_element_is_supported(kind: &TypeKind) -> bool {
             | TypeKind::CUInt(_)
             | TypeKind::CFloat(_)
             | TypeKind::CSize
+            // Handles ride the same discipline as struct fields: the tuple
+            // is Copy, so the handle may be aliased by copies and must be
+            // freed exactly once through a binding.
+            | TypeKind::Mutex
+            | TypeKind::Channel(_)
     ) || matches!(
         kind,
         TypeKind::Tuple(elements)

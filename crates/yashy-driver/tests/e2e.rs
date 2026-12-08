@@ -591,6 +591,12 @@ fn a_mutex_carried_by_an_enum_locks_and_frees() {
 }
 
 #[test]
+fn a_mutex_carried_by_a_tuple_locks_and_frees() {
+    let output = build_and_run("tuple_handle");
+    assert_eq!(stdout_of(&output), "41\n");
+}
+
+#[test]
 fn a_mutex_field_is_admitted_but_other_handles_are_not() {
     let output = build_and_run("mutex_field");
     assert_eq!(stdout_of(&output), "2\n");

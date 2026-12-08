@@ -146,6 +146,16 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
         "fn main() { let Channel[int] a = chan_new(1); let Channel[int] b = chan_new(1); let xs = []Channel[int] { a }; xs.set(0, b); }\n",
         "overwriting it would leak it",
     );
+    // A tuple may carry a handle element, destructured into a binding
+    // that owns the one free; a pointer element stays refused.
+    let (result, _, _) = check_source(
+        "fn main() { let pair = (mutex_new(), 41); let (held, value) = pair; held.lock(); held.unlock(); held.free(); }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_error(
+        "fn main() { let pair = (alloc(1), 41); }\n",
+        "cannot hold",
+    );
 }
 
 #[test]
