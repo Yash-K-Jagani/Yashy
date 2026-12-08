@@ -1,9 +1,9 @@
 // Mapping an array: the same loop in every language, building a new array.
 //
-// Yashy builds the source by `push`, so it grows the backing array as it goes.
-// The C, Go and Rust rows size the source once; the mapped array is the size of
-// the source in every row. The Yashy row therefore includes growth work the
-// others skip, and still has to match them.
+// Every row sizes the source once before filling it -- C and Go with a sized
+// allocation, Rust with `collect` over the range, Yashy with `reserve` -- so
+// the row measures the mapping, not one language's growth sequence. The
+// mapped array is the size of the source in every row.
 //
 // The closure uses `wrapping_mul` to match the unchecked arithmetic in the
 // other rows: this row is about mapping an array, not about Yashy's overflow
@@ -11,6 +11,7 @@
 fn main() {
     const n = 10000000;
     let xs = []int {};
+    xs.reserve(n);
     let i = 0;
     while i < n {
         xs.push(i);

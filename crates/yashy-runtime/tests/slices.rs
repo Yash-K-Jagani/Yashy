@@ -63,6 +63,35 @@ fn reserving_sets_the_capacity_and_a_push_uses_it() {
 }
 
 #[test]
+fn reserving_more_keeps_the_elements_and_a_smaller_reservation_is_a_noop() {
+    unsafe {
+        let mut slice = YashySlice::default();
+        for value in [10_i64, 20, 30] {
+            push(&mut slice, value);
+        }
+        let len_before = slice.len;
+
+        yashy_slice_reserve(&mut slice, 2, 8);
+        assert_eq!(
+            slice.len, len_before,
+            "a smaller reservation changes nothing"
+        );
+        assert_eq!(values(&slice), vec![10, 20, 30]);
+
+        yashy_slice_reserve(&mut slice, 16, 8);
+        assert_eq!(slice.len, len_before, "growth keeps the length");
+        assert!(slice.cap >= 16, "growth covers the reservation");
+        assert_eq!(
+            values(&slice),
+            vec![10, 20, 30],
+            "growth copies the live elements"
+        );
+
+        yashy_slice_free(&mut slice);
+    }
+}
+
+#[test]
 fn a_capacity_without_bytes_is_repaired_by_push() {
     // A reservation that could not allocate leaves `cap` at zero, but a header
     // built by hand (or by an older compiler) can claim room it does not have.

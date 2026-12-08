@@ -583,12 +583,12 @@ int64_t yashy_tcp_set_timeout(int64_t fd, int64_t millis);
  * update the length and capacity in the caller's binding. `element_size` is the
  * element's stride in bytes; it is a compile-time constant at every call site.
  *
- * `reserve` allocates room for `cap` elements up front, so a loop that knows
- * its result length pays for one allocation instead of the doubling sequence.
- * A successful reservation starts from an empty header: any previous bytes are
- * freed and `len` is reset. It leaves the slice untouched when the size
- * overflows or the allocation fails; a header with a capacity but no bytes is
- * repaired by `push`.
+ * `reserve` ensures room for at least `cap` elements, keeping the elements
+ * already stored and the length unchanged, so a loop that knows its result
+ * length pays for one allocation instead of the doubling sequence. It is a
+ * no-op when the capacity already covers `cap`, and it leaves the slice
+ * untouched when the size overflows or the allocation fails; a header with a
+ * capacity but no bytes is repaired by `push`.
  *
  * `push` grows from 0 to 4 elements and then doubles, resizing the block with
  * `yashy_realloc`, so a slice owns exactly one live block at a time (which

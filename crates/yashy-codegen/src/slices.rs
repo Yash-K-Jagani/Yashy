@@ -731,6 +731,39 @@ pub fn gen_clear(ctx: &mut FnCtx<'_>, args: &[HirExpr]) -> GenValue {
     unit()
 }
 
+/// Lower `slice_reserve(slice, capacity) -> ()`.
+///
+/// The call is cold -- a loop reserves once before it runs -- so it gets the
+/// same copied header `push` uses on its grow path: the binding's own header
+/// never escapes to a call, and the loads around the reserve stay promotable
+/// to registers.
+pub fn gen_reserve(ctx: &mut FnCtx<'_>, args: &[HirExpr]) -> GenValue {
+    let Some((slot, ty)) = binding_slot(ctx, args) else {
+        return unit();
+    };
+    let TypeKind::Slice(element) = &ty else {
+        return unit();
+    };
+    let Some(capacity_expr) = args.get(1) else {
+        return unit();
+    };
+    let capacity = gen_expr(ctx, capacity_expr);
+    let header = ctx.alloc_slot();
+    ctx.push_alloca(format!("{header} = alloca {SLICE_REPR}"));
+    let snapshot = ctx.tmp();
+    ctx.push(format!("{snapshot} = load {SLICE_REPR}, ptr {slot}"));
+    ctx.push(format!("store {SLICE_REPR} {snapshot}, ptr {header}"));
+    ctx.push(format!(
+        "call void @yashy_slice_reserve(ptr {header}, i64 {}, i64 {})",
+        capacity.value,
+        size_of(&element.kind)
+    ));
+    let updated = ctx.tmp();
+    ctx.push(format!("{updated} = load {SLICE_REPR}, ptr {header}"));
+    ctx.push(format!("store {SLICE_REPR} {updated}, ptr {slot}"));
+    unit()
+}
+
 /// Lower `slice_reverse(slice) -> ()`.
 pub fn gen_reverse(ctx: &mut FnCtx<'_>, args: &[HirExpr]) -> GenValue {
     let Some((slot, ty)) = binding_slot(ctx, args) else {

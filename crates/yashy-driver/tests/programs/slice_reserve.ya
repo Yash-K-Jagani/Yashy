@@ -1,0 +1,43 @@
+// `reserve(capacity)` makes room for a known number of elements up front, so
+// a loop that knows its length pays for one allocation instead of the
+// doubling sequence. It keeps every element already stored, and asking for
+// less room than the array already has changes nothing.
+
+fn main() {
+    let xs = []int {};
+    xs.reserve(4);
+    xs.push(10);
+    xs.push(20);
+    xs.push(30);
+    xs.push(40);
+    xs.push(50);
+    print(xs.len());
+    for x in xs {
+        print(x);
+    }
+
+    // Reserving more keeps the elements already stored.
+    xs.reserve(16);
+    print(xs.len());
+    for x in xs {
+        print(x);
+    }
+
+    // A smaller reservation changes nothing.
+    xs.reserve(2);
+    print(xs.len());
+    for x in xs {
+        print(x);
+    }
+    xs.free();
+
+    let names = []string {};
+    names.reserve(2);
+    names.push("ada");
+    names.push("cy");
+    print(names.len());
+    for name in names {
+        print(name);
+    }
+    names.free();
+}

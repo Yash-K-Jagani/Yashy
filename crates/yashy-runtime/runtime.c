@@ -3131,20 +3131,29 @@ long long yashy_parse_f64(const yashy_str *s, double *out) {
  *   in the ABI, and faking one by aborting would make an allocation failure
  *   look like a language fault; the caller sees the element simply not arrive.
  */
+/* Ensure room for at least `cap` elements, keeping every element already
+ * stored: when the slice already has the room this is a no-op, otherwise the
+ * live elements are copied into the larger block and the old one is freed.
+ * The length never changes. A size overflow or a failed allocation leaves
+ * the slice exactly as it was, the same rule `push` follows. */
 void yashy_slice_reserve(yashy_slice *slice, long long cap, long long element_size) {
-    if (slice == NULL || cap <= 0 || element_size <= 0) {
+    char *data;
+
+    if (slice == NULL || cap <= slice->cap || element_size <= 0) {
         return;
     }
     if (cap > LLONG_MAX / element_size) {
         return;
     }
-    char *data = (char *)yashy_alloc((size_t)(cap * element_size), 8);
+    data = (char *)yashy_alloc((size_t)(cap * element_size), 8);
     if (data == NULL) {
         return;
     }
+    if (slice->data != NULL && slice->len > 0) {
+        memcpy(data, slice->data, (size_t)(slice->len * element_size));
+    }
     yashy_free(slice->data);
     slice->data = data;
-    slice->len = 0;
     slice->cap = cap;
 }
 

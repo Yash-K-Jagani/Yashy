@@ -1976,6 +1976,7 @@ fn gen_call(
         "slice_insert" => crate::slices::gen_insert(ctx, args),
         "slice_remove" => crate::slices::gen_remove(ctx, args, ty),
         "slice_clear" => crate::slices::gen_clear(ctx, args),
+        "slice_reserve" => crate::slices::gen_reserve(ctx, args),
         "slice_reverse" => crate::slices::gen_reverse(ctx, args),
         "slice_sort" => crate::slices::gen_sort(ctx, args),
         "slice_contains" => crate::slices::gen_contains(ctx, args),

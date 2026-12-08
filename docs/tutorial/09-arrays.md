@@ -60,7 +60,11 @@ wrapped read from the end.
 
 `xs.push(v)` appends one element. The first push allocates room for four, and
 later growth doubles the capacity, so building an array one element at a time
-costs amortised constant work per element. `xs.pop()` removes and returns the
+costs amortised constant work per element. `xs.reserve(n)` allocates room for
+at least `n` elements up front -- keeping every element already stored -- so a
+loop that knows its length pays for one allocation instead of the doubling
+sequence; asking for less room than the array already has changes nothing.
+`xs.pop()` removes and returns the
 last element as an `Option[T]`; it is `None` on an empty array. `pop` refuses a
 `[]string` today, because the array owns the element's reference and a removed
 element would be handed out without that ownership.
@@ -154,6 +158,7 @@ element's reference would leave the array without a matching release.
 |---|---|---|
 | `[]T { a, b }` | `[]T` | An empty literal is valid and allocates nothing. |
 | `xs.push(v)` | `void` | Appends; grows by doubling from capacity four. |
+| `xs.reserve(n)` | `void` | Room for at least `n` elements; keeps stored elements. |
 | `xs.len()` | `int` | Number of elements. |
 | `xs[i]` / `xs.get(i)` | `Option[T]` | `None` when `i` is negative or past the end. |
 | `xs.first()` / `xs.last()` | `Option[T]` | `None` on an empty array. |
@@ -362,8 +367,9 @@ that owns a reference.
   use `xs` after the call, or make a copy first with `ys.slice(0, ys.len())`.
 - **Changing an array a view borrows.** `const v = xs[0..2]; xs.push(3);`
   reports ``error: cannot change `xs` while a view of it is alive``. Any write
-  -- `push`, `pop`, `set`, `insert`, `remove`, `clear`, `reverse`, `sort`,
-  `extend`, `free`, or an assignment -- is refused until the function returns.
+  -- `push`, `pop`, `set`, `insert`, `remove`, `clear`, `reserve`, `reverse`,
+  `sort`, `extend`, `free`, or an assignment -- is refused until the function
+  returns.
 - **Naming a view.** `fn total([int] xs) -> int` reports
   ``error: a view cannot be named: bind it with `let` and use it in place``.
   Yashy cannot say which array a borrowed parameter would point at, so views

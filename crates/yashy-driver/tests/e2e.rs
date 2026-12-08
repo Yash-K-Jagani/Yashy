@@ -564,6 +564,15 @@ fn array_edit_methods_mutate_in_place() {
 }
 
 #[test]
+fn slice_reserve_preallocates_and_keeps_elements() {
+    let output = build_and_run("slice_reserve");
+    assert_eq!(
+        stdout_of(&output),
+        "5\n10\n20\n30\n40\n50\n5\n10\n20\n30\n40\n50\n5\n10\n20\n30\n40\n50\n2\nada\ncy\n"
+    );
+}
+
+#[test]
 fn array_query_methods_answer_in_options() {
     let output = build_and_run("array_query");
     assert_eq!(

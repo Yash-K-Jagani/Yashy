@@ -9206,16 +9206,11 @@ impl<'src> Checker<'src> {
                 return Some(checked);
             }
         }
-        if matches!(receiver_ty.kind, TypeKind::Slice(_)) {
-            if let Some(checked) =
-                self.check_array_method(&[receiver.to_string()], method, args, span)
-            {
-                return Some(checked);
-            }
-        }
-        // Every mutating method -- pushing, removing, sorting, freeing -- would
-        // invalidate a view of the same array. `len` and the read-only methods
-        // are fine, and a fixed array has no mutating methods at all.
+        // Every mutating method -- pushing, removing, sorting, freeing --
+        // would invalidate a view of the same array (`reserve` and `push` can
+        // move the storage out from under it). `len` and the read-only methods
+        // are fine, and a fixed array has no mutating methods at all. This
+        // runs before the slice-method dispatch below, which returns early.
         if mutates_storage(method) {
             self.reject_borrowed_write(receiver, span);
             if self
@@ -9226,6 +9221,13 @@ impl<'src> Checker<'src> {
                 // One diagnostic is enough; checking the call would report the
                 // same write again from inside the method.
                 return Some(None);
+            }
+        }
+        if matches!(receiver_ty.kind, TypeKind::Slice(_)) {
+            if let Some(checked) =
+                self.check_array_method(&[receiver.to_string()], method, args, span)
+            {
+                return Some(checked);
             }
         }
         if matches!(receiver_ty.kind, TypeKind::Str) {
@@ -9339,7 +9341,7 @@ impl<'src> Checker<'src> {
         if matches!(receiver_ty.kind, TypeKind::Slice(_)) {
             if matches!(
                 method,
-                "set" | "insert" | "remove" | "clear" | "reverse" | "sort" | "extend"
+                "set" | "insert" | "remove" | "clear" | "reverse" | "sort" | "extend" | "reserve"
             ) {
                 self.error(
                     span,
@@ -10488,7 +10490,7 @@ impl<'src> Checker<'src> {
         let arity = match method {
             "is_empty" | "first" | "last" | "clear" | "reverse" | "sort" | "enumerate" | "rev" => 0,
             "get" | "remove" | "contains" | "index_of" | "extend" | "map" | "filter" | "zip"
-            | "chain" | "take" | "skip" | "chunks" | "windows" => 1,
+            | "chain" | "take" | "skip" | "chunks" | "windows" | "reserve" => 1,
             "set" | "insert" | "slice" | "fold" => 2,
             _ => return None,
         };
@@ -10567,6 +10569,7 @@ impl<'src> Checker<'src> {
             "insert" => Some(self.check_array_insert(receiver_path, args, span)),
             "remove" => Some(self.check_array_remove(receiver_path, args, span)),
             "clear" => Some(self.check_array_mutation(receiver_path, "slice_clear", span)),
+            "reserve" => Some(self.check_array_reserve(receiver_path, args, span)),
             "reverse" => Some(self.check_array_mutation(receiver_path, "slice_reverse", span)),
             "sort" => Some(self.check_array_sort(receiver_path, span)),
             "contains" => Some(self.check_array_contains(receiver_path, args, span, false)),
@@ -11612,6 +11615,32 @@ impl<'src> Checker<'src> {
         Some(HirExpr::Call {
             callee: vec![builtin.to_string()],
             args: vec![checked],
+            unsafe_call: false,
+            span,
+            ty: prim(TypeKind::Unit),
+        })
+    }
+
+    /// `xs.reserve(capacity)`: room for at least `capacity` elements, keeping
+    /// the ones already stored. Like the other mutations the header is
+    /// rewritten in place, so the receiver has to be a binding by the time
+    /// lowering looks it up; the field-receiver path refuses it earlier.
+    fn check_array_reserve(
+        &mut self,
+        receiver_path: &[String],
+        args: &[Expr],
+        span: Span,
+    ) -> Option<HirExpr> {
+        let (checked, ty) = self.check_array_receiver(receiver_path, span)?;
+        let element = Self::array_element(&ty)?;
+        if !slice_element_is_operable(&element.kind) {
+            self.error(expr_span(&checked), unsupported_element_message(&element));
+            return None;
+        }
+        let capacity = self.check_i64_argument(&args[0])?;
+        Some(HirExpr::Call {
+            callee: vec!["slice_reserve".to_string()],
+            args: vec![checked, capacity],
             unsafe_call: false,
             span,
             ty: prim(TypeKind::Unit),
@@ -16939,6 +16968,7 @@ fn mutates_storage(method: &str) -> bool {
             | "reverse"
             | "sort"
             | "extend"
+            | "reserve"
             | "free"
     )
 }
