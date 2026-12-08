@@ -1038,10 +1038,13 @@ claimed green here.
   (the observable contract); the trace now also carries the task ids.
 
 - **TSan differential and remaining race kinds** — owner: compiler/verify.
-  The corpus harness proves E1701, E1702 and a clean program; TSan is not
-  installed here and the remaining seeded races (lock-order inversion, bare
-  `Condvar` wait) are not yet diagnostics. Closes when a TSan run and each rule
-  id are pinned in the corpus.
+  The corpus harness proves E1701, E1702 and a clean program. The seeded
+  race kinds are now diagnostics: lock-order inversion is `E1704` and the
+  bare `Condvar` wait is warning `E2004` (both 2026-12-08). Still owed is
+  the TSan run itself: clang rejects `-fsanitize=thread` for the
+  windows-msvc target (probed 2026-12-08), so it needs a Linux CI job over
+  the runtime thread harness. Closes when that run is green and each rule
+  id above is pinned in the corpus.
 
 - **Parallel iterator scaling row** — owner: compiler/stdlib. `map`, `filter`,
   `fold` and `collect` preserve order with a caller-named worker count and are
@@ -1095,6 +1098,12 @@ claimed green here.
   have explicit orderings and a concurrent harness. What remains is recording
   the ordering in the verifier effect for Phase 11B and a generic pointer type
   (the language has no phantom type parameter). Closes when both exist.
+  Probed 2026-12-08: phantom parameters are rejected (`E1510`); a `*mut T`
+  witness field would satisfy that rule, but converting between `*mut T` and
+  the int slot the opaque handle stores needs pointer↔int casts, which no
+  builtin exposes today; and the effect lattice is three booleans with no
+  ordering fact to record into. Both halves are language/effect extensions,
+  not stdlib spellings.
 
 ### Phase 11A — Representation
 
