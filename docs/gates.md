@@ -794,6 +794,18 @@ installed on the development host: its hash matches the published
 `SHA256SUMS`, and the fresh install, `doctor`, `init`, `run`, `test`, bad and
 missing checksum, offline install and uninstall all pass.
 
+**The matrix installs with the release's own installer (2026-12-08).** The
+weekly runs on 2026-11-16, 2026-11-23, 2026-11-30 and 2026-12-07 failed on all
+three platforms at `install.sh` / `install.ps1`, each saying the archive had no
+compiler binary. The cause was not the release: after `v1.0.0` the compiler was
+renamed `yashyc` and the installer's prefix layout changed, while the matrix
+copied the checkout's installer and pointed it at the older published archive.
+The matrix now extracts each archive and runs the installer it carries, then
+locates the compiler under the prefix instead of assuming a name, so a release
+is tested as its users receive it and a later rename cannot fail it. The
+checkout's installer keeps its own suite (`scripts/test-install.sh`,
+`scripts/test-install.ps1`) in `ci.yml` and the release dry run.
+
 The first tag run (43456215147) found two things that had never executed: the
 macOS probe accepted an ad-hoc signature as a release signature, and both the
 workflow and the install test expected a zip or a bare Mach-O to carry a

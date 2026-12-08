@@ -48,6 +48,11 @@ jobs:
       # the release a user downloads works, and a build from this commit would
       # answer a different question. A `run` dispatch answers the same question
       # earlier, for a dry release's bundle that was never published.
+      #
+      # Each archive carries the installer of the release that produced it, and
+      # that is the installer these steps run: the checkout's installer may have
+      # moved on (a renamed compiler, a new prefix layout), and testing it
+      # against an older release answers a question no user asks.
       - name: Download the published artifacts
         if: inputs.mode != 'run'
         shell: bash
@@ -73,39 +78,42 @@ jobs:
       - name: Install and run (Linux)
         if: runner.os == 'Linux'
         run: |
-          cp scripts/install.sh dist/install.sh
           archive=$(ls dist/yashy-*-x86_64-unknown-linux-gnu.tar.gz)
-          sh scripts/test-install.sh --archive "$archive"
+          sh scripts/test-release-install.sh --archive "$archive" --checksums dist/SHA256SUMS
 
       - name: Install and run (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $archive = (Get-ChildItem dist/yashy-*-x86_64-pc-windows-msvc.zip | Select-Object -First 1).FullName
-          pwsh scripts/test-install.ps1 -LocalArchive $archive
+          pwsh scripts/test-release-install.ps1 -Archive $archive -Checksums dist/SHA256SUMS
 
       - name: Install and run (macOS)
         if: runner.os == 'macOS'
         env:
           UNSIGNED: ${{ inputs.unsigned }}
         run: |
-          cp scripts/install.sh dist/install.sh
           archive=$(ls dist/yashy-*-aarch64-apple-darwin.zip)
           # An unsigned archive is a supported state while no Developer ID
           # certificate exists, so ask the archive rather than assume. The
           # linker ad-hoc signs every arm64 Mach-O, so only a Developer ID
           # authority means the archive went through the notary; anything else
-          # gets the install test with the signature assertions skipped and a
-          # warning that names them.
+          # says the signature half was not tested, and the install test still
+          # runs the release's own installer.
           probe="$RUNNER_TEMP/probe"
           rm -rf "$probe"
           mkdir -p "$probe"
           unzip -q "$archive" -d "$probe"
+          binary=$(find "$probe" -type f \( -name yashyc -o -name yashy \) | head -n 1)
+          [ -n "$binary" ] || { echo "::error::the archive has no compiler binary"; exit 1; }
           if [ "$UNSIGNED" = "true" ] ||
-            ! codesign -dv --verbose=4 "$probe"/*/yashyc 2>&1 |
+            ! codesign -dv --verbose=4 "$binary" 2>&1 |
               grep -q '^Authority=Developer ID Application'; then
-            echo "::warning::the archive is signed ad hoc, not with a Developer ID: signature, notarisation and Gatekeeper assertions are skipped"
-            sh scripts/test-install.sh --archive "$archive" --unsigned
+            echo "::warning::the archive is signed ad hoc, not with a Developer ID: notarisation and Gatekeeper assertions are skipped"
           else
-            sh scripts/test-install.sh --archive "$archive"
+            codesign --verify --strict --verbose=2 "$binary" ||
+              { echo "::error::the binary's signature does not verify"; exit 1; }
+            spctl -a -t exec -vvv "$binary" ||
+              { echo "::error::Gatekeeper did not accept the binary"; exit 1; }
           fi
+          sh scripts/test-release-install.sh --archive "$archive" --checksums dist/SHA256SUMS
