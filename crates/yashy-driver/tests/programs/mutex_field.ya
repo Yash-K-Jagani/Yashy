@@ -11,13 +11,11 @@ pub struct Guard {
 
 impl Guard {
     pub fn lock_guard(self) {
-        const h = self.handle;
-        h.lock();
+        self.handle.lock();
     }
 
     pub fn unlock_guard(self) {
-        const h = self.handle;
-        h.unlock();
+        self.handle.unlock();
     }
 
     pub fn free(self) {

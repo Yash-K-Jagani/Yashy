@@ -9395,6 +9395,26 @@ impl<'src> Checker<'src> {
                 return Some(self.check_map_builtin(builtin, &call_args, span).flatten());
             }
         }
+        if matches!(receiver_ty.kind, TypeKind::Mutex) {
+            if let Some(builtin) = builtin_method_name(method, &receiver_ty.kind) {
+                // Lock/unlock borrow the handle, so a field receiver is
+                // fine; free spends it and keeps the binding requirement.
+                if builtin == "mutex_free" {
+                    self.error(
+                        span,
+                        format!(
+                            "`{method}` needs a binding as the receiver: \
+                             bind the field first (`const h = ...; h.{method}()`)"
+                        ),
+                    );
+                    return Some(None);
+                }
+                let mut call_args = Vec::with_capacity(args.len().saturating_add(1));
+                call_args.push(receiver_ast);
+                call_args.extend(args.iter().cloned());
+                return Some(self.check_thread_builtin(builtin, &call_args, span).flatten());
+            }
+        }
         if method == "len" {
             return Some(self.check_len_builtin(&[receiver_ast], span));
         }
@@ -12648,7 +12668,11 @@ impl<'src> Checker<'src> {
             );
             return None;
         };
-        if path.len() != 1 {
+        if path.len() != 1 && name == "mutex_free" {
+            // Freeing through a field would leave the aggregate holding a
+            // spent handle; bind the field first (`const h = self.handle;
+            // h.free()`), as `Vec::free` frees its slice. Lock/unlock only
+            // borrow the handle, so a field receiver is fine for them.
             self.error(
                 *ident_span,
                 format!("`{name}` needs a mutex binding, not a field access"),

@@ -96,6 +96,19 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
         "cannot hold",
     );
     assert_error("enum E { A(Mutex) }\nfn main() { }\n", "cannot hold");
+    // Locking through the field is fine; freeing through it is not: free
+    // spends the handle, so it keeps the binding requirement.
+    let (result, _, _) = check_source(
+        "struct Guard { handle: Mutex }\n\
+         impl Guard { pub fn go(self) { self.handle.lock(); self.handle.unlock(); } }\n\
+         fn main() { let g = Guard { handle: mutex_new() }; g.go(); }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_error(
+        "struct Guard { handle: Mutex }\n\
+         fn main() { let g = Guard { handle: mutex_new() }; g.handle.free(); }\n",
+        "bind the field first",
+    );
 }
 
 #[test]

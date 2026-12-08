@@ -1097,8 +1097,9 @@ claimed green here.
   as warning `E2004` (a wait whose observed generation did not come from
   `generation()` on the same condvar in the same function). `Mutex` struct
   fields were admitted 2026-12-08 under the slice-field discipline (struct
-  is `Copy`; free exactly once through a bound copy), which is the shape a
-  guard needs. `Locked[T]` as a language-level guard type still needs
+  is `Copy`; free exactly once through a bound copy), and `lock`/`unlock`
+  on a field receiver followed the same day (free keeps the binding
+  requirement). `Locked[T]` as a language-level guard type still needs
   consumption semantics — an `unlock` that spends the guard — plus a
   field-address expression for typed access; structs are `Copy` today, so
   a copied guard could unlock twice. It lands with aggregate ownership.
