@@ -65,11 +65,14 @@ void yashy_sched_dump(FILE *out, long long seq);
  * Windows fiber's context is an opaque OS object, so capture returns
  * NULL there (restart-and-replay remains the Windows mechanism).
  * The main task's own stack/context are excluded by design — main is
- * the driver of the rewind, as in restart-and-replay. Heap objects
- * the stacks point to are not copied; their mutations do not rewind.
- * Contract: no task or channel is freed between capture and restore
- * (a debugger stop-the-world point satisfies this), and restore runs
- * on the main task. */
+ * the driver of the rewind, as in restart-and-replay. With heap
+ * tracking on (`YASHY_CHECKPOINT_HEAP=1`) the checkpoint also carries
+ * a heap snapshot (see yashy_runtime.h), so the bytes and liveness of
+ * blocks the stacks point to rewind too; with it off, only the
+ * scheduler/channel/lock state is copied. Contract: no task, channel
+ * or mutex is freed between capture and restore (a debugger
+ * stop-the-world point satisfies this), and restore runs on the main
+ * task. */
 typedef struct sched_checkpoint sched_checkpoint;
 
 /* Capture now. When called from a spawned task, the capture point is
@@ -84,11 +87,14 @@ void yashy_sched_checkpoint_free(sched_checkpoint *checkpoint);
 /* Lock-state bridge (implemented by runtime.c, where the live-mutex
  * registry lives). The scheduler checkpoints also carry, per live
  * mutex, its creation id and current holder task id, so a rewind does
- * not leave a mutex owned by a task that never took it. The restore
- * refuses (returns 0) when a captured mutex is no longer live. */
+ * not leave a mutex owned by a task that never took it. `relink`
+ * rebuilds the registry from the captured ids and is called before a
+ * heap restore, which releases the mutexes created after the capture;
+ * both refuse (return 0) when a captured mutex is no longer live. */
 long long yashy_sched_mutex_snapshot_count(void);
 long long yashy_sched_mutex_snapshot_save(long long *ids, long long *holders,
                                           long long max);
+int yashy_sched_mutex_snapshot_relink(const long long *ids, long long count);
 int yashy_sched_mutex_snapshot_restore(const long long *ids,
                                        const long long *holders,
                                        long long count);

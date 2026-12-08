@@ -1082,10 +1082,27 @@ claimed green here.
   and the worker replays its sends with the mutex handed back); POSIX
   passes it, Windows reports `unsupported` by design because a fiber
   context is an opaque OS object — restart-and-replay remains the
-  Windows mechanism. Still open in this row: driver-side checkpoints
+  Windows mechanism. **Heap snapshot (2026-12-08, same row):** with
+  `YASHY_CHECKPOINT_HEAP=1` the untracked allocation interface
+  (`alloc_interface.c`) catalogues every block (pointer, size,
+  liveness) and a free retains the block instead of releasing it, so a
+  checkpoint can restore bytes and liveness without aliasing recycled
+  memory. A capture copies every live block's bytes plus the size-class
+  bins and the tracked-interface live-allocation counter; a restore copies
+  them back, releases the blocks allocated after the capture, puts the bins
+  and the counter back (so a leak report describes the restored timeline)
+  and refuses when a captured address is missing. Mutex storage is marked
+  opaque (an OS lock is not byte-snapshottable) and its holder rides with
+  the scheduler checkpoint. The same scenario now also mutates a captured
+  block, allocates one, frees the captured one and asserts the bytes,
+  liveness, counter and catalogue size come back. Still open in this row: driver-side checkpoints
   every N events with the schema-2 records (so a replay can start at
-  the nearest checkpoint instead of event 0), the heap-page snapshot,
-  DAP reverse stepping (phase 3), and the toolchain archive hash above.
+  the nearest checkpoint instead of event 0), recording the heap
+  snapshot into the trace, DAP reverse stepping (phase 3), and the
+  toolchain archive hash above. Two boundaries are named, not hidden:
+  retained frees mean a checkpoint session holds freed memory until it
+  ends, and only blocks that move through the runtime's allocation
+  interface are catalogued (FFI memory is outside it by design).
   The design also records one plain limitation — a checkpoint
   page cannot both avoid recording a secret and restore the bytes it was
   written to, so redacted spans make the affected step a refusal.

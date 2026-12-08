@@ -294,6 +294,12 @@ static void yashy_sched_exit(void) {
 }
 
 void yashy_runtime_init(void) {
+    /* Heap checkpoints are opt-in and must be decided before any runtime
+     * allocation, so the catalogue sees every block the run touches. */
+    const char *heap_checkpoint = getenv("YASHY_CHECKPOINT_HEAP");
+    if (heap_checkpoint != NULL && heap_checkpoint[0] == '1') {
+        yashy_heap_checkpoint_enable();
+    }
     yashy_stdout_binary();
     yashy_sample_configure();
     /* Decide tracing here, before any task can run: the table is allocated on
@@ -532,6 +538,13 @@ long long yashy_live_allocations_now(void) {
     return yashy_live_allocations;
 }
 
+/* A heap checkpoint rewinds the count with the blocks: a restored timeline's
+ * leak report must describe the timeline, not the discarded one. Per-call-site
+ * profiling counters stay monotonic — they are statistics, not state. */
+void yashy_live_allocations_force(long long value) {
+    yashy_live_allocations = value;
+}
+
 /* Registers the report. `yashy_runtime_init` calls this once at program entry,
  * and the allocation paths call it too so a runtime test that links the
  * allocator without the entry point still gets the line. The flag makes the
@@ -696,6 +709,24 @@ static void yashy_pool_free(void *user, int cls) {
     yashy_pool_lock_release();
     if (!keep) {
         yashy_os_free(((void **)user)[-2]);
+    }
+}
+
+/* The bins are part of a heap checkpoint: a block that was free at the
+ * capture point must be free again after a restore, or the restored
+ * free-list links and the bin heads disagree. */
+void yashy_pool_checkpoint_save(void **heads, int *depths, int count) {
+    for (int i = 0; i < count && i < (int)YASHY_POOL_CLASS_COUNT; i++) {
+        heads[i] = yashy_pool_heads[i];
+        depths[i] = yashy_pool_depths[i];
+    }
+}
+
+void yashy_pool_checkpoint_restore(void *const *heads, const int *depths,
+                                   int count) {
+    for (int i = 0; i < count && i < (int)YASHY_POOL_CLASS_COUNT; i++) {
+        yashy_pool_heads[i] = heads[i];
+        yashy_pool_depths[i] = depths[i];
     }
 }
 
@@ -4276,6 +4307,27 @@ long long yashy_sched_mutex_snapshot_save(long long *ids, long long *holders,
     return at;
 }
 
+int yashy_sched_mutex_snapshot_relink(const long long *ids, long long count) {
+    /* Validate first: every captured mutex must still be catalogued. */
+    for (long long i = 0; i < count; i++) {
+        if (yashy_mutex_by_id(ids[i]) == NULL) {
+            return 0;
+        }
+    }
+    /* Saved order is newest first, so walk it backwards to build the
+     * list oldest-first. Used before a heap restore, which releases the
+     * mutexes created after the capture: the registry must no longer
+     * point at them. */
+    yashy_mutex *head = NULL;
+    for (long long i = count; i-- > 0;) {
+        yashy_mutex *m = yashy_mutex_by_id(ids[i]);
+        m->next_all = head;
+        head = m;
+    }
+    yashy_mutexes_live = head;
+    return 1;
+}
+
 int yashy_sched_mutex_snapshot_restore(const long long *ids,
                                        const long long *holders,
                                        long long count) {
@@ -4316,6 +4368,9 @@ yashy_mutex *yashy_mutex_new(void) {
     mutex->holder = -1;
     mutex->next_all = yashy_mutexes_live;
     yashy_mutexes_live = mutex;
+    /* The OS lock cannot be byte-snapshotted soundly; its holder id
+     * rides with the scheduler checkpoint instead. */
+    yashy_heap_checkpoint_opaque(mutex);
     return mutex;
 }
 
@@ -4348,7 +4403,12 @@ void yashy_mutex_free(yashy_mutex *mutex) {
     if (*link == mutex) {
         *link = mutex->next_all;
     }
-    yashy_os_lock_destroy(&mutex->lock);
+    /* While a checkpoint may be alive, the storage is retained by the
+     * catalogue and a restore can resurrect this mutex, so its OS lock
+     * is left initialised. */
+    if (!yashy_heap_checkpoint_enabled()) {
+        yashy_os_lock_destroy(&mutex->lock);
+    }
     yashy_os_free(mutex);
 }
 

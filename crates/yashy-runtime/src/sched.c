@@ -363,7 +363,10 @@ static void sched_dump_task(FILE *out, const sched_task *t) {
  * Restore copies it all back. POSIX only — a Windows fiber context
  * is an opaque OS object and cannot be copied (see yashy_sched.h).
  * The main task's stack/context are not captured: main drives the
- * rewind, and its own continuation is wherever the caller is.
+ * rewind, and its own continuation is wherever the caller is. When
+ * heap tracking is on, the checkpoint also carries a heap snapshot;
+ * restore then rewinds heap bytes/liveness and relinks the scheduler
+ * registries (task array, channel list, mutex list) into it.
  */
 
 typedef struct {
@@ -421,6 +424,13 @@ struct sched_checkpoint {
     long long mutex_count;
     long long *mutex_ids;
     long long *mutex_holders;
+    /* Heap snapshot and the scheduler globals that point into it
+     * (captured only when heap tracking is on; restore uses them to
+     * relink the registries after the heap rewinds). */
+    yashy_heap_checkpoint *heap;
+    sched_task **tasks_array;
+    long long task_cap;
+    sched_chan *chans_head;
 };
 
 #if defined(_WIN32)
@@ -496,6 +506,7 @@ static void sched_checkpoint_dispose(sched_checkpoint *cp) {
     if (cp == NULL) {
         return;
     }
+    yashy_heap_checkpoint_free(cp->heap);
     for (long long i = 0; i < cp->task_count; i++) {
         yashy_os_free(cp->tasks[i].block_item);
         yashy_os_free(cp->tasks[i].stack);
@@ -517,13 +528,20 @@ sched_checkpoint *yashy_sched_checkpoint_capture(void) {
     if (!g_sched.active) {
         return NULL;
     }
+    /* The checkpoint's own buffers are not part of the heap it
+     * snapshots: bracket every allocation and the heap capture itself. */
+    yashy_heap_checkpoint_freeze();
     sched_checkpoint *cp =
         (sched_checkpoint *)yashy_os_calloc(1, sizeof *cp);
     if (cp == NULL) {
+        yashy_heap_checkpoint_unfreeze();
         return NULL;
     }
     cp->vclock = g_sched.vclock;
     cp->task_count = g_sched.task_count;
+    cp->tasks_array = g_sched.tasks;
+    cp->task_cap = g_sched.task_cap;
+    cp->chans_head = g_chans_live;
     long long nchans = 0;
     for (sched_chan *c = g_chans_live; c != NULL; c = c->next_all) {
         nchans++;
@@ -549,11 +567,22 @@ sched_checkpoint *yashy_sched_checkpoint_capture(void) {
         (cp->mutex_count > 0 &&
          (cp->mutex_ids == NULL || cp->mutex_holders == NULL))) {
         sched_checkpoint_dispose(cp);
+        yashy_heap_checkpoint_unfreeze();
         return NULL;
     }
     if (cp->mutex_count > 0) {
         (void)yashy_sched_mutex_snapshot_save(
             cp->mutex_ids, cp->mutex_holders, cp->mutex_count);
+    }
+    /* Take the heap snapshot before the continuation is captured: the
+     * resumed stack copy (below) must be the one the scheduler restore
+     * writes last, and the snapshot must not include the capture frame's
+     * stage flag in its pre-set state. */
+    cp->heap = yashy_heap_checkpoint_capture();
+    if (yashy_heap_checkpoint_enabled() && cp->heap == NULL) {
+        sched_checkpoint_dispose(cp);
+        yashy_heap_checkpoint_unfreeze();
+        return NULL;
     }
 
     /* The running spawned task (if any) captures its own continuation
@@ -571,6 +600,7 @@ sched_checkpoint *yashy_sched_checkpoint_capture(void) {
             rt->stack = (unsigned char *)yashy_os_malloc(running->stack_size);
             if (rt->stack == NULL) {
                 sched_checkpoint_dispose(cp);
+                yashy_heap_checkpoint_unfreeze();
                 return NULL;
             }
         }
@@ -578,10 +608,12 @@ sched_checkpoint *yashy_sched_checkpoint_capture(void) {
                                          running->stack_size, running->stack);
         cp->returns++;
         if (resumed > 0) {
+            yashy_heap_checkpoint_unfreeze();
             return cp;
         }
         if (resumed < 0) {
             sched_checkpoint_dispose(cp);
+            yashy_heap_checkpoint_unfreeze();
             return NULL;
         }
     } else {
@@ -694,6 +726,7 @@ sched_checkpoint *yashy_sched_checkpoint_capture(void) {
         }
         at++;
     }
+    yashy_heap_checkpoint_unfreeze();
     return cp;
 }
 
@@ -737,22 +770,43 @@ int yashy_sched_checkpoint_restore(sched_checkpoint *cp) {
             return 0;
         }
     }
-    /* Locks validate and re-apply first, so a stale mutex refuses the
-     * whole restore before any task or channel is touched. */
+    int heap_mode = cp->heap != NULL;
+    if (heap_mode) {
+        /* The heap restore rewinds program bytes and releases the
+         * blocks created after the capture. Point the registries at
+         * their captured counterparts first: the captured mutex
+         * structs are about to be resurrected and the later ones freed,
+         * so the registry must no longer link them. */
+        if (!yashy_sched_mutex_snapshot_relink(
+                cp->mutex_ids, cp->mutex_count)) {
+            return 0;
+        }
+        if (!yashy_heap_checkpoint_restore(cp->heap)) {
+            return 0;
+        }
+        g_sched.tasks = cp->tasks_array;
+        g_sched.task_cap = cp->task_cap;
+        g_chans_live = cp->chans_head;
+    }
     if (!yashy_sched_mutex_snapshot_restore(
             cp->mutex_ids, cp->mutex_holders, cp->mutex_count)) {
         return 0;
     }
 
-    /* Tasks spawned after the capture never happened. */
-    for (long long i = cp->task_count; i < g_sched.task_count; i++) {
-        sched_task *t = g_sched.tasks[i];
-        if (t != NULL) {
-            yashy_os_free(t->block_item);
-            yashy_os_free(t->stack);
-            yashy_os_free(t->arg);
-            yashy_os_free(t);
-            g_sched.tasks[i] = NULL;
+    if (!heap_mode) {
+        /* Tasks spawned after the capture never happened. With a heap
+         * checkpoint they were already released by the heap restore,
+         * and the captured task array (with its captured slots) was
+         * put back above. */
+        for (long long i = cp->task_count; i < g_sched.task_count; i++) {
+            sched_task *t = g_sched.tasks[i];
+            if (t != NULL) {
+                yashy_os_free(t->block_item);
+                yashy_os_free(t->stack);
+                yashy_os_free(t->arg);
+                yashy_os_free(t);
+                g_sched.tasks[i] = NULL;
+            }
         }
     }
     g_sched.task_count = cp->task_count;

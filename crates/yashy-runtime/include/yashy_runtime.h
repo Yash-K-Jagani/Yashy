@@ -204,6 +204,61 @@ static YASHY_ALWAYS_INLINE int yashy_pool_classify(size_t wanted) {
  * tag to route the block back to its bin or to the OS. */
 void *yashy_pool_alloc(int cls, size_t wanted, int zero);
 
+/* ---- Heap checkpoints ----
+ *
+ * While tracking is enabled (`YASHY_CHECKPOINT_HEAP=1`, read once at
+ * program entry, before user code), every block moving through the
+ * untracked allocation interface above is catalogued with its size and
+ * liveness, and a free retains the block instead of releasing it: a
+ * scheduler checkpoint may still point at it, and recycled memory
+ * would make the restored pointers alias. A capture copies every live
+ * block's bytes, the opaque flag and the size-class bins; a restore
+ * copies the bytes back, frees the blocks allocated after the capture
+ * and puts the bins back. Blocks marked opaque keep their bytes (their
+ * storage is a platform handle the wrapper re-initialises: a mutex's
+ * `pthread_mutex_t`); mutex holder ids ride with the scheduler
+ * checkpoint instead.
+ *
+ * This is a debugging mode, not a build mode: with tracking off each
+ * wrapper pays one flag test. The capture buffers themselves are
+ * allocated through libc directly, never through the interface, so a
+ * snapshot cannot contain itself.
+ *
+ * The ladder is explicit: the block registry answers "what was
+ * allocated", the capture answers "what did it hold", and the
+ * scheduler restore is what makes addresses valid again by restoring
+ * `g_sched.tasks`/channel registry pointers that point into this heap. */
+typedef struct yashy_heap_checkpoint yashy_heap_checkpoint;
+
+void yashy_heap_checkpoint_enable(void);
+int yashy_heap_checkpoint_enabled(void);
+/* Nested brackets around the checkpoint machinery's own allocations. */
+void yashy_heap_checkpoint_freeze(void);
+void yashy_heap_checkpoint_unfreeze(void);
+/* Mark `ptr`'s bytes as not-to-copy on restore (still tracked for
+ * liveness). Called by the mutex constructor. */
+void yashy_heap_checkpoint_opaque(void *ptr);
+yashy_heap_checkpoint *yashy_heap_checkpoint_capture(void);
+int yashy_heap_checkpoint_restore(yashy_heap_checkpoint *checkpoint);
+void yashy_heap_checkpoint_free(yashy_heap_checkpoint *checkpoint);
+/* Catalogue size, for tests and diagnostics: live blocks and bytes
+ * (a retained freed block is neither). */
+size_t yashy_heap_checkpoint_live_blocks(void);
+size_t yashy_heap_checkpoint_live_bytes(void);
+
+/* runtime.c: the size-class bins, saved and restored with a heap
+ * checkpoint (the arrays are `YASHY_POOL_CLASS_COUNT` long). */
+void yashy_pool_checkpoint_save(void **heads, int *depths, int count);
+void yashy_pool_checkpoint_restore(void *const *heads, const int *depths,
+                                   int count);
+
+/* runtime.c: the tracked interface's live-allocation counter, saved and
+ * restored with a heap checkpoint so a leak report describes the restored
+ * timeline. (Per-call-site profiling counters deliberately stay
+ * monotonic; they are statistics, not program state.) */
+long long yashy_live_allocations_now(void);
+void yashy_live_allocations_force(long long value);
+
 static YASHY_ALWAYS_INLINE void *yashy_alloc_with(long long size,
                                                   size_t alignment,
                                                   int zero) {

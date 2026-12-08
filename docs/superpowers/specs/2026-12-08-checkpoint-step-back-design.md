@@ -67,6 +67,16 @@ bit-identically:
   too. Copying whole in-use pages is deliberately simple: dirty-page
   tracking (write-protect faults) is a later optimization, not a
   correctness requirement, and the budget (question 3) bounds the cost.
+  *Implemented 2026-12-08 as a block catalogue instead of page copies:*
+  the runtime serves every block from libc through one interface
+  (`alloc_interface.c`), so with `YASHY_CHECKPOINT_HEAP=1` that
+  interface records each block's pointer, size and liveness and retains
+  freed blocks, a capture copies the live blocks' bytes plus the
+  size-class bins and the tracked live-allocation counter, and a restore
+  copies them back, releases the blocks created after the capture and
+  refuses on a missing address. The observable guarantee (bytes,
+  liveness and the leak count rewind, addresses do not alias) is the one
+  this bullet asks for; retained frees are the debug-mode price.
 
 What a checkpoint does **not** contain: OS-thread state (deterministic
 mode has one thread by construction), FFI memory the program wrote
@@ -171,9 +181,15 @@ channel decisions, and the debugger cannot name what it stopped on.
    channel rings/wait queues, ready order and (through a runtime
    bridge) mutex holders; a worker rewound from a capture replays its
    sends and gets its held mutex back. `cargo test -p yashy-runtime
-   --test sched` is the gate; Windows refuses capture by name.
-   Remaining for 2b: driver-side N-event checkpoints in the trace
-   (schema 2), heap-page copy, and nearest-checkpoint replay. Gate:
+   --test sched` is the gate; Windows refuses capture by name. The
+   block catalogue (`alloc_interface.c`, enabled by
+   `YASHY_CHECKPOINT_HEAP=1`) gives the same checkpoint heap bytes and
+   liveness: frees are retained while tracking, a capture copies live
+   block bytes, the size-class bins and the leak counter, and a restore
+   copies them back and releases the blocks allocated after the capture.
+   Remaining for
+   2b: driver-side N-event checkpoints in the trace (schema 2), writing
+   the heap snapshot into the trace, and nearest-checkpoint replay. Gate:
    `cargo test -p yashy-driver --test reverse_step` — a recorded
    multi-task program steps backward over a channel receive and a
    lock acquire, sees the same values forward stepping saw, resumes

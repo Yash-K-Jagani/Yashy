@@ -12,6 +12,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define BIG 1000000LL
 
@@ -40,18 +41,23 @@ static void map_worker(void *raw) {
 }
 
 /* Checkpoint scenario (`sched checkpoint`): the worker locks a mutex,
- * captures a checkpoint while holding it, then unlocks and sends two
- * more values; main receives all three, restores the checkpoint, and
- * the rewound worker announces itself with a marker before unlocking
- * and repeating the two sends. The dump right after the restore must
- * name the worker as the mutex holder again. On Windows capture
- * refuses (fiber contexts are not copyable) and the scenario reports
- * `unsupported`. */
+ * captures a checkpoint while holding it, then mutates a heap block,
+ * allocates another one, frees the first and sends two more values.
+ * Main receives all three, restores the checkpoint, verifies the heap
+ * bytes and liveness are back (and the blocks allocated after the
+ * capture are gone), and the rewound worker announces itself with a
+ * marker before repeating. The mutex must still be held by the worker
+ * after the restore. On Windows capture refuses (fiber contexts are
+ * not copyable) and the scenario reports `unsupported`. */
 static sched_checkpoint *g_checkpoint = NULL;
+static size_t g_heap_live_at_capture = 0;
+static long long g_live_allocs_at_capture = 0;
+static const char g_captured_bytes[] = "captured";
 
 struct checkpoint_args {
     sched_chan *out;
     yashy_mutex *lock;
+    unsigned char *data;
 };
 
 static void checkpoint_worker(void *raw) {
@@ -59,10 +65,19 @@ static void checkpoint_worker(void *raw) {
     long long one = 1, two = 2, three = 3, marker = 99;
     yashy_mutex_lock(a->lock);
     (void)yashy_sched_chan_send(a->out, &one, sizeof one);
+    g_heap_live_at_capture = yashy_heap_checkpoint_live_blocks();
+    g_live_allocs_at_capture = yashy_live_allocations_now();
     g_checkpoint = yashy_sched_checkpoint_capture();
     if (g_checkpoint != NULL && yashy_sched_checkpoint_returns(g_checkpoint) > 1) {
         (void)yashy_sched_chan_send(a->out, &marker, sizeof marker);
     }
+    /* Post-capture heap churn: overwrite the block, allocate a new one,
+     * then free the captured block. All three must rewind. */
+    a->data[0] = 'X';
+    unsigned char *later = (unsigned char *)yashy_alloc(32, 1);
+    later[0] = 'B';
+    yashy_free(later);
+    yashy_free(a->data);
     yashy_mutex_unlock(a->lock);
     (void)yashy_sched_chan_send(a->out, &two, sizeof two);
     (void)yashy_sched_chan_send(a->out, &three, sizeof three);
@@ -78,13 +93,18 @@ static int checkpoint_recv(sched_chan *out, long long want) {
 }
 
 static int checkpoint_main(void) {
+    /* Heap tracking must be on before anything the checkpoint may
+     * reference is allocated. */
+    yashy_heap_checkpoint_enable();
     yashy_sched_init(0);
     sched_chan *out = yashy_sched_chan_new(4);
     yashy_mutex *lock = yashy_mutex_new();
-    if (out == NULL || lock == NULL) {
+    unsigned char *data = (unsigned char *)yashy_alloc(16, 1);
+    if (out == NULL || lock == NULL || data == NULL) {
         return 2;
     }
-    struct checkpoint_args args = {out, lock};
+    memcpy(data, g_captured_bytes, sizeof g_captured_bytes);
+    struct checkpoint_args args = {out, lock, data};
     int handle = yashy_sched_spawn(checkpoint_worker, &args, sizeof args);
     if (handle <= 0) {
         return 2;
@@ -99,6 +119,9 @@ static int checkpoint_main(void) {
         yashy_sched_join(handle);
         yashy_sched_chan_free(out);
         yashy_mutex_free(lock);
+        /* `data` was freed by the worker's post-capture churn: without a
+         * rewind that free stands, and freeing it again would corrupt
+         * the class bin. */
         return 0;
     }
     if (!yashy_sched_checkpoint_restore(g_checkpoint)) {
@@ -112,6 +135,33 @@ static int checkpoint_main(void) {
         printf("checkpoint: mutex holder %lld after restore\n", holder);
         return 3;
     }
+    /* Heap: the captured bytes are back, the freed block is live again,
+     * and the catalogue size is the capture-time one (the block the
+     * worker allocated after the capture is gone). */
+    if (memcmp(data, g_captured_bytes, sizeof g_captured_bytes) != 0) {
+        printf("checkpoint: heap bytes not rewound (%02x)\n", data[0]);
+        return 3;
+    }
+    size_t live_now = yashy_heap_checkpoint_live_blocks();
+    if (live_now != g_heap_live_at_capture) {
+        printf("checkpoint: %zu live blocks, %zu at capture\n", live_now,
+               g_heap_live_at_capture);
+        return 3;
+    }
+    /* The leak counter describes the restored timeline: the worker's
+     * post-capture free of `data` must not leave the count short. */
+    long long allocs_now = yashy_live_allocations_now();
+    if (allocs_now != g_live_allocs_at_capture) {
+        printf("checkpoint: %lld live allocations, %lld at capture\n",
+               allocs_now, g_live_allocs_at_capture);
+        return 3;
+    }
+    void *reused = yashy_alloc(16, 1);
+    if (reused == data) {
+        printf("checkpoint: freed block was recycled\n");
+        return 3;
+    }
+    yashy_free(reused);
     ok = checkpoint_recv(out, 99) && checkpoint_recv(out, 2) &&
          checkpoint_recv(out, 3);
     yashy_sched_join(handle);
