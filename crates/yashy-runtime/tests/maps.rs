@@ -360,8 +360,17 @@ fn null_and_invalid_tables_are_rejected_without_crashing() {
         // is a null table rather than a table that faults on insert.
         assert!(yashy_map_new(3, 8, 0, 8).is_null());
         assert!(yashy_map_new(0, 0, 0, 8).is_null());
-        assert!(yashy_map_new(0, 8, 7, 8).is_null());
+        assert!(yashy_map_new(0, 8, 9, 8).is_null());
         assert!(yashy_map_new(0, 8, 0, 0).is_null());
+
+        // Value kinds 7 (task) and 8 (Option of task) are accepted; no
+        // frames are inserted here, so nothing reaches the drop path.
+        let tasks = yashy_map_new(0, 8, 7, 8);
+        assert!(!tasks.is_null(), "kind 7 must create the table");
+        yashy_map_free(tasks);
+        let maybe_tasks = yashy_map_new(0, 8, 8, 16);
+        assert!(!maybe_tasks.is_null(), "kind 8 must create the table");
+        yashy_map_free(maybe_tasks);
     }
 }
 

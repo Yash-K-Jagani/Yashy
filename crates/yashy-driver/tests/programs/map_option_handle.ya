@@ -1,0 +1,17 @@
+// A map of `Option[Mutex]` values: overwriting releases the old
+// handle through the option tag, and the surviving handle is freed
+// through the `get` copy. Pins the 16-byte option stride — the
+// payload word rides at offset 8, not in the tag's padding.
+
+fn main() {
+    let map[string]Option[Mutex] guards = map_new();
+    guards.insert("a", Some(mutex_new()));
+    guards.insert("a", Some(mutex_new()));
+    if let Some(Some(m)) = guards.get("a") {
+        m.lock();
+        m.unlock();
+        print(41);
+        m.free();
+    }
+    guards.free();
+}

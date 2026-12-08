@@ -873,7 +873,7 @@ void yashy_slice_slice_strings(yashy_slice *out, yashy_slice *source,
  * A map value is an opaque pointer to an open-addressing table. `map_new`
  * records the *key kind* once -- 0 = `i64`, 1 = `bool`, 2 = `string` -- and
  * the *value kind* -- 0 = plain bytes, 1 = `Mutex`, 2 = `Channel`,
- * 3 = pointer, 4/5/6 = `Option` of those -- plus the two element strides,
+ * 3 = pointer, 7 = `Task`, 4/5/6/8 = `Option` of those -- plus the two element strides,
  * and every later call is just the table, a key slot and a value slot. The
  * table allocates its arrays on the first insert. Overwriting an existing
  * key releases the old value when the value kind names a handle, so a

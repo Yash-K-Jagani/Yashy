@@ -37,10 +37,14 @@ fn key_kind(kind: &TypeKind) -> Option<i64> {
 /// a value string for the call, so the map's stride stays a pointer even though
 /// `size_of(Str)` is now the 56-byte value layout used by slices and structs.
 fn map_elem_size(kind: &TypeKind) -> u64 {
-    if matches!(kind, TypeKind::Str) {
-        8
-    } else {
-        size_of(kind)
+    match kind {
+        TypeKind::Str => 8,
+        // `size_of` falls back to one word for `Option`, but the admitted
+        // map-value options all wrap a word-sized handle or pointer, so
+        // their `{ i8, payload }` repr is 16 bytes with the payload at
+        // offset 8 — the stride the runtime's overwrite release reads.
+        TypeKind::Option(_) => 16,
+        _ => size_of(kind),
     }
 }
 
@@ -77,18 +81,21 @@ pub fn gen_new(ctx: &mut FnCtx<'_>, ty: &TypeKind) -> GenValue {
 }
 
 /// The value-kind code `hashmap.c` expects: 0 plain bytes, 1 `Mutex`,
-/// 2 `Channel`, 3 pointer, 4/5/6 `Option` of those. The runtime uses it
-/// only to release a handle being overwritten; everything else about the
-/// value is opaque bytes to it.
+/// 2 `Channel`, 3 pointer, 7 `Task`, 4/5/6/8 `Option` of those. The
+/// runtime uses it only to release a handle being overwritten (a task
+/// frame through `yashy_task_drop`); everything else about the value is
+/// opaque bytes to it.
 fn value_kind(kind: &TypeKind) -> i64 {
     match kind {
         TypeKind::Mutex => 1,
         TypeKind::Channel(_) => 2,
         TypeKind::Ptr(_) | TypeKind::CPtr(_) => 3,
+        TypeKind::Task(_) => 7,
         TypeKind::Option(inner) => match inner.kind {
             TypeKind::Mutex => 4,
             TypeKind::Channel(_) => 5,
             TypeKind::Ptr(_) | TypeKind::CPtr(_) => 6,
+            TypeKind::Task(_) => 8,
             _ => 0,
         },
         _ => 0,

@@ -175,6 +175,34 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
         "struct Box { handle: Option[*mut int] }\nfn main() { }\n",
         "cannot hold",
     );
+    // A map may hold `Task` values (bare or `Option` of task): inserting
+    // over a key drops the old frame in the runtime, and the `get` copy is
+    // the one that gets awaited.
+    let (result, _, _) = check_source(
+        "async fn g() -> int { return 1; }\n\
+         async fn run() -> int {\n\
+         let map[string]Task[int] jobs = map_new();\n\
+         jobs.insert(\"a\", spawn(g));\n\
+         jobs.insert(\"a\", spawn(g));\n\
+         let value = 0;\n\
+         if let Some(t) = jobs.get(\"a\") { value = t.await; }\n\
+         jobs.free();\n\
+         return value;\n\
+         }\n\
+         fn main() { }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
+    let (result, _, _) = check_source(
+        "async fn g() -> int { return 1; }\n\
+         async fn run() -> int {\n\
+         let map[string]Option[Task[int]] jobs = map_new();\n\
+         jobs.insert(\"a\", Some(spawn(g)));\n\
+         jobs.free();\n\
+         return 0;\n\
+         }\n\
+         fn main() { }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
     // An object is a struct for field purposes: pointer and handle fields
     // ride the same admission (and the same wrapper refusal).
     let (result, _, _) = check_source(

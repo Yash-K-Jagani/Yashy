@@ -1,0 +1,35 @@
+// A map of tasks: inserting over a key drops the old frame through
+// the executor's drop path (it was spawned but never polled, so the
+// drop must unqueue it before freeing), reads copy the handle out, and
+// the surviving task is awaited through its copy before the map goes.
+// The `Option[Task]` map rides the same overwrite release.
+
+async fn g() -> int {
+    return 41;
+}
+
+async fn run() -> int {
+    let map[string]Task[int] jobs = map_new();
+    jobs.insert("a", spawn(g));
+    jobs.insert("a", spawn(g));
+    let value = -1;
+    if let Some(t) = jobs.get("a") {
+        value = t.await;
+    }
+    jobs.free();
+
+    let map[string]Option[Task[int]] maybe = map_new();
+    maybe.insert("a", Some(spawn(g)));
+    maybe.insert("a", Some(spawn(g)));
+    if let Some(stored) = maybe.get("a") {
+        if let Some(t) = stored {
+            value = value + t.await;
+        }
+    }
+    maybe.free();
+    return value;
+}
+
+fn main() {
+    print(block_on(run()));
+}

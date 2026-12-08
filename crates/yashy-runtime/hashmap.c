@@ -213,7 +213,7 @@ yashy_map *yashy_map_new(long long key_kind, long long key_size,
     if (key_kind != 0 && key_kind != 1 && key_kind != 2) {
         return NULL;
     }
-    if (value_kind < 0 || value_kind > 6) {
+    if (value_kind < 0 || value_kind > 8) {
         return NULL;
     }
     if (key_size <= 0 || value_size <= 0) {
@@ -253,10 +253,12 @@ void yashy_map_free(yashy_map *map) {
     yashy_free(map);
 }
 
-/* Release one stored handle value: kinds 1/2/3 are a bare mutex, channel
- * or pointer; 4/5/6 wrap the same in an `Option` slot (`{ i8, handle }`
- * with the payload at offset 8 on every supported target), released only
- * when the tag says `Some`. Plain values (kind 0) own nothing. */
+/* Release one stored handle value: kinds 1/2/3/7 are a bare mutex, channel,
+ * pointer or task frame; 4/5/6/8 wrap the same in an `Option` slot
+ * (`{ i8, handle }` with the payload at offset 8 on every supported
+ * target), released only when the tag says `Some`. Plain values (kind 0)
+ * own nothing. A task frame is released through `yashy_task_drop`, the
+ * executor's own retire path, because the frame may still be queued. */
 static void yashy_map_release_handle(long long kind, void *handle) {
     if (kind == 1) {
         yashy_mutex_free(handle);
@@ -264,16 +266,23 @@ static void yashy_map_release_handle(long long kind, void *handle) {
         yashy_chan_free(handle);
     } else if (kind == 3) {
         yashy_free(handle);
+    } else if (kind == 7) {
+        yashy_task_drop(handle);
     }
 }
 
 static void yashy_map_release_value(const yashy_map *map, const void *slot) {
     if (map->value_kind >= 1 && map->value_kind <= 3) {
         yashy_map_release_handle(map->value_kind, *(void *const *)slot);
+    } else if (map->value_kind == 7) {
+        yashy_map_release_handle(7, *(void *const *)slot);
     } else if (map->value_kind >= 4) {
         if (*(const unsigned char *)slot != 0) {
+            /* Option kinds mirror the bare kinds: 4/5/6 release as
+             * 1/2/3, and 8 (Option of task) releases as 7. */
+            long long base_kind = map->value_kind == 8 ? 7 : map->value_kind - 3;
             yashy_map_release_handle(
-                map->value_kind - 3,
+                base_kind,
                 *(void *const *)((const unsigned char *)slot + 8)
             );
         }

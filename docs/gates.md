@@ -1445,7 +1445,13 @@ dropped:
   handles in every position above after that, and handle map values last
   (`Mutex`/`Channel`/pointer and `Option` of them; the runtime releases
   the old handle on overwrite, and `map_free` never releases values).
-  `Task` map values stay refused. The
+  `Task` map values followed (2026-12-08): overwriting a key drops the old
+  frame through `yashy_task_drop`, which now retires like a release
+  (note the scope slot, wait out any claim, unqueue) because the dropped
+  frame may be spawned-but-never-polled; the surviving entry is awaited
+  through its `get` copy (`map_task.ya`). The same slice fixed the map
+  stride for `Option` handle values (16 bytes, payload at offset 8),
+  which the earlier kinds had silently truncated. The
   `Locked[T]` guard from `sync` landed on top of these admissions
   (2026-12-08; see the lock-guard row above for its consumption limits).
   Pointer and handle fields on `object`s followed the same day under the

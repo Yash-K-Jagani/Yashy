@@ -1286,10 +1286,21 @@ void yashy_task_drop(void *frame) {
     }
     /* A dropped frame is no longer live; take it out of the default
      * executor's registry and its retained marks without creating the
-     * executor just to do so. */
+     * executor just to do so. The drop goes through the same retire steps
+     * as a release -- note the scope slot, wait out any claim, and remove
+     * the queued record -- because the caller may drop a spawned frame
+     * that was never polled (a map overwrite releasing a task handle, say):
+     * freeing it while the queue still names it would hand a dead frame to
+     * the next driver. Every step tolerates a null executor (a frame that
+     * never registered), in which case only the free remains. */
     yax_lock_acquire(&yax_default_lock);
     yashy_executor *ex = yax_default;
     yax_lock_release(&yax_default_lock);
+    yashy_trace_record(YASHY_TRACE_TASK_END, 0, YASHY_TRACE_CALLER(),
+                       yax_trace_task_id(frame));
+    yax_scope_note_released(ex, frame);
+    yax_wait_unclaimed(ex, frame);
+    yax_unqueue(ex, frame);
     yax_unregister(ex, frame);
     yax_forget(ex, frame);
     yashy_free(frame);

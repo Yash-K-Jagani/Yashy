@@ -17251,15 +17251,21 @@ fn map_value_is_supported(kind: &TypeKind) -> bool {
 }
 
 /// Whether a map value type's handles ride the usual discipline: a bare
-/// `Mutex`/`Channel`/pointer, or an `Option` of one. The runtime releases
-/// the old handle on overwrite (see `value_kind` in `hashmap.c`), and
-/// `map_free` never releases values, so each entry's handle must be freed
-/// through a `get` copy before the map goes.
+/// `Mutex`/`Channel`/pointer/`Task`, or an `Option` of one. The runtime
+/// releases the old handle on overwrite (see `value_kind` in `hashmap.c`;
+/// a task frame goes through the executor's drop path, which unqueues it
+/// first), and `map_free` never releases values, so each entry's handle
+/// must be freed — a task awaited — through a `get` copy before the map
+/// goes.
 fn handle_value_supported(kind: &TypeKind) -> bool {
     match kind {
-        TypeKind::Mutex | TypeKind::Channel(_) | TypeKind::Ptr(_) | TypeKind::CPtr(_) => true,
+        TypeKind::Mutex
+        | TypeKind::Channel(_)
+        | TypeKind::Ptr(_)
+        | TypeKind::CPtr(_)
+        | TypeKind::Task(_) => true,
         TypeKind::Option(inner) => {
-            matches!(inner.kind, TypeKind::Mutex | TypeKind::Channel(_) | TypeKind::Ptr(_) | TypeKind::CPtr(_))
+            matches!(inner.kind, TypeKind::Mutex | TypeKind::Channel(_) | TypeKind::Ptr(_) | TypeKind::CPtr(_) | TypeKind::Task(_))
         }
         _ => false,
     }
