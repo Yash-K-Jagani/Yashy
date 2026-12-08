@@ -955,6 +955,8 @@ pub fn builtin_borrows_argument(callee: &[String], index: usize) -> bool {
         // The socket helpers only read or write through this buffer; they do
         // not take ownership of it, so the caller can still free it.
         "yashy_tcp_read" | "yashy_tcp_write" => index == 1,
+        // Hashing only reads the value; the caller still owns it.
+        "hash_value" => true,
         _ => false,
     }
 }

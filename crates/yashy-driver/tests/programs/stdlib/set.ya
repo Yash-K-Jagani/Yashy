@@ -1,7 +1,7 @@
 import collections;
 
 fn main() {
-    let set = collections.Set { items: []int {} };
+    let set = set_new[int]();
     set.insert(2);
     set.insert(3);
     set.insert(2);
@@ -9,4 +9,32 @@ fn main() {
     print("has 2 ${set.contains(2)}");
     print("has 9 ${set.contains(9)}");
     set.free();
+
+    // Ten thousand keys: the hashed index has to know every one of them and
+    // still keep insertion order for `at`.
+    let bulk = set_new[int]();
+    let i = 0;
+    while i < 10000 {
+        bulk.insert(i);
+        i = i + 1;
+    }
+    print("bulk ${bulk.len()} ${bulk.contains(0)} ${bulk.contains(9999)} ${bulk.contains(10000)}");
+    const int first = switch bulk.at(0) {
+        case Some(value) {
+            value
+        }
+        case None {
+            -1
+        }
+    };
+    const int last = switch bulk.at(9999) {
+        case Some(value) {
+            value
+        }
+        case None {
+            -1
+        }
+    };
+    print("order ${first} ${last}");
+    bulk.free();
 }

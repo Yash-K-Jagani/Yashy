@@ -1127,6 +1127,9 @@ impl Module {
         // front like the rest of the string set.
         out.push_str("declare i8* @yashy_str_debug(i8*)\n");
         out.push_str("declare i1 @yashy_str_eq(i8*, i8*)\n");
+        // The content hash behind `hash_value` and the runtime map's string
+        // keys. Declared up front like the rest of the string set.
+        out.push_str("declare i64 @yashy_str_hash(ptr)\n");
         out.push_str("declare i64 @yashy_str_grapheme_count(i8*)\n");
         out.push_str("declare i8* @yashy_str_grapheme_at(i8*, i64)\n");
         out.push_str("declare i8* @yashy_str_grapheme_slice(i8*, i64, i64)\n");

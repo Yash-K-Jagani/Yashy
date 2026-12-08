@@ -21,6 +21,7 @@ pub mod file;
 pub mod fixed;
 pub mod fn_gen;
 pub mod guard;
+pub mod hashes;
 pub mod higher_order;
 pub mod ir;
 pub mod maps;

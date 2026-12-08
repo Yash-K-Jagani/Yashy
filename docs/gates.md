@@ -264,7 +264,7 @@ follow-up, not claimed as complete.
 |---|---|---|---|
 | Independent crypto security review | No independent reviewer or signing workflow is available in this checkout; self-review is recorded in `packages/crypto/SECURITY.md` | release security reviewer | an external sign-off names the pinned versions and the shim |
 | Method spellings on raw slices (`xs.zip`, `xs.rev`) | **closed 2026-12-06.** A slice receiver resolves to the `iter_adapters` cursor constructors (`rev_of`, `zip_of`, `enumerate_of`, `take_of`, `skip_of`, `chain_of`, and `chunks_of`/`windows_of` over the slice length), the same cursors `Vec`'s methods answer; `crates/yashy-driver/tests/programs/slice_cursors.ya` pins the spellings. Without the `collections`/`iter_adapters` import the diagnostic names the missing module. | language owner | — |
-| 10k-element set timing assertion | The typed `Set` uses an insertion-ordered linear-scan array, so an expected-constant-time assertion would be false today | collections owner | lookup moves to a hashed index while insertion order is preserved |
+| 10k-element set timing assertion | **closed 2026-12-08.** `Set[T]` keeps insertion order in `items` and adds a private open-addressed `buckets` index (`mask` is the table length minus one, growth at three-quarters full), so `contains` probes the hash instead of scanning; the checked `hash_value[T]` builtin hashes every equality type (int, float, bool, char, string, structs of those). `crates/yashy-driver/tests/programs/stdlib/set.ya` pins 10,000 keys plus insertion order, and `crates/yashy-driver/tests/set_timing.rs` requires four million probes of a 10,000-key set inside 5 s. | collections owner | - |
 
 ### Phase 6 (2026-11-15) — network and web
 

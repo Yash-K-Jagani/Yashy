@@ -111,6 +111,7 @@ The standard library is documented in [the reference page](stdlib.md).
 - `fn queue_peek[T]([]T items) -> QPop[T]`
 - `fn queue_pop[T]([]T items, fn(T, T) -> int cmp) -> QPop[T]`
 - `fn queue_push[T]([]T items, T value, fn(T, T) -> int cmp) -> []T`
+- `fn set_buckets(int capacity) -> []int`
 - `fn set_contains[T]([]T items, T value) -> QHas[T]`
 - `fn set_insert[T]([]T items, T value) -> []T`
 - `fn set_new[T]() -> Set[T]`

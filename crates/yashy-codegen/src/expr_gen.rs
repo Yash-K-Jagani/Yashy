@@ -2010,6 +2010,9 @@ fn gen_call(
             };
             crate::guard::gen_guard(ctx, callee, rest, ty)
         }
+        // A hashed container's hash: the concrete element type decides the
+        // lowering, because a generic body is checked once per monomorph.
+        "hash_value" => crate::hashes::gen_hash_value(ctx, args),
         "mutex_new" => crate::threads::gen_mutex_new(ctx),
         "mutex_lock" => crate::threads::gen_mutex_call(ctx, args, "yashy_mutex_lock"),
         "mutex_unlock" => crate::threads::gen_mutex_call(ctx, args, "yashy_mutex_unlock"),

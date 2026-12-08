@@ -1,3 +1,5 @@
 len 2
 has 2 true
 has 9 false
+bulk 10000 true true false
+order 0 9999

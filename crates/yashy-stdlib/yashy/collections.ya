@@ -1,10 +1,13 @@
 // Collections (phase 12, Task 10).
 //
-// Sets, deques, and a priority queue as generic free functions over slices.
+// Sets, deques, and a priority queue. Two spellings exist, over the same
+// storage: the slice-level free functions below (a slice is linear, so every
+// operation takes the collection and answers it back) and the typed `Vec`,
+// `Set`, `Deque`, `Map` and `PriorityQueue` structs whose `impl` blocks are
+// instantiated once per substitution.
 //
-// Why functions and not structs: `impl Set[T]` cannot be written (an
-// `impl` block names one concrete type), and a struct field cannot hold a
-// `fn` value, so the priority queue's comparator is a per-call argument.
+// The priority queue's comparator stays a per-call argument because a struct
+// field cannot hold a `fn` value.
 //
 // A slice is linear: passing one to a function moves it, so every operation
 // takes the collection and answers it back. The caller binds the answer:
@@ -393,12 +396,78 @@ impl Vec[T] {
 /** A set with insertion order. Release it with `free`. */
 pub struct Set[T] {
     pub items: []T,
+    /// An open-addressed index into `items`: `0` is an empty bucket, `row + 1`
+    /// names `items[row]`. It is empty only for a set nobody inserted into.
+    buckets: []int,
+    /// `buckets.len() - 1`, kept beside the table so a probe is one load.
+    mask: int,
+}
+
+/// A fresh, empty bucket table. Open addressing needs a power-of-two size so
+/// the wrap is a bitwise mask rather than a division.
+fn set_buckets(int capacity) -> []int {
+    let buckets = []int {};
+    let i = 0;
+    while i < capacity {
+        buckets.push(0);
+        i = i + 1;
+    }
+    return buckets;
+}
+
+/// The element an `Option` holds when the caller knows it is `Some`.
+fn set_element[T](Option[T] found) -> T {
+    return switch found {
+        case Some(value) {
+            value
+        }
+        case None {
+            panic("a set index is out of range")
+        }
+    };
+}
+
+/// Place `row + 1` in `buckets` for an element, using linear probing.
+fn set_place[T]([]int table, int mask, T element, int row) -> []int {
+    let buckets = move table;
+    let slot = hash_value(element) & mask;
+    while true {
+        const Option[int] entry = buckets[slot];
+        const int stored = switch entry {
+            case Some(value) {
+                value
+            }
+            case None {
+                0
+            }
+        };
+        if stored == 0 {
+            buckets.set(slot, row + 1);
+            break;
+        }
+        slot = (slot + 1) & mask;
+    }
+    return buckets;
+}
+
+/// Re-place every member of `items` in a freshly sized table.
+fn set_reindex[T]([]T items, []int table, int mask) -> []int {
+    let buckets = move table;
+    let row = 0;
+    while row < items.len() {
+        const T element = set_element(items[row]);
+        buckets = set_place(buckets, mask, element, row);
+        row = row + 1;
+    }
+    return buckets;
 }
 
 /** A fresh empty set. The caller owns the array and frees it with `free`. */
 pub fn set_new[T]() -> Set[T] {
     return Set {
-        items: []T {}
+        items: []T {},
+        buckets: []int {},
+        mask: 0,
     };
 }
 
@@ -410,27 +479,101 @@ impl Set[T] {
     }
 
     /// Whether the set holds `value`.
+    ///
+    /// A set built through `set_new` and `insert` has a hashed index, so this
+    /// is a probe rather than a walk. A set with an empty index -- only an
+    /// empty one, since `insert` builds the index first -- falls back to the
+    /// linear scan.
     pub fn contains(self, T value) -> bool {
+        const []int buckets = self.buckets;
+        const int capacity = buckets.len();
         const []T items = self.items;
-        let index = 0;
-        while index < items.len() {
-            if same_element(items[index], value) {
+        const int count = items.len();
+        const int mask = self.mask;
+        if capacity == 0 {
+            let index = 0;
+            while index < count {
+                if same_element(items[index], value) {
+                    return true;
+                }
+                index = index + 1;
+            }
+            return false;
+        }
+        let slot = hash_value(value) & mask;
+        while true {
+            const Option[int] entry = buckets[slot];
+            const int stored = switch entry {
+                case Some(row) {
+                    row
+                }
+                case None {
+                    0
+                }
+            };
+            if stored == 0 {
+                return false;
+            }
+            if same_element(items[stored - 1], value) {
                 return true;
             }
-            index = index + 1;
+            slot = (slot + 1) & mask;
         }
         return false;
     }
 
     /// Add `value` when it is absent. The order of existing members is kept.
+    ///
+    /// The table grows at three-quarters full, which is what keeps a probe
+    /// short without a separate load-factor field.
     pub fn insert(self: *mut Set[T], T value) {
         const set = self[0];
         if set.contains(value) {
             return;
         }
+        const []int present = self[0].buckets;
+        if present.len() == 0 {
+            const []T initial = self[0].items;
+            self[0].buckets = set_buckets(8);
+            self[0].mask = 7;
+            self[0].buckets = set_reindex(initial, self[0].buckets, self[0].mask);
+        }
+        const []int table = self[0].buckets;
+        const int capacity = table.len();
+        const []T existing = self[0].items;
+        const int count = existing.len();
+        if (count + 1) * 4 > capacity * 3 {
+            const []int old = self[0].buckets;
+            const []T grown_from = self[0].items;
+            self[0].buckets = set_buckets(capacity * 2);
+            self[0].mask = capacity * 2 - 1;
+            self[0].buckets = set_reindex(grown_from, self[0].buckets, self[0].mask);
+            old.free();
+        }
         let items = self[0].items;
         items.push(value);
+        const int row = items.len() - 1;
         self[0].items = items;
+        let []int buckets = self[0].buckets;
+        const int mask = self[0].mask;
+        let slot = hash_value(value) & mask;
+        while true {
+            const Option[int] entry = buckets[slot];
+            const int stored = switch entry {
+                case Some(at) {
+                    at
+                }
+                case None {
+                    0
+                }
+            };
+            if stored == 0 {
+                buckets.set(slot, row + 1);
+                break;
+            }
+            slot = (slot + 1) & mask;
+        }
+        self[0].buckets = buckets;
     }
 
     /// The member at row `index` in insertion order, or `None` past the end.
@@ -438,10 +581,12 @@ impl Set[T] {
         return self.items[index];
     }
 
-    /// Release the backing array. The set must not be used afterwards.
+    /// Release the backing arrays. The set must not be used afterwards.
     pub fn free(self) {
         const items = self.items;
+        const buckets = self.buckets;
         items.free();
+        buckets.free();
     }
 }
 

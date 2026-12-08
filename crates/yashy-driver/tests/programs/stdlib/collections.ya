@@ -62,7 +62,7 @@ fn typed_collections() {
     left_items.free();
     right.free();
 
-    let s = Set { items: []string {} };
+    let s = set_new[string]();
     s.insert("alpha");
     s.insert("beta");
     s.insert("alpha");

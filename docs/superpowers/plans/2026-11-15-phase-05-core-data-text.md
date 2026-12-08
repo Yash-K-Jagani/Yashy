@@ -450,7 +450,7 @@ is a capability rather than an ambient read.
   `Chain[T]` is now a cursor too: `chain_of(left, right)` implements `Iterator`,
   and `stdlib/iter_adapters.ya` pins a two-slice chain and an empty-first-slice
   chain. `Vec[T].rev()` and `Vec[T].zip(other)` now give the method spelling on a
-  typed vector, with `stdlib/collections.ya` pinning both. Out of scope by language design: a raw slice cannot have methods because `impl` names one concrete type, and a 10,000-element timing assertion would be false for the insertion-ordered linear-scan `Set`; both are dated exceptions in `docs/gates.md`. The cursor adapters, conversion matrix and insertion-order behaviour are implemented and tested.
+  typed vector, with `stdlib/collections.ya` pinning both. Out of scope by language design: a raw slice cannot have methods because `impl` names one concrete type; that stays a dated exception in `docs/gates.md`. The 10,000-element set timing row is **closed 2026-12-08**: `Set[T]` keeps insertion order in `items` and adds a private open-addressed `buckets` index (grown at three-quarters full) probed through `hash_value[T]`, so `contains` no longer scans. `tests/programs/stdlib/set.ya` pins 10,000 keys and insertion order, and `crates/yashy-driver/tests/set_timing.rs` requires four million probes of a 10,000-key set inside 5 s. The cursor adapters, conversion matrix and insertion-order behaviour are implemented and tested.
   *Map methods:* `Map[K, V]` now has `contains_key`, `get_or`, `update` and
   `iter`, and `MapIter[K, V]` implements `Iterator`. The coverage program pins
   a get-or insert, an update and an insertion-order walk. The cursor yields a

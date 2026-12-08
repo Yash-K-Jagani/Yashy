@@ -1203,7 +1203,7 @@ impl<'src> Checker<'src> {
         // and without indexing or pointer casts a `*mut u8` could not be used at
         // all; `*mut i64` is directly usable and matches the plan's own
         // `buffer.ya`. Recorded as a divergence from the master plan's L3.
-        let builtins: [(&str, Vec<Type>, Type); 60] = [
+        let builtins: [(&str, Vec<Type>, Type); 61] = [
             ("alloc", vec![prim(TypeKind::I64)], ptr(prim(TypeKind::I64))),
             // An explicit frame allocation: same usable type as `alloc`, but the
             // backend emits an `alloca` instead of a runtime call. The verifier
@@ -1544,6 +1544,13 @@ impl<'src> Checker<'src> {
                 vec![prim(TypeKind::F64), prim(TypeKind::I64)],
                 prim(TypeKind::I64),
             ),
+            // The hash a hashed container needs. The declared `int` parameter
+            // is a placeholder: every call is built generically in
+            // `Checker::check_hash_value`, so the argument may be any type with
+            // an equality, exactly as `assert_eq`'s operands may be. The entry
+            // still matters -- the name is declared once, so a program cannot
+            // redefine it.
+            ("hash_value", vec![prim(TypeKind::I64)], prim(TypeKind::I64)),
         ];
         for (name, params, ret) in builtins {
             let _ = scope.declare(
@@ -13925,6 +13932,12 @@ impl<'src> Checker<'src> {
                             if callee.len() == 1 && (name == "assert_eq" || name == "assert_ne") {
                                 return self.assert_cmp_call(&name, &arg_vals, *span);
                             }
+                            // `hash_value` accepts any type with an equality.
+                            // Its declared `int` parameter is a placeholder and
+                            // is never consulted; see `Checker::check_hash_value`.
+                            if callee.len() == 1 && name == "hash_value" {
+                                return self.check_hash_value(&arg_vals, *span);
+                            }
                             let mut arg_exprs = Vec::with_capacity(arg_vals.len());
                             let mut arg_types = Vec::with_capacity(arg_vals.len());
                             for (arg, param) in arg_vals.iter().zip(params.iter()) {
@@ -16260,6 +16273,41 @@ impl<'src> Checker<'src> {
             span,
             ty: unit(span),
         }
+    }
+
+    /// Check `hash_value(value) -> int`.
+    ///
+    /// The argument may be any type with an equality, so the declared `int`
+    /// parameter is never consulted. The backend hashes the concrete type at
+    /// each monomorph; see `crate::hashes`.
+    fn check_hash_value(&mut self, args: &[Expr], span: Span) -> Option<HirExpr> {
+        if args.len() != 1 {
+            self.error_code(
+                span,
+                codes::WRONG_ARGUMENT_COUNT,
+                format!("`hash_value` takes 1 argument, found {}", args.len()),
+            );
+            return None;
+        }
+        let value = self.check_expr(&args[0])?;
+        let ty = expr_ty(&value);
+        if !self.has_equality(&ty.kind) {
+            self.error(
+                expr_span(&value),
+                format!(
+                    "`hash_value` needs a value with equality: `{ty}` has none; it hashes \
+                     `int`, `float`, `bool`, `char`, `string` and structs of those"
+                ),
+            );
+            return None;
+        }
+        Some(HirExpr::Call {
+            callee: vec!["hash_value".to_string()],
+            args: vec![value],
+            unsafe_call: false,
+            span,
+            ty: prim(TypeKind::I64),
+        })
     }
 
     /// `assert_eq(a, b)` and `assert_ne(a, b)` as the call the backend lowers:
