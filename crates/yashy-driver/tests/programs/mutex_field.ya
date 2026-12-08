@@ -1,0 +1,44 @@
+// A `Mutex` held in a struct field, exercised through bound copies of the
+// handle (the same discipline `Vec::free` uses for its slice field): the
+// guard's methods bind the field, lock through the copy, and free through
+// the copy, exactly once.
+
+import alloc;
+
+pub struct Guard {
+    handle: Mutex,
+}
+
+impl Guard {
+    pub fn lock_guard(self) {
+        const h = self.handle;
+        h.lock();
+    }
+
+    pub fn unlock_guard(self) {
+        const h = self.handle;
+        h.unlock();
+    }
+
+    pub fn free(self) {
+        const h = self.handle;
+        h.free();
+    }
+}
+
+fn bump_twice(Guard g, *mut int counter) -> int {
+    g.lock_guard();
+    counter[0] = counter[0] + 1;
+    counter[0] = counter[0] + 1;
+    let v = counter[0];
+    g.unlock_guard();
+    counter.free();
+    return v;
+}
+
+fn main() {
+    let counter = alloc_one(0);
+    let g = Guard { handle: mutex_new() };
+    print(bump_twice(g, counter));
+    g.free();
+}

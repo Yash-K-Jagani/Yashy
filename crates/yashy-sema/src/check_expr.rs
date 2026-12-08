@@ -2908,7 +2908,15 @@ impl<'src> Checker<'src> {
                 if matches!(ty.kind, TypeKind::Func(_, _)) {
                     self.error(field.span, "a struct field cannot have a function type yet");
                 }
-                self.forbid_handle_field(&ty, field.span, "a struct field");
+                // A `Mutex` field is admitted under the same discipline as a
+                // slice field: the struct is Copy (see `linearity_of`), so
+                // the handle may be aliased by copies and must be freed
+                // exactly once through a bound copy (`const h = self.handle;
+                // h.free()`), as `Vec::free` does for its slice. Other
+                // handles (pointers, channels, tasks) stay refused.
+                if !matches!(ty.kind, TypeKind::Mutex) {
+                    self.forbid_handle_field(&ty, field.span, "a struct field");
+                }
                 field_tys.push((field.name.clone(), ty));
             }
             let field_public: Vec<bool> = scheme.fields.iter().map(|f| f.public).collect();
@@ -4188,7 +4196,9 @@ impl<'src> Checker<'src> {
                         if matches!(ty.kind, TypeKind::Func(_, _)) {
                             self.error(f.span, "a struct field cannot have a function type yet");
                         }
-                        self.forbid_handle_field(&ty, f.span, "a struct field");
+                        if !matches!(ty.kind, TypeKind::Mutex) {
+                            self.forbid_handle_field(&ty, f.span, "a struct field");
+                        }
                         (f.name.clone(), ty)
                     })
                     .collect();

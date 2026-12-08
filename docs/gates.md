@@ -1095,13 +1095,13 @@ claimed green here.
   statement order (per function, branches kept separate until they join) and
   reports a reversed nesting. The `Condvar` predicate lint landed 2026-12-08
   as warning `E2004` (a wait whose observed generation did not come from
-  `generation()` on the same condvar in the same function). `Locked[T]` as a
-  language-level guard type remains blocked on aggregate ownership (probed
-  2026-12-08): a struct field cannot hold `Mutex` ("the aggregate is copied
-  by value, so two copies would free one handle"), there is no
-  field-address expression, and mutex methods need a binding receiver —
-  the same restriction the parallel range pool waits on. It lands with
-  that work.
+  `generation()` on the same condvar in the same function). `Mutex` struct
+  fields were admitted 2026-12-08 under the slice-field discipline (struct
+  is `Copy`; free exactly once through a bound copy), which is the shape a
+  guard needs. `Locked[T]` as a language-level guard type still needs
+  consumption semantics — an `unlock` that spends the guard — plus a
+  field-address expression for typed access; structs are `Copy` today, so
+  a copied guard could unlock twice. It lands with aggregate ownership.
 
 - **Atomic verifier effect and generic `AtomicPtr[T]`** — owner: compiler/core.
   `AtomicI64`, `AtomicU64`, `AtomicBool` and an opaque `AtomicPtr` handle now
@@ -1392,11 +1392,15 @@ dropped:
   `E1202`; the allocator-interface audit closed 2026-11-29; the 1M-key map row
   and the two-OS startup gate have dated rows above (2026-12-03).
 - Aggregate ownership (a language-soundness item, not a phase row): a struct,
-  object or enum field of an owned handle (`*mut T`, `*T`, `Mutex`, `Channel`,
+  object or enum field of an owned handle (`*mut T`, `*T`, `Channel`,
   `Task`, or an `Option`/`Result`/fixed array/tuple that contains one) is
   refused at the declaration (2026-12-03), because the aggregate is copied by
   value with no destructor and two copies would free one handle; an `int`
-  handle is the supported spelling. `thread_spawn` also looks through an
+  handle is the supported spelling. `Mutex` struct fields were admitted
+  2026-12-08 under the same discipline as slice fields (the struct is
+  `Copy`; free exactly once through a bound copy —
+  `crates/yashy-driver/tests/programs/mutex_field.ya`), which is the shape
+  a future `Locked[T]` guard needs. `thread_spawn` also looks through an
   aggregate, so a struct that hides an array or pointer cannot cross a thread
   boundary. An array or map field is still a non-owning header by design
   (`docs/tutorial/04-structs.md`), so copying that header and freeing through

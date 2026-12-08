@@ -81,6 +81,24 @@ fn assert_error(src: &str, needle: &str) {
 }
 
 #[test]
+fn a_mutex_field_is_admitted_but_other_handles_are_not() {
+    // A `Mutex` struct field follows the slice-field discipline: the struct
+    // is Copy (aliasing accepted), and the handle is freed exactly once
+    // through a bound copy. Other owned handles stay refused in aggregates,
+    // and so does `Mutex` in an enum payload.
+    let (result, _, _) = check_source(
+        "struct Guard { handle: Mutex }\n\
+         fn main() { let g = Guard { handle: mutex_new() }; }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_error(
+        "struct Guard { handle: *mut int }\nfn main() { }\n",
+        "cannot hold",
+    );
+    assert_error("enum E { A(Mutex) }\nfn main() { }\n", "cannot hold");
+}
+
+#[test]
 fn copying_an_owning_pointer_names_the_alias_rule() {
     let (result, _, _) =
         check_source("fn main() { let p = alloc(8); const q = p; q.free(); p.free(); }");

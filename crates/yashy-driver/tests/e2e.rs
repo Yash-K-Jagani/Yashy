@@ -573,6 +573,12 @@ fn slice_reserve_preallocates_and_keeps_elements() {
 }
 
 #[test]
+fn a_mutex_field_is_admitted_but_other_handles_are_not() {
+    let output = build_and_run("mutex_field");
+    assert_eq!(stdout_of(&output), "2\n");
+}
+
+#[test]
 fn option_of_pointer_uses_the_null_niche() {
     let output = build_and_run("option_ptr");
     assert_eq!(stdout_of(&output), "41\n7\n42\n-1\n");
