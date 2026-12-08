@@ -3,4 +3,5 @@ os=linux
 fib_run_ms=139.1
 maps_run_ms=102.2
 async_run_ms=17.2
+bounds_run_ms=166.0
 hello_binary_bytes=335696
