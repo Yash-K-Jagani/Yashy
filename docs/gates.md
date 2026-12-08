@@ -222,12 +222,17 @@ The failure mode this replaces is the one the phase 4 gate table had: a number
 with no row behind it cannot be corrected, only deleted.
 
 The in-suite `feature_rows` tripwire uses the same 20% ratio bound for every
-row except `debug_format`, whose ratio bound is 50% since 2026-12-05. A million
-`format!` calls are dominated by the allocator and the formatter, and the ratio
-moved from 1.48x on the recording machine to 2.01x on a faster CI runner whose
-absolute Yashy row was 72% *under* the recorded time. The absolute row keeps
-the 20% gate; the ratio is still a tripwire for a large regression, not a claim
-that a machine 3.5x faster must produce the same normalized number.
+row except the two allocation-heavy ones, `debug_format` (50% since
+2026-12-05) and `map_scan` (50% since 2026-12-08), and since 2026-12-08 the
+ratio is the median of the per-round ratios rather than the quotient of two
+independent minima. A million `format!` calls are dominated by the allocator
+and the formatter, and `keys()`/`values()` copying a million-entry table is
+the same shape; their ratios move with the runner's memory subsystem even as
+the absolute rows improve (`debug_format` 1.48x recorded, 2.01x on a faster
+CI runner whose Yashy row was 72% *under* baseline; `map_scan` 1.23x
+recorded, 1.75x measured with its Yashy row 36% under). The absolute rows
+keep the 20% gate; the ratio is still a tripwire for a large regression, not
+a claim that a machine 3.5x faster must produce the same normalized number.
 
 
 ### Phase 5 — syntax ergonomics
@@ -1033,7 +1038,16 @@ claimed green here.
   checkpoint (the runtime records no heap/lock/channel snapshot yet) and the
   *toolchain archive* hash (no pinned toolchain archive exists on this host).
   Closes fully when a debugger can step backward from a trace and the header
-  names a toolchain archive.
+  names a toolchain archive. **Scoped 2026-12-08:**
+  `docs/superpowers/specs/2026-12-08-checkpoint-step-back-design.md` names
+  the checkpoint contents (scheduler/fiber stacks, channel queues, lock
+  state, in-use allocator pool pages), the restore algorithm, the memory
+  budget and the refusal cases, and phases the work as typed lock/channel
+  trace events, then capture/restore in deterministic mode, then DAP
+  reverse stepping. The row stays open until the `reverse_step` gate
+  passes; the design also records one plain limitation — a checkpoint
+  page cannot both avoid recording a secret and restore the bytes it was
+  written to, so redacted spans make the affected step a refusal.
 
 - **Single-threaded deterministic event loop** — owner: compiler/runtime.
   **Closed 2026-12-02.** `crates/yashy-runtime/src/sched.c` is a cooperative
