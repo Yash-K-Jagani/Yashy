@@ -1,0 +1,18 @@
+// A range loop over a slice: the verifier proves the induction
+// variable in range, so the bounds pass deletes the per-element
+// check. The opt-report pin for this program lives in e2e.rs.
+
+fn sum_indexed([]int xs) -> int {
+    let total = 0;
+    for i in 0..xs.len() {
+        if let Some(v) = xs[i] {
+            total = wrapping_add(total, v);
+        }
+    }
+    xs.free();
+    return total;
+}
+
+fn main() {
+    print(sum_indexed([]int { 1, 2, 3, 4, 5 }));
+}

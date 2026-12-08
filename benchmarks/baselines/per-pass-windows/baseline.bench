@@ -3,4 +3,5 @@ os=windows
 fib_run_ms=148.4
 maps_run_ms=100.2
 async_run_ms=486.8
+bounds_run_ms=159.9
 hello_binary_bytes=401920

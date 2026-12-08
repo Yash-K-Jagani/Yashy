@@ -23,6 +23,8 @@ large_compile_ms=252.6
 wordcount_run_ms=295.2
 maps_run_ms=44.4
 async_run_ms=522.2
+# bounds_run_ms measured on the dev host 2026-12-08 (bounds pass registration); refresh from CI runs.
+bounds_run_ms=159.9
 release_run_ms=7.6
 promoted_stack=1
 promoted_arena=0

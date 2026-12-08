@@ -32,11 +32,14 @@ async    async_run_ms
 | Pass | What it decides | Held to |
 |------|-----------------|---------|
 | `facts` | Rely on the verifier's facts: delete proved checks, emit `noalias`, `nonnull`, `readonly`, `align`. Off means an empty fact set and attribute-free IR. | `fib_run_ms` |
+| `bounds` | Delete a slice index's runtime bounds check when the verifier proved it in range (a `requires` clause, or a `for i in 0..xs.len()` range loop). Off keeps every check. | `bounds_run_ms` |
 | `escape` | Non-escaping allocations become frame slots or block-arena slots instead of allocator calls. Off means every `alloc` is an allocator call. | `maps_run_ms` (no regression) and `promoted_sites` (the promotion row) |
 | `intern` | Identical string literals share one global. Off emits one global per literal. | `hello_binary_bytes` |
 | `async` | Generate poll functions for `async fn`s: the frame holds every local live across an `await` and the poll dispatches on its resume index. Off drives every `await` inline without suspending. | `async_run_ms` |
 
 Anything not in the table is mandatory lowering, not a pass: there is no switch that turns an expression into a call or a field into an offset, because there would be no program left to measure. `yashy_codegen::pass::owner` names the owner of each expression form, and its exhaustive match is the check that every construct has an owner — a new form fails to compile until that is decided.
+
+SROA, GVN and loop-invariant motion are LLVM's passes, not Yashy's: the backend emits textual IR and `clang -O` runs them, so there is no Yashy switch for them and `--no-opt` cannot disable one at a time (use `-O0` to bypass the lot). What Yashy decides is which checks exist for LLVM to delete — the `facts` and `bounds` rows above — and `--opt-report` names every check that survived that decision.
 
 The inliner policy is data in `yashy_codegen::pass::INLINE_POLICY`: a body of at most 12 statements called from at least two sites gets `alwaysinline`, one of at least 64 statements gets `noinline`, and everything in between is left to LLVM. A function taking a function value keeps `noinline` regardless — folding an indirect call would change what the program can observe. `--opt-report` names the decision, the cost, the call sites and the callers (up to three, then `+N more`); there is no source-level attribute that can override it. Functions from imported modules are part of the same emitted module, so the same rule applies to them.
 

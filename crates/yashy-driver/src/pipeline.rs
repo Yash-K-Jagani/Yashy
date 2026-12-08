@@ -1487,6 +1487,9 @@ pub struct BuildOptions {
     /// [`CodegenOptions::facts`]. On by default for a build and disabled by
     /// `--no-opt=facts`.
     pub facts: bool,
+    /// Delete proved bounds checks; see [`CodegenOptions::bounds`]. On by
+    /// default for a build and disabled by `--no-opt=bounds`.
+    pub bounds: bool,
     /// Let identical literals share one global; see [`CodegenOptions::intern`].
     /// On by default for a build and disabled by `--no-opt=intern`.
     pub intern: bool,
@@ -1565,6 +1568,7 @@ impl Default for BuildOptions {
             fast_math: false,
             escape: true,
             facts: true,
+            bounds: true,
             intern: true,
             release: false,
             lto: false,
@@ -2445,6 +2449,7 @@ pub fn compile_hir_timed(
         fp_contract: options.fast_math,
         escape: options.escape,
         facts: options.facts,
+        bounds: options.bounds,
         intern: options.intern,
         async_: options.async_,
         internal_functions: !(options.shared || options.static_library)

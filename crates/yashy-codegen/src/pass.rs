@@ -104,6 +104,11 @@ pub fn pipeline() -> &'static [Pass] {
             row: "fib_run_ms",
         },
         Pass {
+            name: "bounds",
+            run: apply_bounds,
+            row: "bounds_run_ms",
+        },
+        Pass {
             name: "escape",
             run: apply_escape,
             row: "maps_run_ms",
@@ -152,6 +157,19 @@ fn apply_facts(ctx: &mut PassCtx<'_>) -> PassStats {
     }
 }
 
+/// Let a proved slice index lose its runtime bounds check.
+///
+/// The proof itself is the facts pass's (`facts` off means no proof
+/// reaches the module at all); this switch only decides whether a proof
+/// that reached the module may delete the check, so `--no-opt=bounds`
+/// bisects a suspected proof error without giving up the attributes.
+fn apply_bounds(ctx: &mut PassCtx<'_>) -> PassStats {
+    ctx.module.set_bounds(ctx.options.bounds);
+    PassStats {
+        applied: ctx.options.bounds,
+    }
+}
+
 /// Let non-escaping allocations become frame slots or block-arena slots.
 fn apply_escape(ctx: &mut PassCtx<'_>) -> PassStats {
     ctx.module.set_escape(ctx.options.escape);
@@ -187,8 +205,8 @@ pub fn owner(expr: &HirExpr) -> &'static str {
         // A literal's global is shared by the interning pass.
         HirExpr::Literal(..) => "intern",
         HirExpr::UnsafeBlock { .. } => "intern",
-        // A proven index loses its bounds check under the facts pass.
-        HirExpr::Index { .. } => "facts",
+        // A proven index loses its bounds check under the bounds pass.
+        HirExpr::Index { .. } => "bounds",
         // A moved or addressed binding is what escape analysis follows.
         HirExpr::Move(..) | HirExpr::AddrOf { .. } => "escape",
         HirExpr::Ident(..)
@@ -240,7 +258,7 @@ mod tests {
             assert!(!seen.contains(&pass.name), "duplicate pass `{}`", pass.name);
             seen.push(pass.name);
         }
-        assert_eq!(seen, ["facts", "escape", "intern", "async"]);
+        assert_eq!(seen, ["facts", "bounds", "escape", "intern", "async"]);
     }
 
     #[test]

@@ -1,0 +1,28 @@
+// Bounds-elision row: twenty range-loop passes over one slice whose
+// indices the verifier proves in range (`for i in 0..xs.len()`), so the
+// bounds pass deletes the per-element runtime check. Building with
+// `--no-opt=bounds` keeps the test on every element; the per-pass gate
+// holds the delta on this row. The accumulator wraps deliberately so
+// the overflow check is not part of the measurement.
+
+fn main() {
+    let xs = []int {};
+    xs.reserve(1000000);
+    let i = 0;
+    while i < 1000000 {
+        xs.push(i % 7);
+        i = i + 1;
+    }
+    let total = 0;
+    let pass = 0;
+    while pass < 20 {
+        for i in 0..xs.len() {
+            if let Some(v) = xs[i] {
+                total = wrapping_add(total, v);
+            }
+        }
+        pass = pass + 1;
+    }
+    print(total);
+    xs.free();
+}

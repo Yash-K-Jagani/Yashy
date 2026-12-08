@@ -73,6 +73,7 @@ pub fn check(
         quiet: false,
         file: FileId::from_index(0),
         effects,
+        loop_bounds: Vec::new(),
     };
     for item in &program.items {
         if let HirItem::Fn(function) = item {
@@ -95,6 +96,15 @@ struct ContractPass<'p, 'o> {
     /// The file of the function being walked. Spans index their own module's
     /// text, so a diagnostic needs this to point at the right source.
     file: FileId,
+    /// Symbolic loop-length facts in force: `(rendered base, variable,
+    /// head interval)` for each enclosing `for i in start..base.len()`
+    /// with a provably non-negative start. An index by that variable into
+    /// that base is in range by construction — the domain's numeric
+    /// intervals cannot say so, because a slice length is not a number
+    /// the domain knows. Cleared at every function boundary (a lambda
+    /// body is another function: its captures are values, not the loop's
+    /// counter any more).
+    loop_bounds: Vec<(String, String, Interval)>,
     /// The inferred effects of every function, used to check that contract
     /// expressions only call pure functions.
     effects: &'p BTreeMap<String, Effect>,
@@ -152,12 +162,24 @@ struct BackEdge {
     breaks: Vec<Env>,
 }
 
+/// The receiver of a `base.len()` end expression, when the range end is
+/// a length call on one base — the shape the symbolic loop fact needs.
+fn len_call_base(expr: &HirExpr) -> Option<&HirExpr> {
+    if let HirExpr::Call { callee, args, .. } = expr {
+        if callee.last().map(|name| name.as_str()) == Some("len") && args.len() == 1 {
+            return Some(&args[0]);
+        }
+    }
+    None
+}
+
 impl<'p, 'o> ContractPass<'p, 'o> {
     // -- functions --------------------------------------------------------
 
     fn check_fn(&mut self, function: &HirFn) {
         let saved = self.file;
         self.file = function.file;
+        let saved_bounds = std::mem::take(&mut self.loop_bounds);
         let ctx = FnCtx {
             ensures: &function.ensures,
         };
@@ -175,6 +197,7 @@ impl<'p, 'o> ContractPass<'p, 'o> {
 
         self.walk_block(&function.body, env, ctx);
         self.file = saved;
+        self.loop_bounds = saved_bounds;
     }
 
     // -- statements -------------------------------------------------------
@@ -362,6 +385,12 @@ impl<'p, 'o> ContractPass<'p, 'o> {
                 body,
                 ..
             } => {
+                // The symbolic fact's base, taken before `start`/`end` are
+                // shadowed by their evaluated values: `for i in start..
+                // base.len()` with a provably non-negative start puts `i`
+                // inside `base` on every iteration, whatever the length
+                // is — a fact numeric intervals alone cannot state.
+                let len_base = len_call_base(end).map(render::expr);
                 let start = self.eval(start, &mut env);
                 let end = self.eval(end, &mut env);
                 // A range whose start is at or past its end runs zero times.
@@ -369,11 +398,19 @@ impl<'p, 'o> ContractPass<'p, 'o> {
                     return Flow::normal(env);
                 }
                 let mut body_env = env;
-                body_env.set(
-                    name.clone(),
-                    Value::range(start.interval.lo, end.interval.hi - 1),
-                );
-                self.run_loop(body_env, None, None, body, ctx)
+                let head = Value::range(start.interval.lo, end.interval.hi - 1);
+                body_env.set(name.clone(), head);
+                let fact = len_base
+                    .filter(|_| start.interval.lo >= 0)
+                    .map(|base| (base, name.clone(), head.interval));
+                if let Some(fact) = &fact {
+                    self.loop_bounds.push(fact.clone());
+                }
+                let flow = self.run_loop(body_env, None, None, body, ctx);
+                if fact.is_some() {
+                    self.loop_bounds.pop();
+                }
+                flow
             }
             HirStmt::ForIn {
                 pattern,
@@ -826,7 +863,7 @@ impl<'p, 'o> ContractPass<'p, 'o> {
             } => {
                 self.eval(base, env);
                 let position = self.eval(index, env);
-                self.check_index(base, *span, position, env);
+                self.check_index(base, index, *span, position, env);
                 Value::top()
             }
             HirExpr::StructLit { fields, .. } => {
@@ -1081,7 +1118,14 @@ impl<'p, 'o> ContractPass<'p, 'o> {
     /// index that can never be in range is a proof of absence, and phase 3 must
     /// keep the check -- the access still answers `None` -- rather than delete
     /// it. Nothing here reports a diagnostic; see [`bounds`] for why.
-    fn check_index(&mut self, base: &HirExpr, span: Span, position: Value, env: &Env) {
+    fn check_index(
+        &mut self,
+        base: &HirExpr,
+        index: &HirExpr,
+        span: Span,
+        position: Value,
+        env: &Env,
+    ) {
         // A loop's fixpoint walks the same body more than once; only the last
         // walk may record, exactly as only the last walk may report.
         if self.quiet {
@@ -1095,12 +1139,41 @@ impl<'p, 'o> ContractPass<'p, 'o> {
         let established = self
             .index_length(base, env)
             .map(|length| bounds::check(length, position.interval) == bounds::Bounds::InRange)
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || self.loop_bound_establishes(base, index, position.interval);
         self.obligations.push(ProofObligation {
             kind: ObligationKind::Bounds,
             span,
             established,
         });
+    }
+
+    /// Whether a symbolic loop-length fact in force proves this index.
+    ///
+    /// The index must be the loop variable itself, still carrying the
+    /// loop head's interval: an assignment or a branch refinement inside
+    /// the body changes that interval, and the fact no longer applies —
+    /// conservative, and exactly the executions the fact was never about.
+    /// The innermost fact for the variable decides, so a shadowing inner
+    /// loop over a different base does not inherit the outer one's proof.
+    fn loop_bound_establishes(
+        &self,
+        base: &HirExpr,
+        index: &HirExpr,
+        interval: Interval,
+    ) -> bool {
+        let HirExpr::Ident(path, ..) = index else {
+            return false;
+        };
+        let [var] = path.as_slice() else {
+            return false;
+        };
+        for (fact_base, fact_var, head) in self.loop_bounds.iter().rev() {
+            if fact_var == var {
+                return fact_base == &render::expr(base) && interval == *head;
+            }
+        }
+        false
     }
 
     /// The length of the array an index reads, when the domain knows it.

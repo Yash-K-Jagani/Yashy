@@ -39,7 +39,7 @@ mkdir -p "$bench/baselines/per-pass-linux"
 } > "$baseline_file"
 
 # pass program row expected
-for spec in "facts fib.ya fib_run_ms 9227465" "escape maps.ya maps_run_ms 134999550000" "async async_run.ya async_run_ms 200010000"; do
+for spec in "facts fib.ya fib_run_ms 9227465" "escape maps.ya maps_run_ms 134999550000" "async async_run.ya async_run_ms 200010000" "bounds bounds.ya bounds_run_ms 59999940"; do
     # shellcheck disable=SC2086
     set -- $spec
     pass=$1; program=$2; row=$3; expected=$4

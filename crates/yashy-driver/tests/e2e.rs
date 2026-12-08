@@ -4301,6 +4301,40 @@ fn the_async_opt_list_names_the_poll_pass_and_no_opt_disables_it() {
     assert_eq!(stdout_of(&output), "85\n");
 }
 
+#[test]
+fn the_bounds_pass_deletes_a_proved_check_and_no_opt_bounds_keeps_it() {
+    // A `for i in 0..xs.len()` index is in range by construction: the
+    // report stays silent about it with the pass on, and names the
+    // disabled pass when `--no-opt=bounds` keeps the check.
+    let source = programs_dir().join("bounds_range.ya");
+    let discard = work_dir("bounds-report").join("discard");
+    let report = |extra: &[&str]| {
+        let mut command = Command::new(yashyc());
+        command.arg("build").arg("--opt-report");
+        for flag in extra {
+            command.arg(flag);
+        }
+        command.arg(&source).arg("-o").arg(&discard);
+        let output = command.output().expect("the yashyc CLI must be runnable");
+        assert!(
+            output.status.success(),
+            "the opt-report build failed:\n{}",
+            stderr_of(&output)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let enabled = report(&[]);
+    assert!(
+        !enabled.contains("bounds check kept"),
+        "the proved index must not keep its check:\n{enabled}"
+    );
+    let disabled = report(&["--no-opt=bounds"]);
+    assert!(
+        disabled.contains("bounds checking is disabled (--no-opt=bounds)"),
+        "the disabled pass must be named:\n{disabled}"
+    );
+}
+
 // --- M8: the formatter's command line ---------------------------------------------
 
 #[test]

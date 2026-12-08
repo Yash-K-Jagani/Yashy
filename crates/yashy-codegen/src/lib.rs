@@ -101,6 +101,13 @@ pub struct CodegenOptions {
     /// noisier. `--no-opt=facts` exists for bisecting an attribute-driven
     /// miscompile.
     pub facts: bool,
+    /// Delete a slice index's runtime bounds check when the verifier
+    /// proved the index in range.
+    ///
+    /// On by default. `--no-opt=bounds` keeps every check the proof would
+    /// delete (the facts themselves still gate attributes and arithmetic
+    /// check deletion), for bisecting a suspected miscompile in the proof.
+    pub bounds: bool,
     /// Let identical string literals share one global.
     ///
     /// On by default and semantics-preserving: interning changes which global a
@@ -144,6 +151,7 @@ impl Default for CodegenOptions {
             fp_contract: false,
             escape: false,
             facts: true,
+            bounds: true,
             intern: true,
             async_: true,
             internal_functions: false,

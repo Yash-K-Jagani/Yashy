@@ -1,7 +1,7 @@
 # Interleaved per-pass measurements: the input half of
 # `yashy-bench --per-pass` with A/B interleaving.
 #
-# For each registered pass (facts/escape/intern/async) the row program is
+# For each registered pass (facts/bounds/escape/intern/async) the row program is
 # built with the pass on and off, then run in alternating order pairs so
 # runner drift lands on both sides equally. Medians go to
 # benchmarks/baselines/per-pass/<os>/baseline.bench and without-<pass>.bench,
@@ -59,7 +59,8 @@ function Median([double[]]$Values) {
 $rows = @(
     @('facts', 'fib.ya', 'fib_run_ms', '9227465'),
     @('escape', 'maps.ya', 'maps_run_ms', '134999550000'),
-    @('async', 'async_run.ya', 'async_run_ms', '200010000')
+    @('async', 'async_run.ya', 'async_run_ms', '200010000'),
+    @('bounds', 'bounds.ya', 'bounds_run_ms', '59999940')
 )
 
 $baseline = [ordered]@{}

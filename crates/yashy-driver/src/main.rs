@@ -675,6 +675,7 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
     }
     let escape = !disabled.iter().any(|pass| pass == "escape");
     let facts = !disabled.iter().any(|pass| pass == "facts");
+    let bounds = !disabled.iter().any(|pass| pass == "bounds");
     let intern = !disabled.iter().any(|pass| pass == "intern");
     let async_ = !disabled.iter().any(|pass| pass == "async");
 
@@ -1023,6 +1024,7 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
                     fp_contract: fast_math,
                     escape,
                     facts,
+                    bounds,
                     intern,
                     async_,
                     internal_functions: !(shared || static_library) && !debug_info,
@@ -1058,6 +1060,7 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
                     fp_contract: fast_math,
                     escape,
                     facts,
+                    bounds,
                     intern,
                     async_,
                     internal_functions: !(shared || static_library) && !debug_info,
@@ -1109,6 +1112,7 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
                     fp_contract: fast_math,
                     escape,
                     facts,
+                    bounds,
                     intern,
                     async_,
                     internal_functions: !(shared || static_library) && !debug_info,
@@ -1195,6 +1199,7 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
         fast_math,
         escape,
         facts,
+        bounds,
         intern,
         release,
         lto: release && !no_lto,

@@ -1351,11 +1351,17 @@ claimed green here.
   `debug_info` integration assertion still expected `DW_OP_deref` on a string
   slot; the by-value string ABI (and its unit test) says the slot holds the
   struct, so the integration test now matches it.
-- **Still owed and named**: LLVM pass-level vector IR assertions, loop-check
-  hoisting, interleaved two-OS benchmark rows for `fib`/`loop`/feature rows,
-  the PGO training corpus and BOLT, bounds/SROA/GVN/loop pass registration, the
+- **Still owed and named**: LLVM pass-level vector IR assertions,
+  interleaved two-OS benchmark rows for `fib`/`loop`/feature rows,
+  the PGO training corpus and BOLT, the
   optional distributed cache (`remote.rs`, `cache_server.rs`, `remote_cache.rs`),
   and `--opt-report` v2. These stay in the 11B plan and the list below.
+  Landed 2026-12-08 from this list: loop-check hoisting for range loops
+  (the contracts walk proves `for i in 0..xs.len()` indices in range,
+  so the check is deleted rather than merely unreported) and the
+  `bounds` pass registration (`--no-opt=bounds`, held to
+  `bounds_run_ms`; SROA/GVN/loop-invariant motion are LLVM's passes and
+  are documented as such in `docs/optimization.md`, not Yashy switches).
 
 ### Phase 11C — Toolchain independence
 
@@ -1474,9 +1480,11 @@ dropped:
   (`docs/tutorial/04-structs.md`), so copying that header and freeing through
   both copies is not caught; closing it needs aggregate ownership with
   borrow-by-default receivers and field-level moves.
-- Phase 11B: LLVM pass-level vector IR assertions, loop-check hoisting,
-  interleaved two-OS benchmark rows, bounds/SROA/GVN/loop passes, PGO profile
-  corpus, BOLT, distributed cache, opt-report v2. The per-module incremental
+- Phase 11B: LLVM pass-level vector IR assertions,
+  interleaved two-OS benchmark rows, PGO profile
+  corpus, BOLT, distributed cache, opt-report v2. (Loop-check hoisting for
+  range loops and the `bounds` pass registration landed 2026-12-08; SROA/
+  GVN/loop passes are LLVM-owned — see the still-owed row above.) The per-module incremental
   link now has dated green rows above (2026-12-03).
 - Phase 11C: object emission without clang, native sysroot discovery, ThinLTO
   without a C driver, sanitizers, installer matrix. The runtime archive now

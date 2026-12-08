@@ -1181,7 +1181,7 @@ pub fn gen_expr(ctx: &mut FnCtx<'_>, expr: &HirExpr) -> GenValue {
                 // 3 records, so the backend reuses it rather than re-deriving
                 // one.
                 TypeKind::Slice(_) => {
-                    let proven = ctx.module.is_proven(*span);
+                    let proven = ctx.module.bounds_enabled() && ctx.module.is_proven(*span);
                     if !matches!(ty.kind, TypeKind::Option(_)) {
                         // A direct element read (`for i, x in xs`): the index
                         // is in range by construction, so the payload is the
@@ -1189,15 +1189,24 @@ pub fn gen_expr(ctx: &mut FnCtx<'_>, expr: &HirExpr) -> GenValue {
                         return crate::slices::gen_index_direct(ctx, base, index, &ty.kind, proven);
                     }
                     if !proven {
-                        ctx.module.note(
-                            OptKind::Bounds,
-                            *span,
-                            "the verifier could not prove this index is inside the slice",
-                            Some(
-                                "add `requires index < xs.len()` or iterate with `for x in xs`"
-                                    .to_string(),
-                            ),
-                        );
+                        if ctx.module.bounds_enabled() {
+                            ctx.module.note(
+                                OptKind::Bounds,
+                                *span,
+                                "the verifier could not prove this index is inside the slice",
+                                Some(
+                                    "add `requires index < xs.len()` or iterate with `for x in xs`"
+                                        .to_string(),
+                                ),
+                            );
+                        } else {
+                            ctx.module.note(
+                                OptKind::Bounds,
+                                *span,
+                                "bounds checking is disabled (--no-opt=bounds)",
+                                None,
+                            );
+                        }
                     }
                     return crate::slices::gen_index(ctx, base, index, &ty.kind, proven);
                 }

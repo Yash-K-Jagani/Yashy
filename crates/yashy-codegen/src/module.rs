@@ -273,6 +273,10 @@ pub struct Module {
     /// Set by the pass; read when a function is emitted so `--no-opt=async`
     /// disables suspension and drives every `await` inline.
     async_enabled: bool,
+    /// Whether the `bounds` pass may delete a proved index's runtime
+    /// check. Set by the pass; read at each slice index so
+    /// `--no-opt=bounds` keeps every check.
+    bounds_enabled: bool,
     /// C declarations by name, so a call can tell an extern callee from a user
     /// function and apply the boundary rules (spec §8.1).
     externs: HashMap<String, HirExternDecl>,
@@ -322,6 +326,7 @@ impl Module {
             captures: Vec::new(),
             atomic_strings: false,
             async_enabled: true,
+            bounds_enabled: true,
             externs: HashMap::new(),
             extern_symbols: HashSet::new(),
             report: false,
@@ -467,6 +472,18 @@ impl Module {
     /// Whether a span was proven safe by the verifier.
     pub fn is_proven(&self, span: Span) -> bool {
         self.facts.is_proven(span)
+    }
+
+    /// Allow or refuse deletion of proved bounds checks.
+    ///
+    /// Read at each slice index; see [`crate::CodegenOptions::bounds`].
+    pub fn set_bounds(&mut self, enabled: bool) {
+        self.bounds_enabled = enabled;
+    }
+
+    /// Whether proved bounds checks may be deleted.
+    pub fn bounds_enabled(&self) -> bool {
+        self.bounds_enabled
     }
 
     /// Whether the verifier proved the shift count at `span` inside `0..bits`.

@@ -257,6 +257,92 @@ fn a_default_filled_argument_still_proves_its_contract() {
     assert!(verify_source(source).diagnostics.is_empty());
 }
 
+/// The established flag of the one bounds obligation `source` raises.
+fn bounds_established(source: &str) -> bool {
+    let report = verify_source(source);
+    let bounds: Vec<_> = report
+        .obligations
+        .iter()
+        .filter(|obligation| obligation.kind == yashy_verify::ObligationKind::Bounds)
+        .collect();
+    assert_eq!(bounds.len(), 1, "bounds obligations: {:?}", report.obligations);
+    bounds[0].established
+}
+
+#[test]
+fn a_range_loop_index_into_the_ranged_slice_is_proven() {
+    // Loop-check hoisting: `for i in 0..xs.len()` puts `i` inside `xs`
+    // by construction, so the runtime bounds check may be deleted even
+    // though no numeric length is known.
+    let source = "\
+fn sum([]int xs) -> int {
+    let total = 0;
+    for i in 0..xs.len() {
+        if let Some(v) = xs[i] {
+            total = total + v;
+        }
+    }
+    return total;
+}
+fn main() { print(sum([]int { 1, 2 })); }
+";
+    assert!(bounds_established(source));
+}
+
+#[test]
+fn a_shadowed_loop_variable_keeps_its_bounds_check() {
+    // Rebinding `i` inside the body leaves the loop head's identity:
+    // the shadowed index is a different value and stays checked.
+    let source = "\
+fn sum([]int xs) -> int {
+    let total = 0;
+    for i in 0..xs.len() {
+        let i = i + 100;
+        if let Some(v) = xs[i] {
+            total = total + v;
+        }
+    }
+    return total;
+}
+fn main() { print(sum([]int { 1, 2 })); }
+";
+    assert!(!bounds_established(source));
+}
+
+#[test]
+fn a_negative_range_start_keeps_its_bounds_check() {
+    let source = "\
+fn sum([]int xs) -> int {
+    let total = 0;
+    for i in -1..xs.len() {
+        if let Some(v) = xs[i] {
+            total = total + v;
+        }
+    }
+    return total;
+}
+fn main() { print(sum([]int { 1, 2 })); }
+";
+    assert!(!bounds_established(source));
+}
+
+#[test]
+fn an_index_into_a_different_slice_keeps_its_bounds_check() {
+    let source = "\
+fn sum([]int xs, []int ys) -> int {
+    let total = 0;
+    for i in 0..xs.len() {
+        if let Some(v) = ys[i] {
+            total = total + v;
+        }
+    }
+    return total;
+}
+fn main() { print(sum([]int { 1 }, []int { 2 })); }
+";
+    assert!(!bounds_established(source));
+}
+
 #[test]
 fn a_pure_function_with_an_io_default_never_reaches_the_effect_pass() {
     // A default must be a literal or a `const` name (E0102), so an `io`
