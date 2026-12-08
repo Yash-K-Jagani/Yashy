@@ -141,6 +141,41 @@ fn the_scheduler_trace_is_identical_at_one_and_many_workers() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The checkpoint-ring scenario: one checkpoint per event, then a
+/// rewind to the nearest checkpoint at or before event 2 and a forward
+/// replay whose per-step heap snapshots must match the first pass.
+/// Windows has no copyable fiber context, so there the scenario must
+/// report `unsupported`.
+#[test]
+fn checkpoint_ring_replays_to_the_recorded_state() {
+    let executable = build_sched_program();
+    let dir = executable.parent().expect("the executable has a parent");
+    let run = Command::new(&executable)
+        .arg("ring")
+        .output()
+        .expect("run the checkpoint-ring scenario");
+    assert!(
+        run.status.success(),
+        "the checkpoint-ring scenario failed with {:?}:\nstdout:\n{}\nstderr:\n{}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    if cfg!(windows) {
+        assert!(
+            stdout.contains("ring: unsupported"),
+            "Windows must have no checkpoint ring:\n{stdout}"
+        );
+    } else {
+        assert!(
+            stdout.contains("ring: ok"),
+            "the ring must rewind to the nearest checkpoint and replay identically:\n{stdout}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The checkpoint scenario: capture inside a worker, receive its
 /// values, restore, and receive the rewound worker's marker and
 /// repeated sends. Windows fibers cannot be copied, so there the

@@ -1095,11 +1095,26 @@ claimed green here.
   opaque (an OS lock is not byte-snapshottable) and its holder rides with
   the scheduler checkpoint. The same scenario now also mutates a captured
   block, allocates one, frees the captured one and asserts the bytes,
-  liveness, counter and catalogue size come back. Still open in this row: driver-side checkpoints
-  every N events with the schema-2 records (so a replay can start at
-  the nearest checkpoint instead of event 0), recording the heap
-  snapshot into the trace, DAP reverse stepping (phase 3), and the
-  toolchain archive hash above. Two boundaries are named, not hidden:
+  liveness, counter and catalogue size come back. The ring
+  (`yashy_sched_checkpoint_ring_configure/note/nearest`) takes one
+  checkpoint every N trace events (`YASHY_TRACE_CHECKPOINT_EVERY`, with
+  an optional `YASHY_TRACE_CHECKPOINT_BUDGET`), stops capturing when the
+  byte budget or the 64-slot ring runs out (earlier checkpoints stay
+  valid) and rewinds to the nearest one at or before a target, reporting
+  its position and the forward-replay distance. `cargo test -p
+  yashy-runtime --test sched` now also runs the `ring` scenario: one
+  checkpoint per event, rewind to the nearest checkpoint at or before
+  event 2, then a forward replay whose per-step heap bytes and mutex
+  holder must match the first pass — the design's pinned "step back,
+  replay forward, reach the same state" consequence. Checkpoints are
+  deliberately **not** written to the trace file: a checkpoint holds
+  absolute stack and heap addresses, so it is only restorable in the
+  process that took it. The trace therefore stays schema 1, and
+  `yashyc replay --to` keeps restarting from event 0
+  (restart-and-replay). Still open in this row: DAP reverse stepping
+  (phase 3) driving the ring in a live session, the toolchain archive
+  hash above, and the schema-2 question recorded as settled against
+  serialized checkpoints (same address fact). Two boundaries are named, not hidden:
   retained frees mean a checkpoint session holds freed memory until it
   ends, and only blocks that move through the runtime's allocation
   interface are catalogued (FFI memory is outside it by design).

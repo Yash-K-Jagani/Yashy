@@ -137,20 +137,26 @@ Refusals are the feature, not the absence of it:
 
 ## Trace format
 
-Schema 2 adds typed checkpoint records beside the existing event
-strings; schema 1 traces remain readable and simply have no
-checkpoints (step-back refused, replay unchanged). Checkpoint records
-carry: sequence number of the event they precede, the scheduler state,
-lock/channel state, heap page copies (length-prefixed), and a hash of
-the serialized record so a corrupt checkpoint is a refusal, not a
-silent wrong state. Redaction applies to checkpoint payloads exactly
-as to events (`record::redact`): a page copy is bytes, and bytes a
-secret was written into must not be written to the trace — a page
-containing a redacted span is stored with that span zeroed and the
-record marked, which makes stepping back across it a refusal for the
-same reason as FFI. This is stated plainly because it is a real
-limitation: **a checkpoint cannot both avoid recording a secret and
-restore the bytes the secret was written to.**
+The trace file stays schema 1: events are strings, and checkpoints are
+**not** serialized into it. A checkpoint contains absolute stack
+pointers, saved `ucontext` register values and absolute heap addresses,
+so one written by a process cannot be restored by another — even on the
+same target, address-space layout differs. Writing checkpoint records
+would promise a restore the format cannot keep, so nearest-checkpoint
+stepping is an in-process session capability (the ring above) and the
+file keeps its recording/replay role. Schema 2 is withdrawn rather than
+deferred: a future format that points at checkpoints must first pin the
+address-space layout and then store each checkpoint as an opaque,
+hashed blob, not as portable state.
+
+The redaction rule still stands for any future serialized checkpoint and
+is the reason that is hard: redaction applies to payloads exactly as to
+events (`record::redact`), and bytes a secret was written into must not
+be written to the trace — a page containing a redacted span would be
+stored with that span zeroed and the record marked, which makes stepping
+back across it a refusal for the same reason as FFI. Stated plainly:
+**a checkpoint cannot both avoid recording a secret and restore the
+bytes the secret was written to.**
 
 Lock and channel trace events (kinds 10–13: lock acquire/release,
 channel send/receive with handle id) are a prerequisite slice: without
@@ -188,8 +194,15 @@ channel decisions, and the debugger cannot name what it stopped on.
    block bytes, the size-class bins and the leak counter, and a restore
    copies them back and releases the blocks allocated after the capture.
    Remaining for
-   2b: driver-side N-event checkpoints in the trace (schema 2), writing
-   the heap snapshot into the trace, and nearest-checkpoint replay. Gate:
+   2b: DAP reverse stepping (phase 3) driving the in-process ring, and
+   the trace-format question. *Ring landed 2026-12-08 (POSIX):*
+   `yashy_sched_checkpoint_ring_configure/note/nearest` takes a
+   checkpoint every N trace events, stops at the byte budget or the
+   64-slot ring, and returns the nearest checkpoint at or before a
+   target with its position and replay distance; the `ring` scenario in
+   `tests/sched.c` rewinds to the nearest checkpoint ≤ event 2 and
+   requires the forward replay's per-step heap bytes and mutex holder
+   to equal the first pass. Gate:
    `cargo test -p yashy-driver --test reverse_step` — a recorded
    multi-task program steps backward over a channel receive and a
    lock acquire, sees the same values forward stepping saw, resumes

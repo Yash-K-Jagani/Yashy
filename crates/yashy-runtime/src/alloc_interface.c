@@ -321,6 +321,19 @@ void yashy_heap_checkpoint_free(yashy_heap_checkpoint *checkpoint) {
     free(checkpoint);
 }
 
+size_t yashy_heap_checkpoint_bytes(const yashy_heap_checkpoint *checkpoint) {
+    if (checkpoint == NULL) {
+        return 0;
+    }
+    size_t total = 0;
+    for (size_t i = 0; i < checkpoint->count; i++) {
+        if (checkpoint->blocks[i].bytes != NULL) {
+            total += checkpoint->blocks[i].size;
+        }
+    }
+    return total;
+}
+
 /* ---- The interface ----------------------------------------------------- */
 
 void *yashy_os_malloc(size_t size) {

@@ -130,6 +130,18 @@ static void yashy_trace_configure(void) {
         const char *stop = getenv("YASHY_TRACE_STOP_AT");
         yashy_trace_stop_at = stop != NULL ? atoll(stop) : 0;
     }
+    {
+        /* In-process checkpoint ring for a debugger session: one
+         * checkpoint every N events, bounded by an optional byte
+         * budget. `note` is a no-op outside the deterministic
+         * scheduler or when unsupported. */
+        const char *every = getenv("YASHY_TRACE_CHECKPOINT_EVERY");
+        if (every != NULL && every[0] != '\0') {
+            const char *budget = getenv("YASHY_TRACE_CHECKPOINT_BUDGET");
+            yashy_sched_checkpoint_ring_configure(
+                atoll(every), budget != NULL ? atoll(budget) : 0);
+        }
+    }
     if (yashy_trace_enabled) {
         /* The table is 56 bytes per slot; keeping it static put a megabyte of
          * zeroes in every program's image. It exists only while a trace is
@@ -177,6 +189,11 @@ void yashy_trace_record(int kind, long long size, unsigned long long pc,
     } else {
         yashy_atomic_add(&yashy_trace_dropped, 1);
     }
+    /* The debugger's checkpoint ring is built from the same event
+     * boundary: one capture every N recorded events. A capture from a
+     * spawned task is that task's continuation, so it is skipped when
+     * the scheduler is off (and on Windows, where capture refuses). */
+    yashy_sched_checkpoint_ring_note(slot + 1);
     /* The stop hook is checked only on the tracing path, so a program
      * that never records a trace pays nothing for it. It fires only
      * under the deterministic scheduler, whose state is the dump. */

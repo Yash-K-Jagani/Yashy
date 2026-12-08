@@ -84,6 +84,42 @@ int yashy_sched_checkpoint_returns(const sched_checkpoint *checkpoint);
 int yashy_sched_checkpoint_restore(sched_checkpoint *checkpoint);
 void yashy_sched_checkpoint_free(sched_checkpoint *checkpoint);
 
+/* An in-process checkpoint ring: a debugger session takes one checkpoint
+ * every `every` trace events, keeps the most recent `configure`d budget
+ * worth, and rewinds to the nearest one at or before a target instead of
+ * re-executing from event 0. `budget_bytes` 0 means "no budget".
+ *
+ * Checkpoints are deliberately not written to the trace file: a
+ * checkpoint holds absolute stack and heap addresses, so it is only
+ * meaningful in the process that took it. The trace file stays
+ * schema 1; `yashyc replay --to` keeps restarting from the start
+ * (restart-and-replay), and nearest-checkpoint stepping belongs to a
+ * live session (phase 3). This is the runtime half of that session.
+ *
+ * `note` is called by the trace hook after each recorded event; it
+ * captures when `seq % every == 0` and the scheduler is active. It
+ * stops capturing once the budget is exhausted or the ring is full,
+ * keeping the earlier checkpoints (as the design's budget rule says).
+ * `nearest` returns the checkpoint at or before `seq` (still owned by
+ * the ring) and reports its 1-based position, the ring's size, and how
+ * many events a forward replay would cover. NULL when no checkpoint
+ * covers the target. `configure` releases an existing ring; `free`
+ * releases the checkpoints. */
+int yashy_sched_checkpoint_ring_configure(long long every,
+                                          long long budget_bytes);
+void yashy_sched_checkpoint_ring_note(long long seq);
+sched_checkpoint *yashy_sched_checkpoint_ring_nearest(long long seq,
+                                                      long long *at_index,
+                                                      long long *of_count,
+                                                      long long *replay_distance);
+int yashy_sched_checkpoint_ring_count(void);
+int yashy_sched_checkpoint_ring_exhausted(void);
+void yashy_sched_checkpoint_ring_freeze(void);
+void yashy_sched_checkpoint_ring_free(void);
+/* An estimate of the bytes a checkpoint owns, used only for the ring
+ * budget. */
+size_t yashy_sched_checkpoint_size(const sched_checkpoint *checkpoint);
+
 /* Lock-state bridge (implemented by runtime.c, where the live-mutex
  * registry lives). The scheduler checkpoints also carry, per live
  * mutex, its creation id and current holder task id, so a rewind does

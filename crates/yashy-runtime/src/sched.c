@@ -453,6 +453,56 @@ void yashy_sched_checkpoint_free(sched_checkpoint *checkpoint) {
     (void)checkpoint;
 }
 
+/* A fiber context is not copyable, so there is no ring to build. The
+ * Windows mechanism is restart-and-replay; these keep the interface
+ * linkable and answer "none". */
+int yashy_sched_checkpoint_ring_configure(long long every,
+                                          long long budget_bytes) {
+    (void)every;
+    (void)budget_bytes;
+    return 0;
+}
+
+void yashy_sched_checkpoint_ring_note(long long seq) {
+    (void)seq;
+}
+
+sched_checkpoint *yashy_sched_checkpoint_ring_nearest(long long seq,
+                                                      long long *at_index,
+                                                      long long *of_count,
+                                                      long long *replay_distance) {
+    (void)seq;
+    if (at_index != NULL) {
+        *at_index = 0;
+    }
+    if (of_count != NULL) {
+        *of_count = 0;
+    }
+    if (replay_distance != NULL) {
+        *replay_distance = 0;
+    }
+    return NULL;
+}
+
+int yashy_sched_checkpoint_ring_count(void) {
+    return 0;
+}
+
+int yashy_sched_checkpoint_ring_exhausted(void) {
+    return 0;
+}
+
+void yashy_sched_checkpoint_ring_freeze(void) {
+}
+
+void yashy_sched_checkpoint_ring_free(void) {
+}
+
+size_t yashy_sched_checkpoint_size(const sched_checkpoint *checkpoint) {
+    (void)checkpoint;
+    return 0;
+}
+
 #else
 
 /* Capture the running task's continuation and, in the same frame, a
@@ -927,6 +977,157 @@ int yashy_sched_checkpoint_restore(sched_checkpoint *cp) {
 
 void yashy_sched_checkpoint_free(sched_checkpoint *cp) {
     sched_checkpoint_dispose(cp);
+}
+
+/* ---- The checkpoint ring ---------------------------------------------- */
+
+#define YASHY_CHECKPOINT_RING_MAX 64
+
+typedef struct {
+    sched_checkpoint *checkpoint;
+    long long seq;
+    long long bytes;
+} sched_ring_entry;
+
+static struct {
+    int configured;
+    int frozen;    /* a session asked to stop capturing */
+    int capturing; /* a capture is in progress (no re-entry) */
+    int exhausted; /* the byte budget ran out */
+    int full;      /* the fixed slot count ran out */
+    long long every;
+    long long budget;
+    long long used;
+    long long count;
+    sched_ring_entry entries[YASHY_CHECKPOINT_RING_MAX];
+} g_ring;
+
+size_t yashy_sched_checkpoint_size(const sched_checkpoint *cp) {
+    if (cp == NULL) {
+        return 0;
+    }
+    size_t total = sizeof *cp;
+    for (long long i = 0; i < cp->task_count; i++) {
+        total += cp->tasks[i].stack_size;
+        if (cp->tasks[i].block_item_size > 0) {
+            total += (size_t)cp->tasks[i].block_item_size;
+        }
+    }
+    for (long long i = 0; i < cp->chan_count; i++) {
+        total += (size_t)(cp->chans[i].capacity * cp->chans[i].slot_size);
+        total += (size_t)(cp->chans[i].n_senders * sizeof(long long));
+        total += (size_t)(cp->chans[i].n_receivers * sizeof(long long));
+    }
+    total += (size_t)(cp->n_ready * sizeof(long long));
+    total += (size_t)(cp->mutex_count * 2 * sizeof(long long));
+    total += yashy_heap_checkpoint_bytes(cp->heap);
+    return total;
+}
+
+int yashy_sched_checkpoint_ring_configure(long long every,
+                                          long long budget_bytes) {
+    yashy_sched_checkpoint_ring_free();
+    if (every <= 0) {
+        return 0;
+    }
+    g_ring.configured = 1;
+    g_ring.every = every;
+    g_ring.budget = budget_bytes > 0 ? budget_bytes : 0;
+    return 1;
+}
+
+void yashy_sched_checkpoint_ring_note(long long seq) {
+    if (!g_ring.configured || g_ring.frozen || g_ring.capturing ||
+        g_ring.exhausted || g_ring.full) {
+        return;
+    }
+    if (!g_sched.active || seq <= 0 || seq % g_ring.every != 0) {
+        return;
+    }
+    g_ring.capturing = 1;
+    sched_checkpoint *cp = yashy_sched_checkpoint_capture();
+    g_ring.capturing = 0;
+    if (cp == NULL) {
+        return;
+    }
+    /* A capture taken inside a spawned task returns twice: the second
+     * return is the rewound resume, not a fresh event boundary. Do not
+     * append the same checkpoint again then. */
+    if (yashy_sched_checkpoint_returns(cp) > 1) {
+        return;
+    }
+    long long bytes = (long long)yashy_sched_checkpoint_size(cp);
+    if (g_ring.budget > 0 && g_ring.used + bytes > g_ring.budget) {
+        yashy_sched_checkpoint_free(cp);
+        g_ring.exhausted = 1;
+        return;
+    }
+    if (g_ring.count == YASHY_CHECKPOINT_RING_MAX) {
+        yashy_sched_checkpoint_free(cp);
+        g_ring.full = 1;
+        return;
+    }
+    g_ring.entries[g_ring.count].checkpoint = cp;
+    g_ring.entries[g_ring.count].seq = seq;
+    g_ring.entries[g_ring.count].bytes = bytes;
+    g_ring.count++;
+    g_ring.used += bytes;
+}
+
+sched_checkpoint *yashy_sched_checkpoint_ring_nearest(long long seq,
+                                                      long long *at_index,
+                                                      long long *of_count,
+                                                      long long *replay_distance) {
+    if (at_index != NULL) {
+        *at_index = 0;
+    }
+    if (of_count != NULL) {
+        *of_count = g_ring.count;
+    }
+    if (replay_distance != NULL) {
+        *replay_distance = 0;
+    }
+    /* Entries are appended in increasing sequence order. */
+    long long lo = 0;
+    long long hi = g_ring.count;
+    while (lo < hi) {
+        long long mid = lo + (hi - lo) / 2;
+        if (g_ring.entries[mid].seq <= seq) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if (lo == 0) {
+        return NULL;
+    }
+    long long pick = lo - 1;
+    if (at_index != NULL) {
+        *at_index = pick + 1;
+    }
+    if (replay_distance != NULL) {
+        *replay_distance = seq - g_ring.entries[pick].seq;
+    }
+    return g_ring.entries[pick].checkpoint;
+}
+
+int yashy_sched_checkpoint_ring_count(void) {
+    return (int)g_ring.count;
+}
+
+int yashy_sched_checkpoint_ring_exhausted(void) {
+    return g_ring.exhausted || g_ring.full;
+}
+
+void yashy_sched_checkpoint_ring_freeze(void) {
+    g_ring.frozen = 1;
+}
+
+void yashy_sched_checkpoint_ring_free(void) {
+    for (long long i = 0; i < g_ring.count; i++) {
+        yashy_sched_checkpoint_free(g_ring.entries[i].checkpoint);
+    }
+    memset(&g_ring, 0, sizeof g_ring);
 }
 
 #endif

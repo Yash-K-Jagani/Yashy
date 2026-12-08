@@ -16,6 +16,8 @@
 
 #define BIG 1000000LL
 
+static int checkpoint_recv(sched_chan *out, long long want);
+
 /* One worker's fixed share: the jobs channel, the out channel and how many
  * items it takes. */
 struct args {
@@ -38,6 +40,120 @@ static void map_worker(void *raw) {
         (void)yashy_sched_chan_send(a->out, &result, sizeof result);
         taken++;
     }
+}
+
+/* Ring scenario (`sched ring`): a one-slot channel makes the worker and
+ * main alternate, so a checkpoint taken after each receive captures a
+ * different point in the worker's loop. After five values main restores
+ * the nearest checkpoint at or before event 2, checks the heap block is
+ * byte-identical to the first pass at that point, then receives the
+ * suffix again and requires every per-step snapshot to match the first
+ * pass. That is the design's pinned consequence: stepping back to a
+ * checkpoint and replaying forward lands on the same observable state.
+ * Windows has no ring; the scenario reports `unsupported`. */
+struct ring_args {
+    sched_chan *out;
+    yashy_mutex *lock;
+    unsigned char *data;
+};
+
+static void ring_worker(void *raw) {
+    struct ring_args *a = (struct ring_args *)raw;
+    yashy_mutex_lock(a->lock);
+    for (int i = 0; i < 5; i++) {
+        a->data[i] = (unsigned char)('a' + i);
+        long long value = 10 + i;
+        (void)yashy_sched_chan_send(a->out, &value, sizeof value);
+    }
+    yashy_mutex_unlock(a->lock);
+    long long done = 99;
+    (void)yashy_sched_chan_send(a->out, &done, sizeof done);
+}
+
+static int ring_main(void) {
+    yashy_heap_checkpoint_enable();
+    yashy_sched_init(0);
+    sched_chan *out = yashy_sched_chan_new(1);
+    yashy_mutex *lock = yashy_mutex_new();
+    unsigned char *data = (unsigned char *)yashy_alloc(8, 1);
+    if (out == NULL || lock == NULL || data == NULL) {
+        return 2;
+    }
+    memset(data, '.', 8);
+    if (!yashy_sched_checkpoint_ring_configure(1, 0)) {
+        printf("ring: unsupported\n");
+        return 0;
+    }
+    struct ring_args args = {out, lock, data};
+    int handle = yashy_sched_spawn(ring_worker, &args, sizeof args);
+    if (handle <= 0) {
+        return 2;
+    }
+    unsigned char first[5][8];
+    long long seq = 0;
+    for (int i = 0; i < 5; i++) {
+        if (!checkpoint_recv(out, 10 + i)) {
+            printf("ring: first pass value %d missing\n", 10 + i);
+            return 3;
+        }
+        memcpy(first[i], data, sizeof first[i]);
+        yashy_sched_checkpoint_ring_note(++seq);
+    }
+    if (yashy_sched_checkpoint_ring_count() != 5) {
+        printf("ring: %d checkpoints, expected 5\n",
+               yashy_sched_checkpoint_ring_count());
+        return 3;
+    }
+    long long at = 0, of = 0, distance = 0;
+    sched_checkpoint *pick =
+        yashy_sched_checkpoint_ring_nearest(2, &at, &of, &distance);
+    if (pick == NULL || at != 2 || of != 5 || distance != 0) {
+        printf("ring: nearest %lld of %lld, distance %lld\n", at, of, distance);
+        return 3;
+    }
+    if (yashy_sched_checkpoint_ring_nearest(0, NULL, NULL, NULL) != NULL) {
+        printf("ring: a checkpoint before the first event\n");
+        return 3;
+    }
+    if (!yashy_sched_checkpoint_restore(pick)) {
+        printf("ring: restore failed\n");
+        return 3;
+    }
+    /* The checkpoint at event 2 was taken right after the second
+     * receive; the heap block must be byte-identical to what main saw
+     * then, and the worker must still hold the mutex. */
+    if (memcmp(data, first[1], sizeof first[1]) != 0) {
+        printf("ring: heap not at the checkpoint (%.8s)\n", (char *)data);
+        return 3;
+    }
+    long long holder = yashy_mutex_holder_id(lock);
+    if (holder != 1) {
+        printf("ring: mutex holder %lld after restore\n", holder);
+        return 3;
+    }
+    /* Replaying forward from the checkpoint must reproduce the exact
+     * per-step state of the first pass. */
+    yashy_sched_checkpoint_ring_freeze();
+    for (int i = 2; i < 5; i++) {
+        if (!checkpoint_recv(out, 10 + i)) {
+            printf("ring: replay value %d missing\n", 10 + i);
+            return 3;
+        }
+        if (memcmp(data, first[i], sizeof first[i]) != 0) {
+            printf("ring: replay diverged at value %d\n", 10 + i);
+            return 3;
+        }
+    }
+    if (!checkpoint_recv(out, 99)) {
+        printf("ring: replay did not finish\n");
+        return 3;
+    }
+    yashy_sched_join(handle);
+    yashy_sched_checkpoint_ring_free();
+    yashy_sched_chan_free(out);
+    yashy_mutex_free(lock);
+    printf("ring: ok\n");
+    return 0;
 }
 
 /* Checkpoint scenario (`sched checkpoint`): the worker locks a mutex,
@@ -178,6 +294,9 @@ static int checkpoint_main(void) {
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "checkpoint") == 0) {
         return checkpoint_main();
+    }
+    if (argc > 1 && strcmp(argv[1], "ring") == 0) {
+        return ring_main();
     }
     long long workers = argc > 1 ? atoll(argv[1]) : 1;
     long long count = argc > 2 ? atoll(argv[2]) : 1000;

@@ -241,6 +241,8 @@ void yashy_heap_checkpoint_opaque(void *ptr);
 yashy_heap_checkpoint *yashy_heap_checkpoint_capture(void);
 int yashy_heap_checkpoint_restore(yashy_heap_checkpoint *checkpoint);
 void yashy_heap_checkpoint_free(yashy_heap_checkpoint *checkpoint);
+/* Bytes this snapshot owns (the copied live blocks), for a budget. */
+size_t yashy_heap_checkpoint_bytes(const yashy_heap_checkpoint *checkpoint);
 /* Catalogue size, for tests and diagnostics: live blocks and bytes
  * (a retained freed block is neither). */
 size_t yashy_heap_checkpoint_live_blocks(void);
