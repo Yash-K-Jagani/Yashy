@@ -4,8 +4,8 @@
 //! `yashy_alloc` and the poll function (`@f.poll`) drives:
 //!
 //! ```text
-//! %struct.async.f.frame = type { i32, i8*, i8*, i8*, i8*, <args>, <live locals>, <result> }
-//!                           resume poll child result_slot name
+//! %struct.async.f.frame = type { i32, i8*, i8*, i8*, i8*, i64, <args>, <live locals>, <result> }
+//!                           resume poll child result_slot name id
 //! ```
 //!
 //! - `resume` is the `u32` state index. `0` enters the first segment; the
@@ -27,11 +27,11 @@
 //!   `%task.frame` for the same reason: the LLVM value a debugger sees is
 //!   the task's frame pointer, not an anonymous one.
 //!
-//! The header is five words (40 bytes); the executor knows the resume
-//! index lives at byte 0 and the name at byte 32, and nothing else about
-//! the frame. Every field after the header is reached through
-//! `getelementptr`, so a hand-made frame only needs its `resume`, `poll`
-//! and `child` words.
+//! The header is six words (48 bytes); the executor knows the resume
+//! index lives at byte 0, the name at byte 32 and its own task id at
+//! byte 40, and nothing else about the frame. Every field after the header
+//! is reached through `getelementptr`, so a hand-made frame only needs its
+//! `resume`, `poll` and `child` words.
 //!
 //! Which locals live in the frame is a backwards liveness pass over the
 //! body: a binding defined before an `await` and used after it lives in the
@@ -49,6 +49,12 @@ use crate::expr_gen::{gen_expr, FnCtx, GenValue};
 use crate::ir::field_repr;
 use crate::stmt_gen::{gen_block, Flow};
 
+/// Words before the frame's own fields: `resume`, `poll`, `child`,
+/// `result_slot`, `name`, and the executor's task id. The executor reads
+/// the id (byte offset 40) for its trace records; the factory zeroes it and
+/// registration writes it.
+const HEADER_WORDS: i32 = 6;
+
 /// One field of an async frame.
 #[derive(Clone, Debug)]
 pub struct FrameField {
@@ -65,7 +71,7 @@ pub struct FrameLayout {
     pub frame_type: String,
     /// The poll function's symbol, e.g. `f.poll`.
     pub poll_name: String,
-    /// Every named field after the four-word header: parameters first, then
+    /// Every named field after the six-word header: parameters first, then
     /// the locals live across an `await`.
     pub fields: Vec<FrameField>,
     /// The unwrapped result type `T` (the `HirFn` return type is `Task[T]`).
@@ -464,7 +470,7 @@ pub fn lower_async(f: &HirFn) -> (FrameLayout, String) {
     }
 
     let result_ty = result_type(f);
-    let result_index = (5 + fields.len()) as i32;
+    let result_index = HEADER_WORDS + fields.len() as i32;
     let poll_name = format!("{}.poll", f.name);
     let resume_points = (1..=segmentation.awaits.len()).map(|i| i as i32).collect();
     let layout = FrameLayout {
@@ -480,8 +486,8 @@ pub fn lower_async(f: &HirFn) -> (FrameLayout, String) {
 
 /// The named frame type's fields for `layout`, in LLVM's spelling.
 ///
-/// The five-word header is `resume`, `poll`, `child`, `result_slot` and
-/// `name`; the frame's own fields and the result follow it.
+/// The six-word header is `resume`, `poll`, `child`, `result_slot`, `name`
+/// and the executor's task id; the frame's own fields and the result follow it.
 pub fn frame_type_fields(layout: &FrameLayout) -> Vec<String> {
     let mut parts = vec![
         "i32".to_string(),
@@ -489,6 +495,7 @@ pub fn frame_type_fields(layout: &FrameLayout) -> Vec<String> {
         "i8*".to_string(),
         "i8*".to_string(),
         "i8*".to_string(),
+        "i64".to_string(),
     ];
     for field in &layout.fields {
         parts.push(field_repr(&field.ty));
@@ -555,11 +562,15 @@ fn gen_factory(ctx: &mut FnCtx<'_>, f: &HirFn, layout: &FrameLayout) {
     ));
     let name = field_at(ctx, 4);
     ctx.push(format!("store i8* {name_ptr}, ptr {name}"));
+    // The executor's task-id word (byte offset 40): zero until registration
+    // writes the registry id into it.
+    let task_id = field_at(ctx, 5);
+    ctx.push(format!("store i64 0, ptr {task_id}"));
 
     for (index, field) in layout.fields.iter().enumerate() {
         if index < f.params.len() {
             let repr = crate::ir::repr_type(&field.ty);
-            let slot = field_at(ctx, (5 + index) as i32);
+            let slot = field_at(ctx, HEADER_WORDS + index as i32);
             if matches!(field.ty, TypeKind::Str) {
                 // String parameters arrive by pointer to a caller-owned
                 // copy (see `parameters` in fn_gen); load the value the
@@ -636,11 +647,12 @@ fn bind_result(ctx: &mut FnCtx<'_>, layout: &FrameLayout, site: &AwaitSite, resu
                     ctx.declare_local(name, &ty, &slot, None);
                 }
                 if layout.fields.iter().any(|field| &field.name == name) {
-                    let field_index = (5 + layout
-                        .fields
-                        .iter()
-                        .position(|field| &field.name == name)
-                        .unwrap_or(0)) as i32;
+                    let field_index = HEADER_WORDS
+                        + layout
+                            .fields
+                            .iter()
+                            .position(|field| &field.name == name)
+                            .unwrap_or(0) as i32;
                     let dest = field_slot(ctx, layout, field_index);
                     ctx.push(format!("store {repr} {value}, ptr {dest}"));
                 } else {
@@ -691,7 +703,7 @@ fn gen_poll(module: &mut crate::module::Module, f: &HirFn, layout: &FrameLayout)
         // Header and frame fields.
         let resume_slot = field_slot(&mut ctx, layout, 0);
         for (index, field) in layout.fields.iter().enumerate() {
-            let slot = field_slot(&mut ctx, layout, (5 + index) as i32);
+            let slot = field_slot(&mut ctx, layout, HEADER_WORDS + index as i32);
             ctx.locals
                 .insert(field.name.clone(), (slot, field.ty.clone()));
         }
@@ -1005,13 +1017,14 @@ fn gen_spawn_sync(
         "i8*".to_string(),
         "i8*".to_string(),
         "i8*".to_string(),
+        "i64".to_string(),
     ];
     for param in params {
         fields.push(field_repr(&param.kind));
     }
     fields.push(field_repr(ret));
     ctx.module.define_named_type(&frame_ty, fields.clone());
-    let result_index = (5 + params.len()) as i32;
+    let result_index = HEADER_WORDS + params.len() as i32;
 
     // The synthesized poll function: load the arguments from the frame,
     // call the worker, store the result, run no further statements.
@@ -1040,7 +1053,7 @@ fn gen_spawn_sync(
         let value = format!("%spawn_arg{param_index}_v");
         lines.push(format!(
             "  {field} = getelementptr {frame_ty}, ptr %task.frame, i32 0, i32 {}",
-            5 + param_index
+            HEADER_WORDS as usize + param_index
         ));
         lines.push(format!("  {value} = load {repr}, ptr {field}"));
         call_args.push(format!("{repr} {value}"));
@@ -1112,7 +1125,7 @@ fn gen_spawn_sync(
         let _ = param;
         let value = gen_expr(ctx, argument);
         let repr = repr_type(&value.ty);
-        let dest = field_at(ctx, (5 + param_index) as i32);
+        let dest = field_at(ctx, HEADER_WORDS + param_index as i32);
         ctx.push(format!("store {repr} {}, ptr {dest}", value.value));
     }
     let _ = task_ty;

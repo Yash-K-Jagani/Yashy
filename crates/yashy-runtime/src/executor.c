@@ -195,6 +195,12 @@ static long long yax_register_locked(yashy_executor *ex, yashy_poll_fn poll, voi
     entry->frame = frame;
     entry->id = ++ex->next_id;
     entry->state = 0;
+    /* The frame's sixth header word (byte 40) carries the id beyond the
+     * registry entry's lifetime: release and cancel read it for their
+     * trace records after the entry has been retired. The factory zeroes
+     * the word; frames here are factory frames (or test frames of at
+     * least the header size, zeroed the same way). */
+    ((long long *)frame)[5] = entry->id;
     return entry->id;
 }
 
@@ -430,7 +436,8 @@ static int yax_requeue(yashy_executor *ex, yashy_poll_fn poll, void *frame) {
     return 0;
 }
 
-static int yax_enqueue(yashy_executor *ex, yashy_poll_fn poll, void *frame) {
+static int yax_enqueue(yashy_executor *ex, yashy_poll_fn poll, void *frame,
+                       long long *id_out) {
     yax_lock_acquire(&ex->lock);
     if (ex->shutdown) {
         yax_lock_release(&ex->lock);
@@ -444,6 +451,9 @@ static int yax_enqueue(yashy_executor *ex, yashy_poll_fn poll, void *frame) {
     ex->queue[tail].poll = poll;
     ex->queue[tail].frame = frame;
     ex->queue[tail].id = yax_register_locked(ex, poll, frame);
+    if (id_out != NULL) {
+        *id_out = ex->queue[tail].id;
+    }
     ex->queue[tail].state = 0;
     ex->count++;
     ex->outstanding++;
@@ -855,9 +865,11 @@ int yashy_task_spawn(yashy_executor *ex, yashy_poll_fn poll, void *frame) {
      * one case this cannot cover (a frame reallocated at a freed child's
      * address before that child's join retires its mark) is recorded in the
      * phase-13 ledger as an open finding. */
-    int rc = yax_enqueue(ex, poll, frame);
+    long long task_id = 0;
+    int rc = yax_enqueue(ex, poll, frame, &task_id);
     if (rc == 0) {
-        yashy_trace_record(YASHY_TRACE_TASK_START, 0, YASHY_TRACE_CALLER(), 0);
+        yashy_trace_record(YASHY_TRACE_TASK_START, 0, YASHY_TRACE_CALLER(),
+                           (unsigned long long)task_id);
     }
     /* A spawn while a scope is active belongs to that scope: register it so
      * leaving the scope joins or cancels it in reverse spawn order. */
@@ -1072,10 +1084,18 @@ int yashy_block_on(yashy_executor *ex, yashy_poll_fn poll, void *frame) {
      * wait on each other and the program never terminates. */
     yax_unqueue(ex, frame);
     /* The task being driven is live too, so the dump can name it while it
-     * runs or suspends. */
+     * runs or suspends. A first registration is also this task's start
+     * record: the spawn path records at enqueue, this path records here. */
     yax_lock_acquire(&ex->lock);
-    yax_register_locked(ex, poll, frame);
-    yax_lock_release(&ex->lock);
+    {
+        int already = yax_registry_index(ex, frame) >= 0;
+        long long task_id = yax_register_locked(ex, poll, frame);
+        yax_lock_release(&ex->lock);
+        if (!already && task_id != 0) {
+            yashy_trace_record(YASHY_TRACE_TASK_START, 0, YASHY_TRACE_CALLER(),
+                               (unsigned long long)task_id);
+        }
+    }
     const char *tasks_dumped = getenv("YASHY_TASKS_DUMP");
     long long pending_spins = 0;
     for (;;) {
@@ -1216,11 +1236,19 @@ static int yax_scope_note_released(yashy_executor *ex, void *frame) {
  * This is what lets the join read its children safely: a slot is either
  * marked done (and never touched) or still holds a live frame. Nothing keys
  * on the frame's address outliving the frame. */
+/* The id a frame carries in its sixth header word (byte 40), written at
+ * registration and read by the release/cancel trace records after the
+ * registry entry has been retired. Zero for a frame that never registered. */
+static unsigned long long yax_trace_task_id(void *frame) {
+    return frame == NULL ? 0 : (unsigned long long)((long long *)frame)[5];
+}
+
 void yashy_task_release(yashy_executor *ex, void *frame) {
     if (frame == NULL) {
         return;
     }
-    yashy_trace_record(YASHY_TRACE_TASK_END, 0, YASHY_TRACE_CALLER(), 0);
+    yashy_trace_record(YASHY_TRACE_TASK_END, 0, YASHY_TRACE_CALLER(),
+                       yax_trace_task_id(frame));
     yax_scope_note_released(ex, frame);
     /* A worker may have requeued the record after this `await` unqueued it
      * (it dequeued first, saw the task pending, and put it back), and it may
@@ -1238,7 +1266,8 @@ void yashy_task_cancel(yashy_executor *ex, yashy_poll_fn poll, void *frame) {
     if (frame == NULL) {
         return;
     }
-    yashy_trace_record(YASHY_TRACE_TASK_END, 0, YASHY_TRACE_CALLER(), 0);
+    yashy_trace_record(YASHY_TRACE_TASK_END, 0, YASHY_TRACE_CALLER(),
+                       yax_trace_task_id(frame));
     /* Retire the frame -- queue record and registry entry together -- before
      * freeing it. A frame whose driver will not let go is left live: the
      * cancel path must not read a `defer` into a double run or free a frame

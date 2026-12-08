@@ -6,9 +6,13 @@
  * its baseline).
  *
  * Frames are `yashy_alloc` blocks with the generated code's header layout:
- *   [0] unsigned resume, [1] padding, [2] poll fn pointer, [3] child frame
- * The executor itself never reads the header; the test's poll functions
- * mimic the generated poll functions, which do.
+ *   [0] unsigned resume, [1] padding, [2] poll fn pointer, [3] child frame,
+ *   [4] result slot, [5] name, [6] executor task id (byte 40)
+ * The executor itself reads only the id word (for trace records); the
+ * test's poll functions mimic the generated poll functions, which read the
+ * rest. Test-only fields start after the header, at byte 48 in generated
+ * frames; these structs keep their own fields from byte 24 and leave byte
+ * 40 to the id word.
  */
 
 #include "yashy_runtime.h"
@@ -81,6 +85,7 @@ typedef struct parent_frame {
     void *child;
     yashy_executor *executor;
     long long *child_done;
+    long long task_id; /* header word 5 (byte 40): the executor's id */
     int phase;
 } parent_frame;
 

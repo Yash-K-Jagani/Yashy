@@ -76,3 +76,67 @@ fn trace_without_events_still_prints_the_rule_matrix() {
     assert!(stdout.contains("\"rules\""), "{stdout}");
     assert_eq!(stdout.matches("\"mode\": \"events\"").count(), 0);
 }
+
+#[test]
+fn executor_task_events_carry_the_task_id() {
+    // The executor's task_start/task_end records name the registry id in
+    // the pointer field, so a spawned task's start and end pair up.
+    let dir = common::work_dir("trace-task-ids");
+    common::write(
+        &dir,
+        "main.ya",
+        "async fn worker() -> int { return 7; }\n\
+         async fn job() -> int {\n    \
+         let int result = 0;\n    \
+         scope {\n        \
+         let t = spawn(worker);\n        \
+         result = t.await;\n    \
+         }\n    \
+         return result;\n\
+         }\n\
+         fn main() { print(block_on(job())); }\n",
+    );
+    let binary = dir.join("program");
+    let build = Command::new(common::yashyc())
+        .args(["build", "main.ya", "-o"])
+        .arg(&binary)
+        .current_dir(&dir)
+        .output()
+        .expect("the compiler must run");
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let trace = dir.join("events.txt");
+    let run = Command::new(&binary)
+        .env("YASHY_TRACE_FILE", &trace)
+        .current_dir(&dir)
+        .output()
+        .expect("the program must run");
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+
+    let text = std::fs::read_to_string(&trace).expect("the trace must exist");
+    let mut starts: Vec<&str> = Vec::new();
+    let mut ends: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 5 {
+            continue;
+        }
+        match fields[1] {
+            "3" => starts.push(fields[4]),
+            "4" => ends.push(fields[4]),
+            _ => {}
+        }
+    }
+    assert!(!starts.is_empty(), "no task_start recorded:\n{text}");
+    assert!(!ends.is_empty(), "no task_end recorded:\n{text}");
+    for ptr in &ends {
+        assert_ne!(*ptr, "0", "task_end must name its task:\n{text}");
+        assert!(
+            starts.contains(ptr),
+            "task_end ptr {ptr} has no matching task_start:\n{text}"
+        );
+    }
+}
