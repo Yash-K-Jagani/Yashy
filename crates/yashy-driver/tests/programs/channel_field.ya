@@ -1,0 +1,38 @@
+// A `Channel` held in a struct field, exercised through the field for the
+// borrowing operations (send/recv) and through a bound copy for the
+// freeing one — the same discipline as a `Mutex` or slice field.
+
+pub struct Pipe {
+    ch: Channel[int],
+}
+
+impl Pipe {
+    pub fn send_value(self, int value) {
+        self.ch.send(value);
+    }
+
+    pub fn take(self) -> Option[int] {
+        return self.ch.try_recv();
+    }
+
+    pub fn free(self) {
+        const ch = self.ch;
+        ch.free();
+    }
+}
+
+fn show(Option[int] o) -> int {
+    return switch o {
+        case Some(v) { v }
+        case None { 0 - 1 }
+    };
+}
+
+fn main() {
+    let Channel[int] ch = chan_new(1);
+    let pipe = Pipe { ch: ch };
+    print(show(pipe.take()));
+    pipe.send_value(41);
+    print(show(pipe.take()));
+    pipe.free();
+}

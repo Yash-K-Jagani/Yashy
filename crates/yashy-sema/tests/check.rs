@@ -109,6 +109,23 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
          fn main() { let g = Guard { handle: mutex_new() }; g.handle.free(); }\n",
         "bind the field first",
     );
+    // A `Channel` field follows the same rule: borrowing operations may
+    // name the field, freeing it may not.
+    let (result, _, _) = check_source(
+        "struct Pipe { ch: Channel[int] }\n\
+         impl Pipe { pub fn go(self) { self.ch.send(1); } }\n\
+         fn main() { let Channel[int] ch = chan_new(1); let p = Pipe { ch: ch }; p.go(); }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_error(
+        "struct Pipe { ch: Channel[int] }\n\
+         fn main() { let Channel[int] ch = chan_new(1); let p = Pipe { ch: ch }; p.ch.free(); }\n",
+        "bind the field first",
+    );
+    assert_error(
+        "enum E { A(Channel[int]) }\nfn main() { }\n",
+        "cannot hold",
+    );
 }
 
 #[test]

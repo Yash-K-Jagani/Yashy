@@ -2908,13 +2908,14 @@ impl<'src> Checker<'src> {
                 if matches!(ty.kind, TypeKind::Func(_, _)) {
                     self.error(field.span, "a struct field cannot have a function type yet");
                 }
-                // A `Mutex` field is admitted under the same discipline as a
-                // slice field: the struct is Copy (see `linearity_of`), so
-                // the handle may be aliased by copies and must be freed
-                // exactly once through a bound copy (`const h = self.handle;
-                // h.free()`), as `Vec::free` does for its slice. Other
-                // handles (pointers, channels, tasks) stay refused.
-                if !matches!(ty.kind, TypeKind::Mutex) {
+                // `Mutex` and `Channel` fields are admitted under the same
+                // discipline as slice fields: the struct is Copy (see
+                // `linearity_of`), so the handle may be aliased by copies
+                // and must be freed exactly once through a bound copy
+                // (`const h = self.handle; h.free()`), as `Vec::free` does
+                // for its slice. Other handles (pointers, tasks) stay
+                // refused.
+                if !matches!(ty.kind, TypeKind::Mutex | TypeKind::Channel(_)) {
                     self.forbid_handle_field(&ty, field.span, "a struct field");
                 }
                 field_tys.push((field.name.clone(), ty));
@@ -4196,7 +4197,7 @@ impl<'src> Checker<'src> {
                         if matches!(ty.kind, TypeKind::Func(_, _)) {
                             self.error(f.span, "a struct field cannot have a function type yet");
                         }
-                        if !matches!(ty.kind, TypeKind::Mutex) {
+                        if !matches!(ty.kind, TypeKind::Mutex | TypeKind::Channel(_)) {
                             self.forbid_handle_field(&ty, f.span, "a struct field");
                         }
                         (f.name.clone(), ty)
@@ -9415,6 +9416,26 @@ impl<'src> Checker<'src> {
                 return Some(self.check_thread_builtin(builtin, &call_args, span).flatten());
             }
         }
+        if matches!(receiver_ty.kind, TypeKind::Channel(_)) {
+            if let Some(builtin) = builtin_method_name(method, &receiver_ty.kind) {
+                // Send/recv/close borrow the handle, so a field receiver is
+                // fine; free spends it and keeps the binding requirement.
+                if builtin == "chan_free" {
+                    self.error(
+                        span,
+                        format!(
+                            "`{method}` needs a binding as the receiver: \
+                             bind the field first (`const c = ...; c.{method}()`)"
+                        ),
+                    );
+                    return Some(None);
+                }
+                let mut call_args = Vec::with_capacity(args.len().saturating_add(1));
+                call_args.push(receiver_ast);
+                call_args.extend(args.iter().cloned());
+                return Some(self.check_thread_builtin(builtin, &call_args, span).flatten());
+            }
+        }
         if method == "len" {
             return Some(self.check_len_builtin(&[receiver_ast], span));
         }
@@ -12774,7 +12795,10 @@ impl<'src> Checker<'src> {
             );
             return None;
         };
-        if path.len() != 1 {
+        if path.len() != 1 && name == "chan_free" {
+            // Freeing through a field would leave the aggregate holding a
+            // spent handle; bind the field first. Send/recv/close only
+            // borrow the handle, so a field receiver is fine for them.
             self.error(
                 *ident_span,
                 format!("`{name}` needs a channel binding, not a field access"),
