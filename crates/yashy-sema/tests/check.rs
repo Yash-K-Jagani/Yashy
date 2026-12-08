@@ -2422,7 +2422,7 @@ fn a_generic_function_is_emitted_once_per_substitution() {
         })
         .collect();
     names.sort_unstable();
-    assert_eq!(names, vec!["identity_i64", "identity_string", "main"]);
+    assert_eq!(names, vec!["identity__i64", "identity__string", "main"]);
 }
 
 #[test]
@@ -2685,7 +2685,7 @@ fn a_generic_function_can_be_called_with_a_tuple() {
         })
         .collect();
     assert!(
-        names.contains(&"identity_tuple_i64_bool"),
+        names.contains(&"identity__tuple_i64_bool"),
         "the instance is named from the element types: {names:?}"
     );
 }

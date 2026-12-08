@@ -477,14 +477,17 @@ fn describe_method(sig: &MethodSig, type_name: &str) -> String {
 
 /// The LLVM symbol a generic function has at one substitution.
 ///
-/// `identity[T]` called with `int` is `identity_i64`. The names are built from
-/// the type names, so a symbol reads like the type it was made for. A struct's
-/// own name is used as-is; the element types of a slice or a map are folded in,
-/// which keeps `[]i64` and `[]string` apart.
+/// `identity[T]` called with `int` is `identity__i64`. The separator is a
+/// double underscore so an instantiation can never collide with a
+/// hand-written function: `expect_eq[bool]` is `expect_eq__bool`, never
+/// the concrete `expect_eq_bool` sitting beside it. The names are built
+/// from the type names, so a symbol reads like the type it was made for.
+/// A struct's own name is used as-is; the element types of a slice or a
+/// map are folded in, which keeps `[]i64` and `[]string` apart.
 fn mangled_generic_name(name: &str, subst: &[Type]) -> String {
     let mut mangled = name.to_string();
     for ty in subst {
-        mangled.push('_');
+        mangled.push_str("__");
         mangled.push_str(&mangled_type_name(ty));
     }
     mangled
@@ -2729,6 +2732,27 @@ impl<'src> Checker<'src> {
         );
     }
 
+    /// Whether the compiler-known `Display` impl covers `kind`: the
+    /// renderable primitives satisfy a `Display` bound exactly when the
+    /// declared trait's `display` is the rendering signature
+    /// (`fn display(self) -> string`). A trait that merely shares the
+    /// name with another signature does not acquire primitive impls.
+    fn display_satisfied_by(&self, kind: &TypeKind) -> bool {
+        if !matches!(
+            kind,
+            TypeKind::I64 | TypeKind::F64 | TypeKind::Bool | TypeKind::Char | TypeKind::Str
+        ) {
+            return false;
+        }
+        self.traits.get("Display").is_some_and(|sig| {
+            sig.methods.iter().any(|method| {
+                method.name == "display"
+                    && method.ret.kind == TypeKind::Str
+                    && method.params.len() == 1
+            })
+        })
+    }
+
     /// Check every bound of every type parameter against the argument types.
     ///
     /// A miss is `E1503` naming the type, the trait and where the impl
@@ -2752,7 +2776,11 @@ impl<'src> Checker<'src> {
                     TypeKind::Struct(type_name) | TypeKind::Enum(type_name) => self
                         .trait_impls
                         .contains_key(&(bound.clone(), type_name.clone())),
-                    _ => false,
+                    // `Display` is compiler-known for the renderable
+                    // primitives: no `impl` can be written for them (impls
+                    // attach to named types), so the bound is satisfied by
+                    // the builtin renderings `display` resolves to.
+                    kind => bound == "Display" && self.display_satisfied_by(kind),
                 };
                 if !satisfies {
                     self.error_code(
@@ -9198,7 +9226,15 @@ impl<'src> Checker<'src> {
         // is not something a program declares.
         if matches!(
             method,
-            "to_int" | "to_char" | "to_string" | "to_float" | "round" | "floor" | "ceil" | "trunc"
+            "to_int"
+                | "to_char"
+                | "to_string"
+                | "to_float"
+                | "round"
+                | "floor"
+                | "ceil"
+                | "trunc"
+                | "display"
         ) && matches!(
             receiver_ty.kind,
             TypeKind::Char | TypeKind::I64 | TypeKind::F64 | TypeKind::Bool
@@ -9347,7 +9383,15 @@ impl<'src> Checker<'src> {
         let receiver_ty = expr_ty(&receiver_checked);
         if matches!(
             method,
-            "to_int" | "to_char" | "to_string" | "to_float" | "round" | "floor" | "ceil" | "trunc"
+            "to_int"
+                | "to_char"
+                | "to_string"
+                | "to_float"
+                | "round"
+                | "floor"
+                | "ceil"
+                | "trunc"
+                | "display"
         ) && matches!(
             receiver_ty.kind,
             TypeKind::Char | TypeKind::I64 | TypeKind::F64 | TypeKind::Bool
@@ -9746,6 +9790,37 @@ impl<'src> Checker<'src> {
         };
         let receiver_checked = self.check_expr(receiver_expr)?;
         let receiver_ty = expr_ty(&receiver_checked);
+        // The compiler-known `Display` rendering of a primitive receiver:
+        // scalars go through the scalar conversions, a string copies
+        // itself, exactly as `.display()` resolves on those receivers.
+        if trait_name == "Display" && method == "display" && rest.is_empty() {
+            match &receiver_ty.kind {
+                TypeKind::I64 | TypeKind::F64 | TypeKind::Bool | TypeKind::Char => {
+                    return self.check_scalar_method(receiver_checked, "display", &[], span);
+                }
+                TypeKind::Str => {
+                    let len = HirExpr::Call {
+                        callee: vec!["len".to_string()],
+                        args: vec![receiver_checked.clone()],
+                        unsafe_call: false,
+                        span,
+                        ty: prim(TypeKind::I64),
+                    };
+                    return Some(HirExpr::Call {
+                        callee: vec!["str_slice".to_string()],
+                        args: vec![
+                            receiver_checked,
+                            HirExpr::Literal(Literal::I64(0), span, prim(TypeKind::I64)),
+                            len,
+                        ],
+                        unsafe_call: false,
+                        span,
+                        ty: prim(TypeKind::Str),
+                    });
+                }
+                _ => {}
+            }
+        }
         let receiver_type = match &receiver_ty.kind {
             TypeKind::Struct(name) | TypeKind::Enum(name) => name.clone(),
             _ => {
@@ -10199,10 +10274,13 @@ impl<'src> Checker<'src> {
     ) -> Option<HirExpr> {
         let kind = expr_ty(&receiver).kind.clone();
         let known = match (kind.clone(), method) {
-            (TypeKind::Char, "to_int" | "to_string")
-            | (TypeKind::I64, "to_char" | "to_string" | "to_float")
-            | (TypeKind::Bool, "to_string")
-            | (TypeKind::F64, "to_int" | "to_string" | "round" | "floor" | "ceil" | "trunc") => {
+            // `display` is the compiler-known `Display` rendering: for the
+            // scalar kinds it is exactly `to_string`, which is also how a
+            // bounded generic body resolves it after substitution.
+            (TypeKind::Char, "to_int" | "to_string" | "display")
+            | (TypeKind::I64, "to_char" | "to_string" | "to_float" | "display")
+            | (TypeKind::Bool, "to_string" | "display")
+            | (TypeKind::F64, "to_int" | "to_string" | "round" | "floor" | "ceil" | "trunc" | "display") => {
                 true
             }
             _ => false,
@@ -10283,7 +10361,7 @@ impl<'src> Checker<'src> {
         }
         let arity = match method {
             "len" | "is_empty" | "trim" | "trim_start" | "trim_end" | "to_upper" | "to_lower"
-            | "lines" | "parse_i64" | "parse_f64" | "graphemes" => 0,
+            | "lines" | "parse_i64" | "parse_f64" | "graphemes" | "display" => 0,
             "byte_at" | "get" | "contains" | "starts_with" | "ends_with" | "index_of"
             | "repeat" | "split" | "char_at" => 1,
             "slice" | "replace" | "substring" => 2,
@@ -10301,6 +10379,32 @@ impl<'src> Checker<'src> {
         }
         let receiver_expr = || Expr::Ident(receiver_path.to_vec(), span);
         match method {
+            "display" => {
+                // The compiler-known `Display` rendering of a string is a
+                // copy of itself: a full slice, so the result owns its
+                // bytes exactly like every other rendering.
+                let Some(receiver_checked) = self.check_expr(&receiver_expr()) else {
+                    return Some(None);
+                };
+                let len = HirExpr::Call {
+                    callee: vec!["len".to_string()],
+                    args: vec![receiver_checked.clone()],
+                    unsafe_call: false,
+                    span,
+                    ty: prim(TypeKind::I64),
+                };
+                Some(Some(HirExpr::Call {
+                    callee: vec!["str_slice".to_string()],
+                    args: vec![
+                        receiver_checked,
+                        HirExpr::Literal(Literal::I64(0), span, prim(TypeKind::I64)),
+                        len,
+                    ],
+                    unsafe_call: false,
+                    span,
+                    ty: prim(TypeKind::Str),
+                }))
+            }
             "len" => {
                 let Some(receiver_checked) = self.check_expr(&receiver_expr()) else {
                     return Some(None);

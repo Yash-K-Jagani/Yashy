@@ -980,11 +980,15 @@ claimed green here.
   `Display` trait bound landed in `packages/test/src/test.ya`:
   `expect_eq[T: Display]` renders both sides through the impl, and
   `expect_panics[T]` catches a faulting thunk at the guard boundary.
-  Named types carry the impl; the primitives keep their concrete helpers
-  (`expect_eq_int` and friends) because trait impls attach to named types
-  only — compiler-known primitive impls (the way `Iterator[T]` is
-  compiler-known) remain the way to close that half. Automatic file/line
-  still needs runtime support (the shrinking row below says the same).
+  Named types carry the impl. The primitives followed the same day as
+  compiler-known impls: `int`/`float`/`bool`/`char`/`string` satisfy a
+  `Display` bound whose signature is the rendering one, and `.display()`
+  (direct or qualified) resolves to the builtin renderings — pinned in
+  `trait_bounds.rs` and `packages/test/tests/values.ya`. Automatic
+  file/line still needs runtime support (the shrinking row below says
+  the same). The instantiation mangling changed with it (`identity__i64`):
+  the old single-underscore scheme collided with hand-written names
+  (`expect_eq[bool]` vs `expect_eq_bool`).
 - **Domain-specific shrinking and failure file/line** — **partly closed
   2026-11-26.** `property.ya` now shrinks strings by halves and single-byte
   deletions, with `find_text` generating seeded string inputs; the

@@ -31,10 +31,11 @@ pub fn test_fail(string label, string detail) {
 
 // Typed assertion helpers. Each one names the check and renders the expected
 // and actual values in the failure, so a log says what was wrong rather than
-// only that something was. The concrete spellings stay for the primitives:
-// trait impls attach to named types, so `int`/`string`/friends cannot carry
-// a `Display` impl yet and keep their dedicated helpers. Named types get
-// the generic `expect_eq[T: Display]` below.
+// only that something was. The concrete spellings below stay as the short
+// forms; the generic `expect_eq[T: Display]` covers every type now — named
+// types through their `Display` impl, and the primitives through the
+// compiler-known renderings (impls attach to named types only, so
+// `impl Display for int` is neither writable nor needed).
 
 /// Expect two integers to match.
 pub fn expect_eq_int(int actual, int expected, string label) {

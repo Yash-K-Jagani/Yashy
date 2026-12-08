@@ -36,6 +36,10 @@ fn main() {
         x: 1, y: 2
     }
     , "point equality");
+    test.expect_eq(2 + 2, 4, "generic int equality");
+    test.expect_eq("hello", "hello", "generic string equality");
+    test.expect_eq(true, true, "generic bool equality");
+    test.expect_eq(1.5, 1.5, "generic float equality");
     test.expect_panics(boom, "boom panics");
     print("p9-assertions-ok");
 }

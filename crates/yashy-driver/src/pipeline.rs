@@ -736,8 +736,10 @@ pub(crate) fn runtime_cache_key(tool: &Path, triple: &str, opt: OptLevel, pic: b
 /// commits, so without this constant a developer's warm cache would serve IR
 /// from the previous codegen. Format 2 stores one text per source file instead
 /// of one text per program. Format 9 stores declared-enum null-niche values
-/// as the bare pointer instead of a tagged aggregate.
-const IR_CACHE_FORMAT: &str = "9";
+/// as the bare pointer instead of a tagged aggregate. Format 10 mangles
+/// generic instantiations with a double-underscore separator
+/// (`identity__i64`), so they cannot collide with hand-written names.
+const IR_CACHE_FORMAT: &str = "10";
 
 /// The content-addressed store the emitted IR lives in.
 ///

@@ -67,3 +67,114 @@ fn main() { call_once(42); }
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn a_generic_instantiation_never_collides_with_a_concrete_name() {
+    // `expect_eq[bool]` mangles to `expect_eq__bool`, never to the
+    // hand-written `expect_eq_bool` beside it: the two definitions must
+    // coexist without the backend seeing a duplicate symbol.
+    let source = "
+pub fn pick[T](T value) -> T { return value; }
+pub fn pick_bool(bool value) -> bool { return value; }
+fn main() {
+    let a = pick(true);
+    let b = pick_bool(true);
+    print(a);
+    print(b);
+}
+";
+    let hir = check_source(source).expect("the concrete and generic spellings must coexist");
+    let names: Vec<&str> = hir
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            yashy_sema::HirItem::Fn(function) => Some(function.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(names.contains(&"pick__bool"), "instantiations: {names:?}");
+    assert!(names.contains(&"pick_bool"), "the concrete fn: {names:?}");
+}
+
+#[test]
+fn primitives_satisfy_a_display_bound_without_an_impl() {
+    // `Display` is compiler-known for the renderable primitives: impls
+    // attach to named types only, so `int`/`string`/friends satisfy the
+    // bound through the builtin renderings `display` resolves to.
+    let source = "
+pub trait Display {
+    fn display(self) -> string;
+}
+pub fn render[T: Display](T value) -> string {
+    return value.display();
+}
+fn main() {
+    let a = render(42);
+    let b = render(1.5);
+    let c = render(true);
+    let d = render('x');
+    let e = render(\"hi\");
+    let f = Display::display(7);
+    print(a);
+    print(b);
+    print(c);
+    print(d);
+    print(e);
+    print(f);
+}
+";
+    let hir = check_source(source).expect("primitive Display instantiations must check");
+    assert!(!hir.items.is_empty());
+}
+
+#[test]
+fn a_display_trait_with_another_signature_gives_no_primitive_impls() {
+    // The compiler-known impls exist only for the rendering signature;
+    // a trait that merely shares the name does not acquire them.
+    let source = "
+pub trait Display {
+    fn display(self) -> int;
+}
+pub fn render[T: Display](T value) -> int {
+    return value.display();
+}
+fn main() {
+    print(render(42));
+}
+";
+    let diags = check_source(source).expect_err("the wrong signature must not satisfy primitives");
+    assert!(
+        diags.iter().any(|d| d.code == Some("E1503")),
+        "expected an unsatisfied bound, got {:?}",
+        diags
+            .iter()
+            .map(|d| (d.code, &d.message))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_named_type_still_needs_its_display_impl() {
+    let source = "
+pub trait Display {
+    fn display(self) -> string;
+}
+pub struct Point { x: int }
+pub fn render[T: Display](T value) -> string {
+    return value.display();
+}
+fn main() {
+    let p = Point { x: 1 };
+    print(render(p));
+}
+";
+    let diags = check_source(source).expect_err("a named type without the impl must not satisfy");
+    assert!(
+        diags.iter().any(|d| d.code == Some("E1503")),
+        "expected an unsatisfied bound, got {:?}",
+        diags
+            .iter()
+            .map(|d| (d.code, &d.message))
+            .collect::<Vec<_>>()
+    );
+}
