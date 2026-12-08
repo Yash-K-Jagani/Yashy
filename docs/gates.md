@@ -1067,11 +1067,26 @@ claimed green here.
   prefix event by event (a divergence refuses by name), and prints
   the dumped state. `--test reverse_step` pins the acquire/send/
   receive stops over `lock_chan.ya`, the JSON form, and both refusals
-  (past-the-end and tampered recording). Still open in this row:
-  true checkpoints bounding the re-execution distance (phase 2b),
-  the heap-page snapshot, DAP reverse stepping (phase 3), and the
-  toolchain archive hash above. The design also records one plain
-  limitation — a checkpoint
+  (past-the-end and tampered recording). **Phase 2b runtime core landed
+  2026-12-08 (in-process capture/restore):** `sched.c` gained
+  `yashy_sched_checkpoint_capture/restore/free`, a deep copy of the
+  virtual clock, every spawned task's state, fiber stack, saved
+  `ucontext` and blocked-transfer stash, every live channel's ring and
+  wait queues, and the ready-queue order; a lock-state bridge in
+  `runtime.c` carries each live mutex's creation id and holder task id
+  and re-acquires/releases the OS lock on restore so a rewind never
+  leaves a mutex owned by a task that did not take it. Restore refuses
+  when a captured task, channel or mutex is no longer live. The gate
+  `cargo test -p yashy-runtime --test sched` runs the checkpoint
+  scenario (a worker captures while holding a mutex, main rewinds it,
+  and the worker replays its sends with the mutex handed back); POSIX
+  passes it, Windows reports `unsupported` by design because a fiber
+  context is an opaque OS object — restart-and-replay remains the
+  Windows mechanism. Still open in this row: driver-side checkpoints
+  every N events with the schema-2 records (so a replay can start at
+  the nearest checkpoint instead of event 0), the heap-page snapshot,
+  DAP reverse stepping (phase 3), and the toolchain archive hash above.
+  The design also records one plain limitation — a checkpoint
   page cannot both avoid recording a secret and restore the bytes it was
   written to, so redacted spans make the affected step a refusal.
 

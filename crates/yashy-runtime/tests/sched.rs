@@ -140,3 +140,38 @@ fn the_scheduler_trace_is_identical_at_one_and_many_workers() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The checkpoint scenario: capture inside a worker, receive its
+/// values, restore, and receive the rewound worker's marker and
+/// repeated sends. Windows fibers cannot be copied, so there the
+/// scenario must report `unsupported` rather than pass — the
+/// restart-and-replay mechanism covers that platform instead.
+#[test]
+fn checkpoint_rewind_replays_the_worker() {
+    let executable = build_sched_program();
+    let dir = executable.parent().expect("the executable has a parent");
+    let run = Command::new(&executable)
+        .arg("checkpoint")
+        .output()
+        .expect("run the checkpoint scenario");
+    assert!(
+        run.status.success(),
+        "the checkpoint scenario failed with {:?}:\nstdout:\n{}\nstderr:\n{}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    if cfg!(windows) {
+        assert!(
+            stdout.contains("checkpoint: unsupported"),
+            "Windows capture must refuse by name:\n{stdout}"
+        );
+    } else {
+        assert!(
+            stdout.contains("checkpoint: ok"),
+            "the rewound worker must replay its sends with the mutex handed back:\n{stdout}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

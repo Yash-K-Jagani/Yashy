@@ -4243,6 +4243,66 @@ static void yashy_mutex_dump_all(FILE *out) {
     }
 }
 
+/* Lock-state bridge for scheduler checkpoints (see yashy_sched.h): the
+ * scheduler knows the tasks but not the mutex registry, and the mutex
+ * wrapper knows the lock but not the checkpoint. Registry order is
+ * creation order, which deterministic mode reproduces exactly. */
+
+static yashy_mutex *yashy_mutex_by_id(long long id) {
+    for (yashy_mutex *m = yashy_mutexes_live; m != NULL; m = m->next_all) {
+        if (m->id == id) {
+            return m;
+        }
+    }
+    return NULL;
+}
+
+long long yashy_sched_mutex_snapshot_count(void) {
+    long long n = 0;
+    for (yashy_mutex *m = yashy_mutexes_live; m != NULL; m = m->next_all) {
+        n++;
+    }
+    return n;
+}
+
+long long yashy_sched_mutex_snapshot_save(long long *ids, long long *holders,
+                                          long long max) {
+    long long at = 0;
+    for (yashy_mutex *m = yashy_mutexes_live;
+         m != NULL && at < max; m = m->next_all, at++) {
+        ids[at] = m->id;
+        holders[at] = m->holder;
+    }
+    return at;
+}
+
+int yashy_sched_mutex_snapshot_restore(const long long *ids,
+                                       const long long *holders,
+                                       long long count) {
+    /* Validate first: the restore must not half-apply. The contract
+     * forbids freeing a live mutex between capture and restore. */
+    for (long long i = 0; i < count; i++) {
+        if (yashy_mutex_by_id(ids[i]) == NULL) {
+            return 0;
+        }
+    }
+    for (long long i = 0; i < count; i++) {
+        yashy_mutex *m = yashy_mutex_by_id(ids[i]);
+        int want_held = holders[i] != -1;
+        int is_held = m->holder != -1;
+        /* The OS lock is single-threaded in deterministic mode: bring
+         * it back to the captured held/free state, then name the
+         * holder from the capture. */
+        if (want_held && !is_held) {
+            yashy_os_lock_acquire(&m->lock);
+        } else if (!want_held && is_held) {
+            yashy_os_lock_release(&m->lock);
+        }
+        m->holder = holders[i];
+    }
+    return 1;
+}
+
 yashy_mutex *yashy_mutex_new(void) {
     yashy_mutex *mutex = (yashy_mutex *)yashy_os_malloc(sizeof *mutex);
     if (mutex == NULL) {
@@ -4290,6 +4350,10 @@ void yashy_mutex_free(yashy_mutex *mutex) {
     }
     yashy_os_lock_destroy(&mutex->lock);
     yashy_os_free(mutex);
+}
+
+long long yashy_mutex_holder_id(yashy_mutex *mutex) {
+    return mutex != NULL ? mutex->holder : -2;
 }
 
 /* ---- Threads ----------------------------------------------------------

@@ -39,7 +39,96 @@ static void map_worker(void *raw) {
     }
 }
 
+/* Checkpoint scenario (`sched checkpoint`): the worker locks a mutex,
+ * captures a checkpoint while holding it, then unlocks and sends two
+ * more values; main receives all three, restores the checkpoint, and
+ * the rewound worker announces itself with a marker before unlocking
+ * and repeating the two sends. The dump right after the restore must
+ * name the worker as the mutex holder again. On Windows capture
+ * refuses (fiber contexts are not copyable) and the scenario reports
+ * `unsupported`. */
+static sched_checkpoint *g_checkpoint = NULL;
+
+struct checkpoint_args {
+    sched_chan *out;
+    yashy_mutex *lock;
+};
+
+static void checkpoint_worker(void *raw) {
+    struct checkpoint_args *a = (struct checkpoint_args *)raw;
+    long long one = 1, two = 2, three = 3, marker = 99;
+    yashy_mutex_lock(a->lock);
+    (void)yashy_sched_chan_send(a->out, &one, sizeof one);
+    g_checkpoint = yashy_sched_checkpoint_capture();
+    if (g_checkpoint != NULL && yashy_sched_checkpoint_returns(g_checkpoint) > 1) {
+        (void)yashy_sched_chan_send(a->out, &marker, sizeof marker);
+    }
+    yashy_mutex_unlock(a->lock);
+    (void)yashy_sched_chan_send(a->out, &two, sizeof two);
+    (void)yashy_sched_chan_send(a->out, &three, sizeof three);
+}
+
+static int checkpoint_recv(sched_chan *out, long long want) {
+    long long got = -1;
+    if (!yashy_sched_chan_recv(out, &got, sizeof got) || got != want) {
+        printf("checkpoint: expected %lld got %lld\n", want, got);
+        return 0;
+    }
+    return 1;
+}
+
+static int checkpoint_main(void) {
+    yashy_sched_init(0);
+    sched_chan *out = yashy_sched_chan_new(4);
+    yashy_mutex *lock = yashy_mutex_new();
+    if (out == NULL || lock == NULL) {
+        return 2;
+    }
+    struct checkpoint_args args = {out, lock};
+    int handle = yashy_sched_spawn(checkpoint_worker, &args, sizeof args);
+    if (handle <= 0) {
+        return 2;
+    }
+    int ok = checkpoint_recv(out, 1) && checkpoint_recv(out, 2) &&
+             checkpoint_recv(out, 3);
+    if (!ok) {
+        return 3;
+    }
+    if (g_checkpoint == NULL) {
+        printf("checkpoint: unsupported\n");
+        yashy_sched_join(handle);
+        yashy_sched_chan_free(out);
+        yashy_mutex_free(lock);
+        return 0;
+    }
+    if (!yashy_sched_checkpoint_restore(g_checkpoint)) {
+        printf("checkpoint: restore failed\n");
+        return 3;
+    }
+    /* The worker held the mutex at the capture point; the restore must
+     * hand it back to the worker, not leave it free. */
+    long long holder = yashy_mutex_holder_id(lock);
+    if (holder != 1) {
+        printf("checkpoint: mutex holder %lld after restore\n", holder);
+        return 3;
+    }
+    ok = checkpoint_recv(out, 99) && checkpoint_recv(out, 2) &&
+         checkpoint_recv(out, 3);
+    yashy_sched_join(handle);
+    yashy_sched_checkpoint_free(g_checkpoint);
+    yashy_sched_chan_free(out);
+    yashy_mutex_free(lock);
+    if (!ok) {
+        return 3;
+    }
+    printf("checkpoint: ok\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "checkpoint") == 0) {
+        return checkpoint_main();
+    }
     long long workers = argc > 1 ? atoll(argv[1]) : 1;
     long long count = argc > 2 ? atoll(argv[2]) : 1000;
     if (workers < 1) {

@@ -354,6 +354,529 @@ static void sched_dump_task(FILE *out, const sched_task *t) {
     fprintf(out, "\n");
 }
 
+/* ---- Checkpoints (in-process rewind, phase 2b) ------------------------
+ *
+ * A checkpoint is a deep copy of everything the scheduler needs to
+ * resume the spawned tasks from the capture point: the virtual clock,
+ * per-task scalar state, fiber stacks, saved contexts and blocked
+ * transfer stashes, plus every live channel's ring and wait queues.
+ * Restore copies it all back. POSIX only — a Windows fiber context
+ * is an opaque OS object and cannot be copied (see yashy_sched.h).
+ * The main task's stack/context are not captured: main drives the
+ * rewind, and its own continuation is wherever the caller is.
+ */
+
+typedef struct {
+        int handle;
+        int state;
+        int block_send;
+        int block_delivered;
+        long long wake_vclock;
+        long long block_chan_index; /* registry index, -1 when none */
+        long long join_handle;      /* -1 none, else target handle */
+        long long block_item_size;
+        unsigned char *block_item;
+        unsigned char *stack;
+        size_t stack_size;
+#if !defined(_WIN32)
+        ucontext_t ctx;
+#endif
+    } checkpoint_task;
+
+typedef struct {
+        sched_chan *ptr;
+        long long id;
+        long long capacity;
+        long long slot_size;
+        long long head;
+        long long count;
+        int closed;
+        unsigned char *slots;
+        long long *senders;   /* handles, FIFO */
+        long long n_senders;
+        long long *receivers; /* handles, FIFO */
+        long long n_receivers;
+    } checkpoint_chan;
+
+struct sched_checkpoint {
+    long long vclock;
+    long long returns; /* capture() returns so far: 1 fresh, 2 rewound */
+    /* Spawned tasks, by handle-1. */
+    long long task_count;
+    checkpoint_task *tasks;
+    /* Main task scalar state (no stack/context, by design). */
+    int main_state;
+    int main_block_send;
+    int main_block_delivered;
+    long long main_wake_vclock;
+    long long main_block_chan_index;
+    long long main_join_handle;
+    /* Live channels in registry order at capture. */
+    long long chan_count;
+    checkpoint_chan *chans;
+    /* Ready queue order (handles, FIFO) at capture. */
+    long long *ready_order;
+    long long n_ready;
+    /* Live deterministic mutexes: creation id and holder task id. */
+    long long mutex_count;
+    long long *mutex_ids;
+    long long *mutex_holders;
+};
+
+#if defined(_WIN32)
+
+sched_checkpoint *yashy_sched_checkpoint_capture(void) {
+    return NULL;
+}
+
+int yashy_sched_checkpoint_returns(const sched_checkpoint *checkpoint) {
+    (void)checkpoint;
+    return 0;
+}
+
+int yashy_sched_checkpoint_restore(sched_checkpoint *checkpoint) {
+    (void)checkpoint;
+    return 0;
+}
+
+void yashy_sched_checkpoint_free(sched_checkpoint *checkpoint) {
+    (void)checkpoint;
+}
+
+#else
+
+/* Capture the running task's continuation and, in the same frame, a
+ * copy of its stack. Returns 0 on the first pass and 1 when resumed
+ * after a restore rewound here.
+ *
+ * The stack copy must be taken while this frame is still live: the
+ * `stage` flag lives in it, and any later copy (from the caller) would
+ * miss the flag's value. The copy is taken *after* `stage` is set to 1
+ * and before it is reset, so the saved bytes carry stage == 1 while
+ * the live frame returns with stage == 0. After a restore the stack
+ * bytes are copied back and `setcontext` resumes right after
+ * `getcontext`, reading stage == 1 from the restored frame: that is
+ * how the rewound pass is told apart from the first one. `stage` must
+ * be volatile so every access goes to the stack slot. */
+static int sched_capture_here(ucontext_t *out, unsigned char *stack_copy,
+                              size_t stack_size,
+                              const unsigned char *stack_live) {
+    volatile int stage = 0;
+    if (getcontext(out) != 0) {
+        return -1;
+    }
+    if (stage == 1) {
+        return 1;
+    }
+    if (stack_copy == NULL || stack_live == NULL || stack_size == 0) {
+        return -1;
+    }
+    stage = 1;
+    memcpy(stack_copy, stack_live, stack_size);
+    stage = 0;
+    return 0;
+}
+
+static long long sched_chan_index(const sched_chan *c) {
+    long long index = 0;
+    for (sched_chan *walk = g_chans_live; walk != NULL; walk = walk->next_all) {
+        if (walk == c) {
+            return index;
+        }
+        index++;
+    }
+    return -1;
+}
+
+static long long sched_join_handle(const sched_task *t) {
+    return t->join_target != NULL ? t->join_target->handle : -1;
+}
+
+static void sched_checkpoint_dispose(sched_checkpoint *cp) {
+    if (cp == NULL) {
+        return;
+    }
+    for (long long i = 0; i < cp->task_count; i++) {
+        yashy_os_free(cp->tasks[i].block_item);
+        yashy_os_free(cp->tasks[i].stack);
+    }
+    yashy_os_free(cp->tasks);
+    for (long long i = 0; i < cp->chan_count; i++) {
+        yashy_os_free(cp->chans[i].slots);
+        yashy_os_free(cp->chans[i].senders);
+        yashy_os_free(cp->chans[i].receivers);
+    }
+    yashy_os_free(cp->chans);
+    yashy_os_free(cp->ready_order);
+    yashy_os_free(cp->mutex_ids);
+    yashy_os_free(cp->mutex_holders);
+    yashy_os_free(cp);
+}
+
+sched_checkpoint *yashy_sched_checkpoint_capture(void) {
+    if (!g_sched.active) {
+        return NULL;
+    }
+    sched_checkpoint *cp =
+        (sched_checkpoint *)yashy_os_calloc(1, sizeof *cp);
+    if (cp == NULL) {
+        return NULL;
+    }
+    cp->vclock = g_sched.vclock;
+    cp->task_count = g_sched.task_count;
+    long long nchans = 0;
+    for (sched_chan *c = g_chans_live; c != NULL; c = c->next_all) {
+        nchans++;
+    }
+    cp->chan_count = nchans;
+    if (cp->task_count > 0) {
+        cp->tasks = (checkpoint_task *)yashy_os_calloc(
+            (size_t)cp->task_count, sizeof *cp->tasks);
+    }
+    if (nchans > 0) {
+        cp->chans = (checkpoint_chan *)yashy_os_calloc(
+            (size_t)nchans, sizeof *cp->chans);
+    }
+    cp->mutex_count = yashy_sched_mutex_snapshot_count();
+    if (cp->mutex_count > 0) {
+        cp->mutex_ids = (long long *)yashy_os_malloc(
+            (size_t)cp->mutex_count * sizeof *cp->mutex_ids);
+        cp->mutex_holders = (long long *)yashy_os_malloc(
+            (size_t)cp->mutex_count * sizeof *cp->mutex_holders);
+    }
+    if ((cp->task_count > 0 && cp->tasks == NULL) ||
+        (nchans > 0 && cp->chans == NULL) ||
+        (cp->mutex_count > 0 &&
+         (cp->mutex_ids == NULL || cp->mutex_holders == NULL))) {
+        sched_checkpoint_dispose(cp);
+        return NULL;
+    }
+    if (cp->mutex_count > 0) {
+        (void)yashy_sched_mutex_snapshot_save(
+            cp->mutex_ids, cp->mutex_holders, cp->mutex_count);
+    }
+
+    /* The running spawned task (if any) captures its own continuation
+     * first. Its stack copy is allocated before the call and taken
+     * inside `sched_capture_here`, while the capture frame is live. On
+     * a rewound resume we are back inside this call: report and return
+     * the same checkpoint without recapturing. */
+    sched_task *running = g_sched.current;
+    long long running_index = -1;
+    if (running != NULL && running != g_sched.main_task) {
+        running_index = running->handle - 1;
+        checkpoint_task *rt = &cp->tasks[running_index];
+        rt->stack_size = running->stack_size;
+        if (running->stack != NULL && running->stack_size > 0) {
+            rt->stack = (unsigned char *)yashy_os_malloc(running->stack_size);
+            if (rt->stack == NULL) {
+                sched_checkpoint_dispose(cp);
+                return NULL;
+            }
+        }
+        int resumed = sched_capture_here(&rt->ctx, rt->stack,
+                                         running->stack_size, running->stack);
+        cp->returns++;
+        if (resumed > 0) {
+            return cp;
+        }
+        if (resumed < 0) {
+            sched_checkpoint_dispose(cp);
+            return NULL;
+        }
+    } else {
+        cp->returns++;
+    }
+
+    /* Main's scalar state. */
+    if (g_sched.main_task != NULL) {
+        const sched_task *m = g_sched.main_task;
+        cp->main_state = m->state;
+        cp->main_block_send = m->block_send;
+        cp->main_block_delivered = m->block_delivered;
+        cp->main_wake_vclock = m->wake_vclock;
+        cp->main_block_chan_index = sched_chan_index(m->block_chan);
+        cp->main_join_handle = sched_join_handle(m);
+    }
+
+    for (long long i = 0; i < cp->task_count; i++) {
+        sched_task *t = g_sched.tasks[i];
+        if (t == NULL) {
+            continue;
+        }
+        checkpoint_task *dst = &cp->tasks[i];
+        dst->handle = t->handle;
+        dst->state = t->state;
+        dst->block_send = t->block_send;
+        dst->block_delivered = t->block_delivered;
+        dst->wake_vclock = t->wake_vclock;
+        dst->block_chan_index = sched_chan_index(t->block_chan);
+        dst->join_handle = sched_join_handle(t);
+        dst->block_item_size = t->block_item_size;
+        if (t->block_item != NULL && t->block_item_size > 0) {
+            dst->block_item =
+                (unsigned char *)yashy_os_malloc((size_t)t->block_item_size);
+            if (dst->block_item != NULL) {
+                memcpy(dst->block_item, t->block_item,
+                       (size_t)t->block_item_size);
+            }
+        }
+        if (i != running_index) {
+            dst->stack_size = t->stack_size;
+            if (t->stack != NULL && t->stack_size > 0) {
+                dst->stack =
+                    (unsigned char *)yashy_os_malloc(t->stack_size);
+                if (dst->stack != NULL) {
+                    memcpy(dst->stack, t->stack, t->stack_size);
+                }
+            }
+            memcpy(&dst->ctx, &t->ctx, sizeof(ucontext_t));
+        }
+    }
+
+    long long ci = 0;
+    for (sched_chan *c = g_chans_live; c != NULL; c = c->next_all, ci++) {
+        checkpoint_chan *dst = &cp->chans[ci];
+        dst->ptr = c;
+        dst->id = c->id;
+        dst->capacity = c->capacity;
+        dst->slot_size = c->slot_size;
+        dst->head = c->head;
+        dst->count = c->count;
+        dst->closed = c->closed;
+        if (c->slots != NULL && c->slot_size > 0 && c->capacity > 0) {
+            size_t bytes = (size_t)(c->capacity * c->slot_size);
+            dst->slots = (unsigned char *)yashy_os_malloc(bytes);
+            if (dst->slots != NULL) {
+                memcpy(dst->slots, c->slots, bytes);
+            }
+        }
+        for (int side = 0; side < 2; side++) {
+            sched_task *head = side == 0 ? c->send_head : c->recv_head;
+            long long n = 0;
+            for (sched_task *w = head; w != NULL; w = w->next_ready) {
+                n++;
+            }
+            long long *list = NULL;
+            if (n > 0) {
+                list = (long long *)yashy_os_malloc((size_t)n * sizeof(long long));
+            }
+            long long at = 0;
+            for (sched_task *w = head; w != NULL; w = w->next_ready) {
+                if (list != NULL) {
+                    list[at] = w->handle;
+                }
+                at++;
+            }
+            if (side == 0) {
+                dst->senders = list;
+                dst->n_senders = n;
+            } else {
+                dst->receivers = list;
+                dst->n_receivers = n;
+            }
+        }
+    }
+
+    long long nready = 0;
+    for (sched_task *w = g_sched.ready_head; w != NULL; w = w->next_ready) {
+        nready++;
+    }
+    cp->n_ready = nready;
+    if (nready > 0) {
+        cp->ready_order =
+            (long long *)yashy_os_malloc((size_t)nready * sizeof(long long));
+    }
+    long long at = 0;
+    for (sched_task *w = g_sched.ready_head; w != NULL; w = w->next_ready) {
+        if (cp->ready_order != NULL) {
+            cp->ready_order[at] = w->handle;
+        }
+        at++;
+    }
+    return cp;
+}
+
+int yashy_sched_checkpoint_returns(const sched_checkpoint *checkpoint) {
+    return checkpoint != NULL ? (int)checkpoint->returns : 0;
+}
+
+static sched_chan *sched_chan_from_index(long long index) {
+    if (index < 0) {
+        return NULL;
+    }
+    long long at = 0;
+    for (sched_chan *c = g_chans_live; c != NULL; c = c->next_all, at++) {
+        if (at == index) {
+            return c;
+        }
+    }
+    return NULL;
+}
+
+static sched_task *sched_task_from_handle(long long handle) {
+    if (handle == 0) {
+        return g_sched.main_task;
+    }
+    return handle > 0 ? sched_find((int)handle) : NULL;
+}
+
+int yashy_sched_checkpoint_restore(sched_checkpoint *cp) {
+    if (!g_sched.active || cp == NULL) {
+        return 0;
+    }
+    /* Validate before mutating: every captured task slot and channel
+     * must still be live (the capture-to-restore contract). */
+    for (long long i = 0; i < cp->task_count; i++) {
+        if (i >= g_sched.task_count || g_sched.tasks[i] == NULL) {
+            return 0;
+        }
+    }
+    for (long long i = 0; i < cp->chan_count; i++) {
+        if (sched_chan_index(cp->chans[i].ptr) < 0) {
+            return 0;
+        }
+    }
+    /* Locks validate and re-apply first, so a stale mutex refuses the
+     * whole restore before any task or channel is touched. */
+    if (!yashy_sched_mutex_snapshot_restore(
+            cp->mutex_ids, cp->mutex_holders, cp->mutex_count)) {
+        return 0;
+    }
+
+    /* Tasks spawned after the capture never happened. */
+    for (long long i = cp->task_count; i < g_sched.task_count; i++) {
+        sched_task *t = g_sched.tasks[i];
+        if (t != NULL) {
+            yashy_os_free(t->block_item);
+            yashy_os_free(t->stack);
+            yashy_os_free(t->arg);
+            yashy_os_free(t);
+            g_sched.tasks[i] = NULL;
+        }
+    }
+    g_sched.task_count = cp->task_count;
+
+    /* Channels first, so task block pointers can relink to them. */
+    for (long long i = 0; i < cp->chan_count; i++) {
+        checkpoint_chan *src = &cp->chans[i];
+        sched_chan *c = src->ptr;
+        size_t bytes = (size_t)(src->capacity * src->slot_size);
+        if (c->slots == NULL && bytes > 0) {
+            c->slots = (unsigned char *)yashy_os_malloc(bytes);
+        }
+        c->slot_size = src->slot_size;
+        c->head = src->head;
+        c->count = src->count;
+        c->closed = src->closed;
+        if (c->slots != NULL && src->slots != NULL && bytes > 0) {
+            memcpy(c->slots, src->slots, bytes);
+        }
+        c->send_head = c->send_tail = NULL;
+        c->recv_head = c->recv_tail = NULL;
+    }
+
+    for (long long i = 0; i < cp->task_count; i++) {
+        checkpoint_task *src = &cp->tasks[i];
+        sched_task *t = g_sched.tasks[i];
+        t->state = src->state;
+        t->block_send = src->block_send;
+        t->block_delivered = src->block_delivered;
+        t->wake_vclock = src->wake_vclock;
+        t->block_chan = sched_chan_from_index(src->block_chan_index);
+        t->join_target = sched_task_from_handle(src->join_handle);
+        if (src->block_item_size > 0 && src->block_item != NULL) {
+            if (t->block_item_size != src->block_item_size) {
+                unsigned char *grown = (unsigned char *)yashy_os_realloc(
+                    t->block_item, (size_t)src->block_item_size);
+                if (grown != NULL) {
+                    t->block_item = grown;
+                    t->block_item_size = src->block_item_size;
+                }
+            }
+            if (t->block_item != NULL) {
+                memcpy(t->block_item, src->block_item,
+                       (size_t)src->block_item_size);
+            }
+        }
+        if (t->stack != NULL && src->stack != NULL &&
+            t->stack_size >= src->stack_size) {
+            memcpy(t->stack, src->stack, src->stack_size);
+        }
+        memcpy(&t->ctx, &src->ctx, sizeof(ucontext_t));
+        t->next_ready = NULL;
+    }
+
+    /* Main's scalar state. Its blocked markers are restored so a later
+     * dump lines up with the capture point, but it is running here by
+     * definition: it drives the rewind. */
+    if (g_sched.main_task != NULL) {
+        sched_task *m = g_sched.main_task;
+        m->state = SCHED_RUNNING;
+        m->block_send = cp->main_block_send;
+        m->block_delivered = cp->main_block_delivered;
+        m->wake_vclock = cp->main_wake_vclock;
+        m->block_chan = sched_chan_from_index(cp->main_block_chan_index);
+        m->join_target = sched_task_from_handle(cp->main_join_handle);
+    }
+
+    /* Wait queues, FIFO from the capture. Main is skipped on purpose:
+     * it is the task driving the rewind, so it cannot be waiting; a
+     * stale queue entry would let the scheduler resume it from a
+     * context that was never captured. */
+    for (long long i = 0; i < cp->chan_count; i++) {
+        checkpoint_chan *src = &cp->chans[i];
+        sched_chan *c = src->ptr;
+        for (int side = 0; side < 2; side++) {
+            long long *list = side == 0 ? src->senders : src->receivers;
+            long long n = side == 0 ? src->n_senders : src->n_receivers;
+            sched_task **head = side == 0 ? &c->send_head : &c->recv_head;
+            sched_task **tail = side == 0 ? &c->send_tail : &c->recv_tail;
+            for (long long k = 0; k < n; k++) {
+                sched_task *w = sched_find((int)list[k]);
+                if (w == NULL || w == g_sched.main_task) {
+                    continue;
+                }
+                w->next_ready = NULL;
+                if (*tail != NULL) {
+                    (*tail)->next_ready = w;
+                } else {
+                    *head = w;
+                }
+                *tail = w;
+            }
+        }
+    }
+
+    /* Ready queue, then the rewound running task rejoins it. */
+    g_sched.ready_head = g_sched.ready_tail = NULL;
+    if (g_sched.main_task != NULL) {
+        g_sched.main_task->next_ready = NULL;
+    }
+    for (long long k = 0; k < cp->n_ready; k++) {
+        sched_task *w = sched_find((int)cp->ready_order[k]);
+        if (w != NULL && w != g_sched.main_task) {
+            ready_push(w);
+        }
+    }
+    for (long long i = 0; i < cp->task_count; i++) {
+        sched_task *t = g_sched.tasks[i];
+        if (t->state == SCHED_RUNNING && t != g_sched.current) {
+            t->state = SCHED_READY;
+            ready_push(t);
+        }
+    }
+
+    g_sched.vclock = cp->vclock;
+    return 1;
+}
+
+void yashy_sched_checkpoint_free(sched_checkpoint *cp) {
+    sched_checkpoint_dispose(cp);
+}
+
+#endif
+
 void yashy_sched_dump(FILE *out, long long seq) {
     fprintf(out, "seq %lld\n", seq);
     fprintf(out, "vclock %lld\n", g_sched.vclock);

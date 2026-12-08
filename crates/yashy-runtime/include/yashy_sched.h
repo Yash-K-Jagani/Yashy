@@ -53,6 +53,46 @@ void yashy_sched_chan_set_id(sched_chan *chan, long long id);
  * (`YASHY_TRACE_STOP_AT`) that checkpoint step-back replays to. */
 void yashy_sched_dump(FILE *out, long long seq);
 
+/* An in-process scheduler checkpoint (phase 2b): a deep copy of the
+ * virtual clock, every spawned task (scalar state, fiber stack, saved
+ * context, blocked-transfer stash), every live channel (ring contents
+ * and wait queues) and every live mutex's holder.
+ * `yashy_sched_checkpoint_restore` rolls
+ * the scheduler back to the capture point in the same process, so a
+ * debugger can rewind without re-executing from the start.
+ *
+ * POSIX only: a `ucontext_t` is a plain, copyable struct, while a
+ * Windows fiber's context is an opaque OS object, so capture returns
+ * NULL there (restart-and-replay remains the Windows mechanism).
+ * The main task's own stack/context are excluded by design — main is
+ * the driver of the rewind, as in restart-and-replay. Heap objects
+ * the stacks point to are not copied; their mutations do not rewind.
+ * Contract: no task or channel is freed between capture and restore
+ * (a debugger stop-the-world point satisfies this), and restore runs
+ * on the main task. */
+typedef struct sched_checkpoint sched_checkpoint;
+
+/* Capture now. When called from a spawned task, the capture point is
+ * that task's continuation: after a restore resumes it, this call
+ * returns again — `yashy_sched_checkpoint_returns` is then 2, vs 1 on
+ * the first return. NULL when unsupported or the scheduler is off. */
+sched_checkpoint *yashy_sched_checkpoint_capture(void);
+int yashy_sched_checkpoint_returns(const sched_checkpoint *checkpoint);
+int yashy_sched_checkpoint_restore(sched_checkpoint *checkpoint);
+void yashy_sched_checkpoint_free(sched_checkpoint *checkpoint);
+
+/* Lock-state bridge (implemented by runtime.c, where the live-mutex
+ * registry lives). The scheduler checkpoints also carry, per live
+ * mutex, its creation id and current holder task id, so a rewind does
+ * not leave a mutex owned by a task that never took it. The restore
+ * refuses (returns 0) when a captured mutex is no longer live. */
+long long yashy_sched_mutex_snapshot_count(void);
+long long yashy_sched_mutex_snapshot_save(long long *ids, long long *holders,
+                                          long long max);
+int yashy_sched_mutex_snapshot_restore(const long long *ids,
+                                       const long long *holders,
+                                       long long count);
+
 #ifdef __cplusplus
 }
 #endif

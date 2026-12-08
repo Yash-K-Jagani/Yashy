@@ -1002,6 +1002,12 @@ void yashy_mutex_lock(yashy_mutex *mutex);
 void yashy_mutex_unlock(yashy_mutex *mutex);
 void yashy_mutex_free(yashy_mutex *mutex);
 
+/* Introspection, for the state dump and checkpoint tests: the
+ * scheduler task id holding `mutex`, -1 when free, -2 when the holder
+ * is not a scheduler task (or `mutex` is NULL). The OS lock, not this
+ * number, is the exclusion. */
+long long yashy_mutex_holder_id(yashy_mutex *mutex);
+
 yashy_chan *yashy_chan_new(long long capacity);
 char yashy_chan_send(yashy_chan *chan, const void *item, long long size);
 char yashy_chan_recv(yashy_chan *chan, void *out_item, long long size);

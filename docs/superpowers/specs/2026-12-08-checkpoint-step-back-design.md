@@ -165,7 +165,15 @@ channel decisions, and the debugger cannot name what it stopped on.
    to it, verifying the recorded prefix — `--test reverse_step`
    passes. The re-execution distance is unbounded until true
    checkpoints (2b) land; the dump covers scheduler and lock state,
-   not heap pages. Gate:
+   not heap pages. *Phase 2b runtime core landed 2026-12-08 (POSIX):*
+   `yashy_sched_checkpoint_capture/restore` copy the virtual clock,
+   task states, fiber stacks, `ucontext`s, blocked-transfer stashes,
+   channel rings/wait queues, ready order and (through a runtime
+   bridge) mutex holders; a worker rewound from a capture replays its
+   sends and gets its held mutex back. `cargo test -p yashy-runtime
+   --test sched` is the gate; Windows refuses capture by name.
+   Remaining for 2b: driver-side N-event checkpoints in the trace
+   (schema 2), heap-page copy, and nearest-checkpoint replay. Gate:
    `cargo test -p yashy-driver --test reverse_step` — a recorded
    multi-task program steps backward over a channel receive and a
    lock acquire, sees the same values forward stepping saw, resumes
