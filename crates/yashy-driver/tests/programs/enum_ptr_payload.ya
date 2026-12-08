@@ -1,0 +1,37 @@
+// A `*mut int` carried as an enum payload: matching binds a copy of
+// the pointer, which aliases a bare pointer parameter handed in
+// alongside — the store through the payload is visible through the
+// parameter, and the cell is freed exactly once.
+
+import alloc;
+
+enum Holder {
+    Empty,
+    Ptr(*mut int),
+}
+
+fn bump(Holder h, *mut int p) -> int {
+    if let Ptr(q) = h {
+        q[0] = q[0] + 1;
+        let v = p[0];
+        q.free();
+        return v;
+    }
+    return 0 - 1;
+}
+
+fn describe(Holder h) -> int {
+    return switch h {
+        case Ptr(p) { p[0] }
+        case Empty { 0 - 1 }
+    };
+}
+
+fn main() {
+    let cell = alloc_one(41);
+    let h = Holder.Ptr(cell);
+    if let Ptr(alias) = h {
+        print(bump(h, alias));
+    }
+    print(describe(Holder.Empty));
+}

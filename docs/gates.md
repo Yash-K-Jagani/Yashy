@@ -1286,9 +1286,9 @@ claimed green here.
   the two-OS startup gate have the dated rows above. Still owed and named, not
   dropped: a used niche for declared enums (Task 1 Step 2; `Option[*mut T]`
   gained the null niche 2026-12-08 — bare pointer, the encoding FFI already
-  used — but a declared enum cannot hold a `*mut T` payload yet: the
-  aggregate-ownership restriction refuses pointer fields, probed
-  2026-12-08). Landed since: real runtime size
+  used — but declared enums keep their tag: pointer payloads were admitted
+  2026-12-08, the niche encoding for them was not). Landed since: real
+  runtime size
   classes (2026-12-08 — pooled
   bins to 64 KiB behind a sized free, and the report's `size_class` now
   mirrors the allocator's own table), and the three feature rows' budget
@@ -1390,9 +1390,10 @@ Every checkbox in the active plans now has a closing note naming its condition.
 The following groups remain unimplemented and are tracked in those plans, not
 dropped:
 
-- Phase 11A: a used niche for declared enums remains blocked on aggregate
-  ownership (`Option[*mut T]` has the null niche since 2026-12-08; an enum
-  field cannot hold `*mut T` yet). Real
+- Phase 11A: a used niche for declared enums remains (`Option[*mut T]`
+  has the null niche since 2026-12-08; pointer enum payloads are admitted
+  since the same day but keep their tag — the niche encoding for declared
+  enums is unimplemented). Real
   runtime size
   classes landed 2026-12-08 (pooled bins to 64 KiB behind a sized free; the
   report's `size_class` mirrors the allocator's table), and the three

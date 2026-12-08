@@ -114,6 +114,25 @@ enum Use {
     Escape,
 }
 
+/// Whether values of `kind` can hand a pointer copy to a pattern or index
+/// binding: a bare pointer, an aggregate index into pointer elements, or
+/// an `Option`/`Result`/enum whose payloads may carry one. Any enum match
+/// counts (the scan has no declaration table here), which is conservative:
+/// it costs attributes, never correctness.
+fn ty_may_carry_ptr(kind: &TypeKind) -> bool {
+    match kind {
+        TypeKind::Ptr(_) | TypeKind::CPtr(_) | TypeKind::Enum(_) => true,
+        TypeKind::Option(inner) => ty_may_carry_ptr(&inner.kind),
+        TypeKind::Result(ok, err) => {
+            ty_may_carry_ptr(&ok.kind) || ty_may_carry_ptr(&err.kind)
+        }
+        TypeKind::Slice(elem) | TypeKind::FixedArray(elem, _) => {
+            matches!(elem.kind, TypeKind::Ptr(_) | TypeKind::CPtr(_))
+        }
+        _ => false,
+    }
+}
+
 /// One function body's use of its parameters.
 struct Scan<'f> {
     params: &'f [yashy_hir::hir::HirParam],
@@ -286,6 +305,9 @@ impl<'f> Scan<'f> {
             } => {
                 // A pattern binding is a new value, not the parameter it may
                 // shadow, and it cannot be written through.
+                if ty_may_carry_ptr(&yashy_hir::hir::expr_ty(subject).kind) {
+                    self.saw_ptr_field = true;
+                }
                 self.expr(subject);
                 self.block(then_block);
                 if let Some(else_block) = else_block {
@@ -360,6 +382,10 @@ impl<'f> Scan<'f> {
                 if matches!(
                     yashy_hir::hir::expr_ty(expr).kind,
                     TypeKind::Ptr(_) | TypeKind::CPtr(_)
+                ) || matches!(
+                    &yashy_hir::hir::expr_ty(base).kind,
+                    TypeKind::Slice(elem) | TypeKind::FixedArray(elem, _)
+                        if matches!(elem.kind, TypeKind::Ptr(_) | TypeKind::CPtr(_))
                 ) {
                     self.saw_ptr_field = true;
                 }
@@ -385,6 +411,9 @@ impl<'f> Scan<'f> {
                 }
             }
             HirExpr::SwitchExpr { subject, arms, .. } => {
+                if ty_may_carry_ptr(&yashy_hir::hir::expr_ty(subject).kind) {
+                    self.saw_ptr_field = true;
+                }
                 self.expr(subject);
                 for arm in arms {
                     self.arm(arm);
@@ -526,6 +555,27 @@ fn bump((*mut int, int) pair, *mut int p) -> int {
     let result = p[0] + value;
     held.free();
     return result;
+}
+fn main() { }
+";
+        let facts = params_of(source, "bump").expect("bump has facts");
+        let attrs = facts.get(1).expect("the pointer parameter has facts");
+        assert!(!attrs.noalias);
+        assert!(!attrs.readonly);
+        assert!(attrs.nonnull);
+    }
+
+    #[test]
+    fn indexing_a_pointer_slice_suppresses_bare_pointer_facts() {
+        let source = "\
+fn bump([]*mut int xs, *mut int p) -> int {
+    if let Some(q) = xs[0] {
+        q[0] = q[0] + 1;
+        let v = p[0];
+        q.free();
+        return v;
+    }
+    return 0 - 1;
 }
 fn main() { }
 ";

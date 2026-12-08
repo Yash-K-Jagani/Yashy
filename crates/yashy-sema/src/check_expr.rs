@@ -2972,7 +2972,9 @@ impl<'src> Checker<'src> {
                             "an enum field cannot have a function type yet",
                         );
                     }
-                    if !handle_field_admitted(&ty.kind) {
+                    if !(handle_field_admitted(&ty.kind)
+                        || matches!(ty.kind, TypeKind::Ptr(_) | TypeKind::CPtr(_)))
+                    {
                         self.forbid_handle_field(&ty, field.span(), "an enum field");
                     }
                     field_tys.push(ty.kind);
@@ -4322,7 +4324,9 @@ impl<'src> Checker<'src> {
                                 "an enum field cannot have a function type yet",
                             );
                         }
-                        if !handle_field_admitted(&ty.kind) {
+                        if !(handle_field_admitted(&ty.kind)
+                            || matches!(ty.kind, TypeKind::Ptr(_) | TypeKind::CPtr(_)))
+                        {
                             self.forbid_handle_field(&ty, field.span(), "an enum field");
                         }
                         field_tys.push(ty.kind);
@@ -11727,7 +11731,7 @@ impl<'src> Checker<'src> {
     ) -> Option<HirExpr> {
         let (checked, ty) = self.check_array_receiver(receiver_path, span)?;
         let element = Self::array_element(&ty)?;
-        if handle_field_admitted(&element.kind) {
+        if owns_handle(&element.kind) {
             self.error(
                 expr_span(&checked),
                 "clearing an array of handles would leak them: free each element first",
@@ -11945,7 +11949,7 @@ impl<'src> Checker<'src> {
             );
             return None;
         }
-        if handle_field_admitted(&element.kind) {
+        if owns_handle(&element.kind) {
             self.error(
                 expr_span(&checked),
                 "setting a handle element is not supported yet: the array owns the old handle, and overwriting it would leak it; free it first",
@@ -17142,7 +17146,12 @@ fn fixed_array_element_is_supported(kind: &TypeKind) -> bool {
             // Handles ride the same discipline as struct fields: the array
             // is copied by copying its bytes, so each element handle may
             // be aliased by copies and must be freed exactly once through
-            // a binding.
+            // a binding. Pointer elements likewise (the verifier withholds
+            // bare-pointer facts from bodies that touch them).
+            | TypeKind::Mutex
+            | TypeKind::Channel(_)
+            | TypeKind::Ptr(_)
+            | TypeKind::CPtr(_)
     ) || handle_field_admitted(kind)
 }
 
@@ -17200,7 +17209,12 @@ fn slice_element_is_operable(kind: &TypeKind) -> bool {
             // Handles ride the same discipline as struct fields: the slice
             // owns one copy of each handle, elements are freed through
             // bound copies, and `set`/`clear` (which would drop a handle
-            // without freeing it) stay refused below.
+            // without freeing it) stay refused below. Pointer elements
+            // likewise.
+            | TypeKind::Mutex
+            | TypeKind::Channel(_)
+            | TypeKind::Ptr(_)
+            | TypeKind::CPtr(_)
     ) || handle_field_admitted(kind)
 }
 
@@ -17236,7 +17250,7 @@ fn map_key_is_supported(kind: &TypeKind) -> bool {
 
 /// The diagnostic for an element kind [`slice_element_is_operable`] rejects.
 fn unsupported_element_message(element: &Type) -> String {
-    format!("an array of `{element}` is not supported yet: only numbers, `bool`, `string`, `Mutex` and `Channel` can be elements")
+    format!("an array of `{element}` is not supported yet: only numbers, `bool`, `string`, handles and pointers can be elements")
 }
 
 /// Split `p[i].field` into the pointer it starts from, its index, and the

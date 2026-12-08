@@ -1,0 +1,17 @@
+// `*mut int` slice elements: indexing binds a copy of the pointer,
+// which reads, frees, and stores through the one allocation.
+
+import alloc;
+
+fn main() {
+    let xs = []*mut int { alloc_one(41), alloc_one(42) };
+    if let Some(p) = xs[0] {
+        p[0] = p[0] + 1;
+        print(p[0]);
+        p.free();
+    }
+    if let Some(p) = xs[1] {
+        p.free();
+    }
+    xs.free();
+}
