@@ -1047,11 +1047,13 @@ claimed green here.
 - **TSan differential and remaining race kinds** — owner: compiler/verify.
   The corpus harness proves E1701, E1702 and a clean program. The seeded
   race kinds are now diagnostics: lock-order inversion is `E1704` and the
-  bare `Condvar` wait is warning `E2004` (both 2026-12-08). Still owed is
-  the TSan run itself: clang rejects `-fsanitize=thread` for the
-  windows-msvc target (probed 2026-12-08), so it needs a Linux CI job over
-  the runtime thread harness. Closes when that run is green and each rule
-  id above is pinned in the corpus.
+  bare `Condvar` wait is warning `E2004` (both 2026-12-08). The TSan run
+  itself landed 2026-12-08 as the `tsan` job in `ci.yml`
+  (`scripts/tsan-threads.sh` compiles `tests/threads.c` against the real
+  runtime sources with `-fsanitize=thread`, `halt_on_error=1`; clang
+  rejects the flag for the windows-msvc target, hence Linux-only). First
+  local run (WSL Ubuntu, clang 18) is clean, with detection sanity-checked
+  against a seeded race. Closes when the CI job is green.
 
 - **Parallel iterator scaling row** — owner: compiler/stdlib. `map`, `filter`,
   `fold` and `collect` preserve order with a caller-named worker count and are

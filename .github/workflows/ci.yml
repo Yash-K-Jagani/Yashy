@@ -322,3 +322,23 @@ jobs:
         with:
           name: coverage-sarif
           path: coverage.sarif
+
+  # ThreadSanitizer over the runtime thread harness (threads.c against the
+  # real runtime sources). Linux only: clang rejects -fsanitize=thread for
+  # the windows-msvc target. The script compiles the same translation units
+  # the cargo harness does and halts on the first reported race.
+  tsan:
+    name: tsan (ubuntu-latest)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+          clang --version
+
+      - name: Thread harness under ThreadSanitizer
+        run: bash scripts/tsan-threads.sh
