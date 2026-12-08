@@ -298,8 +298,11 @@ fn a_cold_runtime_cache_still_builds() {
     );
 }
 
-/// Find `ld.lld` the way the direct-link path does: `$YASHY_LLD`, beside
-/// a `clang` on PATH, or on PATH itself.
+/// Find the direct-link tool the way the direct-link path does:
+/// `$YASHY_LLD`, beside a `clang` on PATH, or on PATH itself. The
+/// MSVC family wants `lld-link`; every other family wants `ld.lld`
+/// (either tool name is accepted by the driver's own search, and
+/// this helper mirrors that).
 fn find_ld_lld() -> Option<PathBuf> {
     if let Ok(explicit) = std::env::var("YASHY_LLD") {
         let path = PathBuf::from(explicit);
@@ -311,7 +314,7 @@ fn find_ld_lld() -> Option<PathBuf> {
     let dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
     for dir in &dirs {
         if dir.join("clang.exe").is_file() || dir.join("clang").is_file() {
-            for name in ["ld.lld.exe", "ld.lld"] {
+            for name in ["ld.lld.exe", "ld.lld", "lld-link.exe", "lld-link"] {
                 let candidate = dir.join(name);
                 if candidate.is_file() {
                     return Some(candidate);
@@ -320,7 +323,7 @@ fn find_ld_lld() -> Option<PathBuf> {
         }
     }
     for dir in &dirs {
-        for name in ["ld.lld.exe", "ld.lld"] {
+        for name in ["ld.lld.exe", "ld.lld", "lld-link.exe", "lld-link"] {
             let candidate = dir.join(name);
             if candidate.is_file() {
                 return Some(candidate);
@@ -331,11 +334,11 @@ fn find_ld_lld() -> Option<PathBuf> {
 }
 
 /// The direct link supports exactly the hosts whose default target it
-/// can link: Linux ELF and MinGW COFF. Everywhere else the refusal is
-/// the behaviour under test.
+/// can link: Linux ELF, MinGW COFF and MSVC COFF. Everywhere else the
+/// refusal is the behaviour under test.
 #[cfg(not(any(
     target_os = "linux",
-    all(windows, target_env = "gnu")
+    all(windows, any(target_env = "gnu", target_env = "msvc"))
 )))]
 #[test]
 fn the_direct_lld_link_refuses_an_unsupported_target_by_name() {
@@ -359,7 +362,11 @@ fn the_direct_lld_link_refuses_an_unsupported_target_by_name() {
 
 #[cfg(any(
     all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
-    all(windows, target_env = "gnu", any(target_arch = "x86_64", target_arch = "aarch64"))
+    all(
+        windows,
+        any(target_env = "gnu", target_env = "msvc"),
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
 ))]
 #[test]
 fn the_direct_lld_link_builds_an_executable() {

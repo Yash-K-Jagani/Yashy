@@ -2959,8 +2959,14 @@ fn sanitizer_flags(value: Option<&str>) -> &'static [&'static str] {
 /// plain `crtbegin.o` relocations refuse a PIE link). MinGW COFF links
 /// mirror the line the clang driver itself composes (`-m i386pep`,
 /// `crt2.o`/`crtbegin.o`, the mingw library groups, `crtend.o` last).
-/// Anything outside Linux ELF and MinGW COFF executables is refused by
-/// name before any tool runs.
+/// MSVC COFF has no equivalently queryable startup/libpath surface —
+/// the Visual Studio and Windows Kit directories are the clang
+/// driver's own discovery — so the direct link captures the driver's
+/// composed `lld-link` line (`clang -###`, which prints without
+/// executing) and runs it with the found `lld-link`: clang remains
+/// the configuration oracle, the C driver still does not link.
+/// Anything outside Linux ELF, MinGW COFF and MSVC COFF executables
+/// is refused by name before any tool runs.
 #[allow(clippy::too_many_arguments)]
 fn direct_lld_link(
     toolchain: &Toolchain,
@@ -2979,6 +2985,7 @@ fn direct_lld_link(
     enum Family {
         Elf { machine: &'static str, interpreter: &'static str },
         Coff { machine: &'static str },
+        Msvc,
     }
     let family = if target.starts_with("x86_64") && target.contains("linux") {
         Family::Elf {
@@ -2994,22 +3001,47 @@ fn direct_lld_link(
         Family::Coff { machine: "i386pep" }
     } else if target.starts_with("aarch64") && target.contains("windows-gnu") {
         Family::Coff { machine: "arm64pep" }
+    } else if target.starts_with("x86_64") && target.contains("windows-msvc") {
+        Family::Msvc
+    } else if target.starts_with("aarch64") && target.contains("windows-msvc") {
+        Family::Msvc
     } else {
         return Err(vec![toolchain_diagnostic(
             entry_name,
             format!(
-                "`--linker=lld` supports Linux ELF and MinGW COFF executables only; \
-                 target `{target}` must use the default clang link"
+                "`--linker=lld` supports Linux ELF, MinGW COFF and MSVC COFF executables \
+                 only; target `{target}` must use the default clang link"
             ),
         )]);
     };
-    let Some(lld) = find_lld(toolchain) else {
-        return Err(vec![toolchain_diagnostic(
-            entry_name,
-            "cannot find `ld.lld` for `--linker=lld`: looked beside the selected clang, \
-             on `PATH`, and at $YASHY_LLD; install lld or use the default clang link"
-                .to_string(),
-        )]);
+    // The tool differs by family: `ld.lld` (GNU flavor) for ELF and
+    // MinGW COFF, `lld-link` (LINK flavor) for MSVC. An `ld.lld` found
+    // for the MSVC family still works with `-flavor link` in front.
+    let (lld, lld_flavor_link) = match &family {
+        Family::Msvc => match find_lld_link(toolchain) {
+            Some(found) => found,
+            None => {
+                return Err(vec![toolchain_diagnostic(
+                    entry_name,
+                    "cannot find `lld-link` for `--linker=lld`: looked beside the selected \
+                     clang, on `PATH`, and at $YASHY_LLD; install lld or use the default \
+                     clang link"
+                        .to_string(),
+                )]);
+            }
+        },
+        _ => match find_lld(toolchain) {
+            Some(found) => (found, false),
+            None => {
+                return Err(vec![toolchain_diagnostic(
+                    entry_name,
+                    "cannot find `ld.lld` for `--linker=lld`: looked beside the selected \
+                     clang, on `PATH`, and at $YASHY_LLD; install lld or use the default \
+                     clang link"
+                        .to_string(),
+                )]);
+            }
+        },
     };
 
     // Objects first: every `.ll` and C input becomes an object with the
@@ -3192,14 +3224,62 @@ fn direct_lld_link(
             }
             args.push(display(&crtend));
         }
+        Family::Msvc => {
+            // The driver's own composed `lld-link` line for these
+            // exact objects and this exact output: `-defaultlib` CRT
+            // selection, the Visual Studio / Windows Kit libpaths and
+            // `-out:` all come from clang's MSVC discovery, which no
+            // `-print-*` query exposes. Our libraries join after the
+            // objects in LINK-flavor spelling (`-lfoo` -> `foo.lib`,
+            // `-Ldir` -> `-libpath:dir`).
+            let Some(mut driver_args) =
+                clang_driver_link_args(toolchain, target, &objects, out)
+            else {
+                return Err(vec![toolchain_diagnostic(
+                    entry_name,
+                    format!(
+                        "the selected clang would not name its `lld-link` line for \
+                         `--linker=lld` (queried with `--target={target} -###`); use the \
+                         default clang link"
+                    ),
+                )]);
+            };
+            for dir in &native_lib_dirs {
+                driver_args.push(format!("-libpath:{}", display(dir)));
+            }
+            for flag in &libraries {
+                if let Some(lib) = flag.strip_prefix("-Wl,") {
+                    // The driver's spelling (`-Wl,/DEFAULTLIB:pq.lib`
+                    // from `native_libraries`) in LINK-flavor spelling.
+                    driver_args.push(match lib.strip_prefix('/') {
+                        Some(rest) => format!("-{rest}"),
+                        None => lib.to_string(),
+                    });
+                } else if let Some(lib) = flag.strip_prefix("-l") {
+                    driver_args.push(format!("{lib}.lib"));
+                } else if let Some(dir) = flag.strip_prefix("-L") {
+                    driver_args.push(format!("-libpath:{dir}"));
+                } else {
+                    driver_args.push(flag.clone());
+                }
+            }
+            args = driver_args;
+        }
     }
-    args.push("-o".to_string());
-    args.push(display(out));
+    // The MSVC flavor names its output inside the captured line
+    // (`-out:`); the GNU flavor takes `-o` here.
+    if !matches!(family, Family::Msvc) {
+        args.push("-o".to_string());
+        args.push(display(out));
+    }
 
     if std::env::var("YASHY_DEBUG_LINK").is_ok() {
         eprintln!("LINK (lld): {}", args.join(" "));
     }
     let mut command = Command::new(&lld);
+    if lld_flavor_link {
+        command.args(["-flavor", "link"]);
+    }
     command.args(&args);
     if let Some(epoch) = epoch {
         command.env("SOURCE_DATE_EPOCH", epoch);
@@ -3255,6 +3335,120 @@ fn find_lld(toolchain: &Toolchain) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Find `lld-link` for the MSVC flavor: `$YASHY_LLD` (an `ld.lld`
+/// there is accepted and flagged for `-flavor link`), beside the
+/// selected clang, then `PATH`. The boolean is whether the found
+/// tool needs the flavor prefix.
+fn find_lld_link(toolchain: &Toolchain) -> Option<(PathBuf, bool)> {
+    fn flavor_of(path: &Path) -> Option<bool> {
+        let name = path.file_name()?.to_str()?;
+        if name.starts_with("lld-link") {
+            Some(false)
+        } else if name.starts_with("ld.lld") {
+            Some(true)
+        } else {
+            None
+        }
+    }
+    if let Ok(explicit) = std::env::var("YASHY_LLD") {
+        let path = PathBuf::from(explicit);
+        if path.is_file() {
+            if let Some(flavor) = flavor_of(&path) {
+                return Some((path, flavor));
+            }
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(parent) = toolchain.llc.parent() {
+        candidates.push(parent.to_path_buf());
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        candidates.extend(std::env::split_paths(&path));
+    }
+    for dir in candidates {
+        for name in ["lld-link.exe", "lld-link", "ld.lld.exe", "ld.lld"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                let flavor = flavor_of(&candidate)?;
+                return Some((candidate, flavor));
+            }
+        }
+    }
+    None
+}
+
+/// The selected clang's own composed `lld-link` argument list for a
+/// link of `objects` to `out`, captured by asking the driver to print
+/// its subcommands (`-###` prints without executing). The leading
+/// tool token is dropped; everything else — `-defaultlib:` choices,
+/// Visual Studio and Windows Kit `-libpath:`s, `-out:` — is the
+/// driver's, because MSVC discovery is not reachable through the
+/// `-print-*` queries the other families use.
+fn clang_driver_link_args(
+    toolchain: &Toolchain,
+    target: &str,
+    objects: &[PathBuf],
+    out: &Path,
+) -> Option<Vec<String>> {
+    let mut command = Command::new(&toolchain.llc);
+    command.arg(format!("--target={target}"));
+    command.arg("-###");
+    for object in objects {
+        command.arg(object);
+    }
+    command.arg("-o");
+    command.arg(out);
+    let output = command.output().ok()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    for line in stderr.lines() {
+        let tokens = split_quoted(line);
+        let Some(tool) = tokens.first() else {
+            continue;
+        };
+        let tool_name = Path::new(tool)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        if tool_name.starts_with("lld-link") {
+            return Some(tokens.into_iter().skip(1).collect());
+        }
+    }
+    None
+}
+
+/// Split one printed driver command line into its quoted tokens.
+/// Tokens are double-quoted (the driver quotes any path that needs
+/// it); a bare token splits on whitespace. Backslashes are ordinary
+/// characters — Windows paths keep theirs.
+fn split_quoted(line: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut started = false;
+    for ch in line.chars() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+                started = true;
+            }
+            ch if ch.is_whitespace() && !in_quotes => {
+                if started || !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            _ => {
+                current.push(ch);
+                started = true;
+            }
+        }
+    }
+    if started || !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
 }
 
 /// Run the selected clang for one `-print-*` query and return its
@@ -4263,7 +4457,8 @@ mod tests {
         first_meaningful_line, fnv1a, instrumented_output, merge_profiles, missing_library,
         native_dirs, native_libraries, opaque_pointers_args_for, parse_clang_major, pgo_dir,
         platform_library_flags, reproducible_linker_flags, runtime_cache_dir,
-        runtime_cache_key, sanitizer_flags, BuildOptions, CpuTarget, OptLevel, FNV_OFFSET_BASIS,
+        runtime_cache_key, sanitizer_flags, split_quoted, BuildOptions, CpuTarget, OptLevel,
+        FNV_OFFSET_BASIS,
     };
     use crate::toolchain::Toolchain;
     use std::fs;
@@ -4862,5 +5057,27 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_printed_driver_line_splits_into_quoted_tokens() {
+        // The shape `clang -###` prints for an MSVC link: every token
+        // quoted, paths with spaces (Program Files (x86)) intact.
+        let line = r#" "C:\tools\lld-link" "-out:out.exe" "-defaultlib:libcmt" "-libpath:C:\Program Files (x86)\VS\lib\x64" "unit.o""#;
+        assert_eq!(
+            split_quoted(line),
+            vec![
+                r"C:\tools\lld-link".to_string(),
+                "-out:out.exe".to_string(),
+                "-defaultlib:libcmt".to_string(),
+                r"-libpath:C:\Program Files (x86)\VS\lib\x64".to_string(),
+                "unit.o".to_string(),
+            ]
+        );
+        assert!(split_quoted("   ").is_empty());
+        assert_eq!(
+            split_quoted("clang version 23"),
+            vec!["clang".to_string(), "version".to_string(), "23".to_string()]
+        );
     }
 }
