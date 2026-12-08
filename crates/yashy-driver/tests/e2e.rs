@@ -603,6 +603,12 @@ fn mutexes_in_a_fixed_array_lock_and_free() {
 }
 
 #[test]
+fn an_option_mutex_field_locks_and_frees() {
+    let output = build_and_run("option_handle_field");
+    assert_eq!(stdout_of(&output), "41\n42\n");
+}
+
+#[test]
 fn a_task_in_a_struct_field_awaits_through_a_bound_copy() {
     let output = build_and_run("task_field");
     assert_eq!(stdout_of(&output), "41\n");

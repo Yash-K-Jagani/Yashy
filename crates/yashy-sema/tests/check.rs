@@ -156,6 +156,17 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
         "fn main() { let pair = (alloc(1), 41); }\n",
         "cannot hold",
     );
+    // `Option`/`Result` wrappers of admitted handles are admitted too;
+    // wrappers of pointers are not.
+    let (result, _, _) = check_source(
+        "struct Box { handle: Option[Mutex] }\n\
+         fn main() { let g = Box { handle: Some(mutex_new()) }; if let Some(m) = g.handle { m.lock(); m.unlock(); m.free(); } }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_error(
+        "struct Box { handle: Option[*mut int] }\nfn main() { }\n",
+        "cannot hold",
+    );
     // A fixed array may hold handle elements; a pointer element stays
     // refused.
     let (result, _, _) = check_source(

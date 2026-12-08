@@ -1,0 +1,27 @@
+// An `Option[Mutex]` held in a struct field: matching binds a copy of
+// the handle, which locks and frees exactly once.
+
+pub struct MaybeGuard {
+    handle: Option[Mutex],
+}
+
+fn main() {
+    let g = MaybeGuard { handle: Some(mutex_new()) };
+    if let Some(m) = g.handle {
+        m.lock();
+        m.unlock();
+        m.free();
+        print(41);
+    } else {
+        print(0 - 1);
+    }
+
+    let Option[Mutex] no_handle = None;
+    let empty = MaybeGuard { handle: no_handle };
+    if let Some(m) = empty.handle {
+        m.free();
+        print(1);
+    } else {
+        print(42);
+    }
+}

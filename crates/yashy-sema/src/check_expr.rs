@@ -2908,13 +2908,14 @@ impl<'src> Checker<'src> {
                 if matches!(ty.kind, TypeKind::Func(_, _)) {
                     self.error(field.span, "a struct field cannot have a function type yet");
                 }
-                // `Mutex`, `Channel` and `Task` fields are admitted under the
-                // same discipline as slice fields: the struct is Copy (see
-                // `linearity_of`), so the handle may be aliased by copies
-                // and must be freed/awaited exactly once through a bound
-                // copy (`const h = self.handle; h.free()`), as `Vec::free`
-                // does for its slice. Other handles (pointers) stay refused.
-                if !matches!(ty.kind, TypeKind::Mutex | TypeKind::Channel(_) | TypeKind::Task(_)) {
+                // `Mutex`/`Channel`/`Task` fields (and `Option`/`Result`
+                // wrappers of them) are admitted under the same discipline
+                // as slice fields: the struct is Copy (see `linearity_of`),
+                // so the handle may be aliased by copies and must be
+                // freed/awaited exactly once through a bound copy
+                // (`const h = self.handle; h.free()`), as `Vec::free` does
+                // for its slice. Other handles (pointers) stay refused.
+                if !handle_field_admitted(&ty.kind) {
                     self.forbid_handle_field(&ty, field.span, "a struct field");
                 }
                 field_tys.push((field.name.clone(), ty));
@@ -2965,7 +2966,7 @@ impl<'src> Checker<'src> {
                             "an enum field cannot have a function type yet",
                         );
                     }
-                    if !matches!(ty.kind, TypeKind::Mutex | TypeKind::Channel(_)) {
+                    if !handle_field_admitted(&ty.kind) {
                         self.forbid_handle_field(&ty, field.span(), "an enum field");
                     }
                     field_tys.push(ty.kind);
@@ -4198,10 +4199,7 @@ impl<'src> Checker<'src> {
                         if matches!(ty.kind, TypeKind::Func(_, _)) {
                             self.error(f.span, "a struct field cannot have a function type yet");
                         }
-                        if !matches!(
-                            ty.kind,
-                            TypeKind::Mutex | TypeKind::Channel(_) | TypeKind::Task(_)
-                        ) {
+                        if !handle_field_admitted(&ty.kind) {
                             self.forbid_handle_field(&ty, f.span, "a struct field");
                         }
                         (f.name.clone(), ty)
@@ -4316,7 +4314,7 @@ impl<'src> Checker<'src> {
                                 "an enum field cannot have a function type yet",
                             );
                         }
-                        if !matches!(ty.kind, TypeKind::Mutex | TypeKind::Channel(_)) {
+                        if !handle_field_admitted(&ty.kind) {
                             self.forbid_handle_field(&ty, field.span(), "an enum field");
                         }
                         field_tys.push(ty.kind);
@@ -11716,7 +11714,7 @@ impl<'src> Checker<'src> {
     ) -> Option<HirExpr> {
         let (checked, ty) = self.check_array_receiver(receiver_path, span)?;
         let element = Self::array_element(&ty)?;
-        if matches!(element.kind, TypeKind::Mutex | TypeKind::Channel(_)) {
+        if handle_field_admitted(&element.kind) {
             self.error(
                 expr_span(&checked),
                 "clearing an array of handles would leak them: free each element first",
@@ -11934,7 +11932,7 @@ impl<'src> Checker<'src> {
             );
             return None;
         }
-        if matches!(element.kind, TypeKind::Mutex | TypeKind::Channel(_)) {
+        if handle_field_admitted(&element.kind) {
             self.error(
                 expr_span(&checked),
                 "setting a handle element is not supported yet: the array owns the old handle, and overwriting it would leak it; free it first",
@@ -16856,6 +16854,24 @@ pub fn check_modules_with(
 /// free it twice. `Slice` and `Map` are deliberately absent: the tutorial
 /// documents an array field as a non-owning header that points at the array
 /// its binding made, so the aggregate itself is still copyable.
+/// Whether an owned-handle type may ride an aggregate under the
+/// slice-field discipline (the aggregate is `Copy`; the handle is
+/// freed/awaited exactly once through a binding): `Mutex`, `Channel`,
+/// `Task`, and `Option`/`Result` wrappers whose handle positions are all
+/// admitted. Pointers are not admitted: a copied `*mut T` would mint a
+/// second owner the alias rule (`E1005`) exists to prevent, and the
+/// verifier's `noalias` facts assume a pointer parameter is unique.
+fn handle_field_admitted(kind: &TypeKind) -> bool {
+    match kind {
+        TypeKind::Mutex | TypeKind::Channel(_) | TypeKind::Task(_) => true,
+        TypeKind::Option(inner) => handle_field_admitted(&inner.kind),
+        TypeKind::Result(ok, err) => {
+            handle_field_admitted(&ok.kind) && handle_field_admitted(&err.kind)
+        }
+        _ => false,
+    }
+}
+
 fn owns_handle(ty: &TypeKind) -> bool {
     match ty {
         TypeKind::Ptr(_)
@@ -17102,13 +17118,9 @@ fn fixed_array_element_is_supported(kind: &TypeKind) -> bool {
             // is copied by copying its bytes, so each element handle may
             // be aliased by copies and must be freed exactly once through
             // a binding.
-            | TypeKind::Mutex
-            | TypeKind::Channel(_)
-    )
+    ) || handle_field_admitted(kind)
 }
 
-/// Whether a tuple may hold `kind`.
-///
 /// Whether a tuple may hold `kind`.
 ///
 /// The byte-copy rule is the same one fixed arrays use, with one addition:
@@ -17132,9 +17144,8 @@ fn tuple_element_is_supported(kind: &TypeKind) -> bool {
             // Handles ride the same discipline as struct fields: the tuple
             // is Copy, so the handle may be aliased by copies and must be
             // freed exactly once through a binding.
-            | TypeKind::Mutex
-            | TypeKind::Channel(_)
-    ) || matches!(
+    ) || handle_field_admitted(kind)
+    || matches!(
         kind,
         TypeKind::Tuple(elements)
             if elements.iter().all(|element| tuple_element_is_supported(&element.kind))
@@ -17157,9 +17168,7 @@ fn slice_element_is_operable(kind: &TypeKind) -> bool {
             // owns one copy of each handle, elements are freed through
             // bound copies, and `set`/`clear` (which would drop a handle
             // without freeing it) stay refused below.
-            | TypeKind::Mutex
-            | TypeKind::Channel(_)
-    )
+    ) || handle_field_admitted(kind)
 }
 
 /// Whether a map value can be stored by value.
