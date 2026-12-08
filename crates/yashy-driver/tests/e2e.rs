@@ -639,6 +639,27 @@ fn a_pointer_enum_payload_alias_reads_the_store_through_it() {
 }
 
 #[test]
+fn a_caller_location_default_names_the_call_site() {
+    let (_dir, exe, compile) = build_program("assert_location");
+    assert!(
+        compile.status.success(),
+        "compiling assert_location.ya failed:\n{}",
+        stderr_of(&compile)
+    );
+    let output = run(&exe);
+    assert!(!output.status.success(), "the program must fail its check");
+    let stdout = stdout_of(&output);
+    assert!(
+        stdout.contains("FAIL boom at "),
+        "the failure must carry a location:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("assert_location.ya:9"),
+        "the location must be the call site (line 9):\n{stdout}"
+    );
+}
+
+#[test]
 fn a_map_of_tasks_drops_overwritten_frames() {
     let output = build_and_run("map_task");
     assert_eq!(stdout_of(&output), "82\n");

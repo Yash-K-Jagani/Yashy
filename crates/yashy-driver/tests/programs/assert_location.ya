@@ -1,0 +1,11 @@
+// A `caller_file()`/`caller_line()` default pair names the call site:
+// the failure line below must carry this file and line 9.
+
+fn report(string label, string file = caller_file(), int line = caller_line()) {
+    print("FAIL ${label} at ${file}:${line}");
+}
+
+fn main() {
+    report("boom");
+    exit(1);
+}

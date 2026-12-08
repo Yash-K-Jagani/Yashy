@@ -4,19 +4,38 @@
 // their check fails; `fail` always does. This is the library form of what
 // the harness already does, so a test program can use the same wording
 // inside a helper function instead of inlining assertions everywhere.
+//
+// Every assertion carries the caller's file and line: the parameters
+// default to `caller_file()`/`caller_line()`, which the checker resolves
+// at each call site, so a failure names where the check was written
+// without the caller spelling a location. A caller may still pass its
+// own `file`/`line` explicitly (a helper asserting on another helper's
+// behalf, say) — the defaults only fill what was not given.
 
-pub fn test_assert_eq(string actual, string expected, string label) {
+pub fn test_assert_eq(
+string actual,
+string expected,
+string label,
+string file = caller_file(),
+int line = caller_line(),
+) {
     if actual != expected {
-        print("FAIL ${label}");
+        print("FAIL ${label} at ${file}:${line}");
         print("  expected: ${expected}");
         print("  actual:   ${actual}");
         exit(1);
     }
 }
 
-pub fn test_assert_contains(string haystack, string needle, string label) {
+pub fn test_assert_contains(
+string haystack,
+string needle,
+string label,
+string file = caller_file(),
+int line = caller_line(),
+) {
     if !haystack.contains(needle) {
-        print("FAIL ${label}");
+        print("FAIL ${label} at ${file}:${line}");
         print("  expected to contain: ${needle}");
         print("  actual: ${haystack}");
         exit(1);
@@ -38,9 +57,9 @@ pub fn test_fail(string label, string detail) {
 // `impl Display for int` is neither writable nor needed).
 
 /// Expect two integers to match.
-pub fn expect_eq_int(int actual, int expected, string label) {
+pub fn expect_eq_int(int actual, int expected, string label, string file = caller_file(), int line = caller_line()) {
     if actual != expected {
-        print("FAIL ${label}");
+        print("FAIL ${label} at ${file}:${line}");
         print("  expected: ${expected}");
         print("  actual:   ${actual}");
         exit(1);
@@ -48,9 +67,9 @@ pub fn expect_eq_int(int actual, int expected, string label) {
 }
 
 /// Expect two booleans to match.
-pub fn expect_eq_bool(bool actual, bool expected, string label) {
+pub fn expect_eq_bool(bool actual, bool expected, string label, string file = caller_file(), int line = caller_line()) {
     if actual != expected {
-        print("FAIL ${label}");
+        print("FAIL ${label} at ${file}:${line}");
         print("  expected: ${expected}");
         print("  actual:   ${actual}");
         exit(1);
@@ -58,10 +77,10 @@ pub fn expect_eq_bool(bool actual, bool expected, string label) {
 }
 
 /// Expect two floats to match within a tolerance.
-pub fn expect_approx(float actual, float expected, float tolerance, string label) {
+pub fn expect_approx(float actual, float expected, float tolerance, string label, string file = caller_file(), int line = caller_line()) {
     const delta = actual - expected;
     if delta < (0.0 - tolerance) || delta > tolerance {
-        print("FAIL ${label}");
+        print("FAIL ${label} at ${file}:${line}");
         print("  expected: ${expected} +/- ${tolerance}");
         print("  actual:   ${actual}");
         exit(1);
@@ -69,18 +88,20 @@ pub fn expect_approx(float actual, float expected, float tolerance, string label
 }
 
 /// Expect an integer `Option` to hold a value; return it.
-pub fn expect_some_int(Option[int] actual, string label) -> int {
+pub fn expect_some_int(Option[int] actual, string label, string file = caller_file(), int line = caller_line()) -> int {
     if let Some(value) = actual {
         return value;
     }
-    test_fail(label, "expected Some(int), found None");
+    print("FAIL ${label} at ${file}:${line}");
+    print("  expected: Some(int), found None");
+    exit(1);
     return 0;
 }
 
 /// Expect an integer `Option` to be empty.
-pub fn expect_none_int(Option[int] actual, string label) {
+pub fn expect_none_int(Option[int] actual, string label, string file = caller_file(), int line = caller_line()) {
     if let Some(value) = actual {
-        print("FAIL ${label}");
+        print("FAIL ${label} at ${file}:${line}");
         print("  expected: None");
         print("  actual:   Some(${value})");
         exit(1);
@@ -88,12 +109,12 @@ pub fn expect_none_int(Option[int] actual, string label) {
 }
 
 /// Expect a `Result[int, string]` to be an error; return the message.
-pub fn expect_err(Result[int, string] actual, string label) -> string {
+pub fn expect_err(Result[int, string] actual, string label, string file = caller_file(), int line = caller_line()) -> string {
     if let Err(message) = actual {
         return message;
     }
     if let Ok(value) = actual {
-        print("FAIL ${label}");
+        print("FAIL ${label} at ${file}:${line}");
         print("  expected: Err(_)");
         print("  actual:   Ok(${value})");
         exit(1);
@@ -102,9 +123,9 @@ pub fn expect_err(Result[int, string] actual, string label) -> string {
 }
 
 /// Expect two strings to match, rendering both sides on failure.
-pub fn expect_eq_string(string actual, string expected, string label) {
+pub fn expect_eq_string(string actual, string expected, string label, string file = caller_file(), int line = caller_line()) {
     if actual != expected {
-        print("FAIL ${label}");
+        print("FAIL ${label} at ${file}:${line}");
         print("  expected: ${expected}");
         print("  actual:   ${actual}");
         exit(1);
@@ -112,11 +133,11 @@ pub fn expect_eq_string(string actual, string expected, string label) {
 }
 
 /// Expect a string option to be `Some`, returning its value.
-pub fn expect_some_string(Option[string] actual, string label) -> string {
+pub fn expect_some_string(Option[string] actual, string label, string file = caller_file(), int line = caller_line()) -> string {
     if let Some(value) = actual {
         return value;
     }
-    print("FAIL ${label}");
+    print("FAIL ${label} at ${file}:${line}");
     print("  expected: Some(string)");
     print("  actual:   None");
     exit(1);
@@ -124,9 +145,9 @@ pub fn expect_some_string(Option[string] actual, string label) -> string {
 }
 
 /// Expect a string option to be `None`.
-pub fn expect_none_string(Option[string] actual, string label) {
+pub fn expect_none_string(Option[string] actual, string label, string file = caller_file(), int line = caller_line()) {
     if let Some(value) = actual {
-        print("FAIL ${label}");
+        print("FAIL ${label} at ${file}:${line}");
         print("  expected: None");
         print("  actual:   Some(${value})");
         exit(1);
@@ -142,9 +163,9 @@ pub trait Display {
 }
 
 /// Expect two `Display` values to match, rendering both sides on failure.
-pub fn expect_eq[T: Display](T actual, T expected, string label) {
+pub fn expect_eq[T: Display](T actual, T expected, string label, string file = caller_file(), int line = caller_line()) {
     if actual != expected {
-        print("FAIL ${label}");
+        print("FAIL ${label} at ${file}:${line}");
         print("  expected: ${expected.display()}");
         print("  actual:   ${actual.display()}");
         exit(1);
@@ -155,16 +176,18 @@ pub fn expect_eq[T: Display](T actual, T expected, string label) {
 /// instead of ending the process. The thunk returns a value because
 /// `guard` needs a value-returning call; a body that only faults never
 /// produces one.
-pub fn expect_panics[T](fn () -> T body, string label) {
+pub fn expect_panics[T](fn () -> T body, string label, string file = caller_file(), int line = caller_line()) {
     if let Some(_) = guard(body) {
-        test_fail(label, "expected a panic, but the call returned");
+        print("FAIL ${label} at ${file}:${line}");
+        print("  expected a panic, but the call returned");
+        exit(1);
     }
 }
 
 /// Expect one string to contain another, naming both sides on failure.
-pub fn expect_contains_text(string haystack, string needle, string label) {
+pub fn expect_contains_text(string haystack, string needle, string label, string file = caller_file(), int line = caller_line()) {
     if !haystack.contains(needle) {
-        print("FAIL ${label}");
+        print("FAIL ${label} at ${file}:${line}");
         print("  expected to contain: ${needle}");
         print("  actual: ${haystack}");
         exit(1);

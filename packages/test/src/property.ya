@@ -15,23 +15,33 @@ fn next(int state) -> int {
 }
 
 /// A minimal counter-example and the data to replay the run that found it.
+///
+/// `file`/`line` name where the property was checked (the `find` call
+/// site, via the `caller_file()`/`caller_line()` defaults); a failure a
+/// program builds by hand leaves them empty and `describe` omits them.
 pub struct Failure {
     pub seed: int,
     pub index: int,
     pub original: int,
     pub value: int,
+    pub file: string = "",
+    pub line: int = 0,
 }
 
 /// Render a failure as a deterministic reproduction line.
 pub fn describe(Failure failure) -> string {
-    return "seed=" + str_from_i64(failure.seed)
+    let rendered = "seed=" + str_from_i64(failure.seed)
     + " draw=" + str_from_i64(failure.index)
     + " input=" + str_from_i64(failure.value)
     + " (first=" + str_from_i64(failure.original) + ")";
+    if failure.line > 0 {
+        return rendered + " at " + failure.file + ":" + str_from_i64(failure.line);
+    }
+    return rendered;
 }
 
 /// Find the smallest failing draw, or `None` when every input passed.
-pub fn find(fn (int) -> bool check, int seed, int iterations) -> Option[Failure] {
+pub fn find(fn (int) -> bool check, int seed, int iterations, string file = caller_file(), int line = caller_line()) -> Option[Failure] {
     assert(iterations > 0);
     let state = seed;
     let index = 0;
@@ -48,6 +58,8 @@ pub fn find(fn (int) -> bool check, int seed, int iterations) -> Option[Failure]
                 index: index,
                 original: value,
                 value: smallest,
+                file: file,
+                line: line,
             }
             );
         }
@@ -60,8 +72,8 @@ pub fn find(fn (int) -> bool check, int seed, int iterations) -> Option[Failure]
 ///
 /// Returns the smallest failing input, or `-1` when every input passed. Use
 /// `find` when the reproduction seed is needed.
-pub fn run_property(fn (int) -> bool check, int seed, int iterations) -> int {
-    const found = find(check, seed, iterations);
+pub fn run_property(fn (int) -> bool check, int seed, int iterations, string file = caller_file(), int line = caller_line()) -> int {
+    const found = find(check, seed, iterations, file, line);
     return switch found {
         case Some(failure) {
             failure.value

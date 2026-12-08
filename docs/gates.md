@@ -975,8 +975,8 @@ claimed green here.
   when the fault reproduces. `fuzz_cli.rs` pins the crash, hang-timeout,
   clean and replay-refusal paths. The nightly long campaign remains owed.
 
-- **Generic `expect_eq[T]`, automatic file/line, `expect_panics`** — **partly
-  closed 2026-12-08.** The catchable-fault primitive (`guard`) plus a
+- **Generic `expect_eq[T]`, automatic file/line, `expect_panics`** — **closed
+  2026-12-08.** The catchable-fault primitive (`guard`) plus a
   `Display` trait bound landed in `packages/test/src/test.ya`:
   `expect_eq[T: Display]` renders both sides through the impl, and
   `expect_panics[T]` catches a faulting thunk at the guard boundary.
@@ -985,15 +985,20 @@ claimed green here.
   `Display` bound whose signature is the rendering one, and `.display()`
   (direct or qualified) resolves to the builtin renderings — pinned in
   `trait_bounds.rs` and `packages/test/tests/values.ya`. Automatic
-  file/line still needs runtime support (the shrinking row below says
-  the same). The instantiation mangling changed with it (`identity__i64`):
+  file/line landed alongside: `caller_file()`/`caller_line()`/
+  `caller_column()` are checker-baked call-site constants, and every
+  assertion helper carries them as parameter defaults, so a failure
+  names where the check was written with no caller spelling — pinned by
+  `assert_location.ya`. The instantiation mangling changed with it (`identity__i64`):
   the old single-underscore scheme collided with hand-written names
   (`expect_eq[bool]` vs `expect_eq_bool`).
-- **Domain-specific shrinking and failure file/line** — **partly closed
-  2026-11-26.** `property.ya` now shrinks strings by halves and single-byte
+- **Domain-specific shrinking and failure file/line** — **closed
+  2026-12-08.** `property.ya` shrinks strings by halves and single-byte
   deletions, with `find_text` generating seeded string inputs; the
-  `p9-properties` harness proves the minimum is one byte with zero leaks. The
-  failure's source file/line still needs runtime support.
+  `p9-properties` harness proves the minimum is one byte with zero leaks.
+  The failure's source file/line landed with the caller-location
+  builtins: `find`/`run_property` take `caller_file()`/`caller_line()`
+  defaults and `Failure` carries them into `describe`'s line.
 - **Generic mocks bounded by `Recorder`** — **closed 2026-11-27.**
   `packages/test/src/mock.ya` now has `record_pair[T: Recorder]`, and
   `crates/yashy-sema/tests/trait_bounds.rs` pins that a bounded parameter may

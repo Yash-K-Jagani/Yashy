@@ -1206,7 +1206,7 @@ impl<'src> Checker<'src> {
         // and without indexing or pointer casts a `*mut u8` could not be used at
         // all; `*mut i64` is directly usable and matches the plan's own
         // `buffer.ya`. Recorded as a divergence from the master plan's L3.
-        let builtins: [(&str, Vec<Type>, Type); 61] = [
+        let builtins: [(&str, Vec<Type>, Type); 64] = [
             ("alloc", vec![prim(TypeKind::I64)], ptr(prim(TypeKind::I64))),
             // An explicit frame allocation: same usable type as `alloc`, but the
             // backend emits an `alloca` instead of a runtime call. The verifier
@@ -1361,6 +1361,15 @@ impl<'src> Checker<'src> {
             // they are added to the lowered call here rather than written down
             // by the user -- see `Checker::panic_call`.
             ("panic", vec![prim(TypeKind::Str)], prim(TypeKind::Never)),
+            // The call site's own position, as constants the checker bakes
+            // in (see `check_caller_location`). The declared signatures
+            // exist so arity and the result types are the ordinary ones;
+            // the calls never reach the backend as calls. Their intended
+            // use is as parameter defaults (`string file = caller_file()`),
+            // where they take the *call's* span, not the declaration's.
+            ("caller_file", vec![], prim(TypeKind::Str)),
+            ("caller_line", vec![], prim(TypeKind::I64)),
+            ("caller_column", vec![], prim(TypeKind::I64)),
             // The three ways out of the checked default (spec 6.1). Integer
             // arithmetic stops the program on overflow, which is the right
             // default and the wrong answer for code that has a reason to want
@@ -5502,7 +5511,12 @@ impl<'src> Checker<'src> {
         let Some(generic) = self.generics.get(name).cloned() else {
             return None;
         };
-        if generic.params.len() != args.len() {
+        // Omitted trailing arguments take their defaults, as at a concrete
+        // call (`resolve_named_args` fills the slots there); a parameter
+        // with no default to fill from is the arity error. A
+        // `caller_file()`/`caller_line()` default takes this call's span,
+        // for the same reason as at a concrete call.
+        if args.len() > generic.params.len() {
             self.error_code(
                 span,
                 codes::WRONG_ARGUMENT_COUNT,
@@ -5514,6 +5528,46 @@ impl<'src> Checker<'src> {
             );
             return None;
         }
+        let mut filled: Vec<Expr> = args.to_vec();
+        while filled.len() < generic.params.len() {
+            let index = filled.len();
+            match &generic.params[index].default {
+                Some(default) => {
+                    let mut expr = (**default).clone();
+                    if let Expr::Call {
+                        callee,
+                        args: default_args,
+                        span: expr_span,
+                        ..
+                    } = &mut expr
+                    {
+                        if default_args.is_empty()
+                            && callee.len() == 1
+                            && matches!(
+                                callee[0].as_str(),
+                                "caller_file" | "caller_line" | "caller_column"
+                            )
+                        {
+                            *expr_span = span;
+                        }
+                    }
+                    filled.push(expr);
+                }
+                None => {
+                    self.error_code(
+                        span,
+                        codes::WRONG_ARGUMENT_COUNT,
+                        format!(
+                            "expected {} arguments, found {}",
+                            generic.params.len(),
+                            args.len()
+                        ),
+                    );
+                    return None;
+                }
+            }
+        }
+        let args: &[Expr] = &filled;
         if !explicit_type_args.is_empty() && explicit_type_args.len() != generic.type_params.len() {
             self.error_code(
                 span,
@@ -11144,6 +11198,32 @@ impl<'src> Checker<'src> {
         span: Span,
         what: &str,
     ) -> Option<HirExpr> {
+        // `caller_file()`/`caller_line()`/`caller_column()` are the one
+        // non-literal a parameter default may name: each call site fills
+        // the slot with its own position's literal (the span override in
+        // `resolve_named_args`), so the declaration check here only pins
+        // the result type. Field defaults keep the literal-only rule — a
+        // field default has no call site to take a position from.
+        if what == "a parameter default" {
+            if let Expr::Call { callee, args, .. } = default {
+                if args.is_empty() && callee.len() == 1 {
+                    let (kind, index) = match callee[0].as_str() {
+                        "caller_file" => (TypeKind::Str, 0),
+                        "caller_line" => (TypeKind::I64, 1),
+                        "caller_column" => (TypeKind::I64, 2),
+                        _ => (TypeKind::Unit, usize::MAX),
+                    };
+                    if index != usize::MAX {
+                        let found = Type { kind, span };
+                        if !fits(ty, &found) {
+                            self.mismatch(span, ty, &found);
+                            return None;
+                        }
+                        return Some(self.position_args(span).remove(index));
+                    }
+                }
+            }
+        }
         let mut work = const_eval::Work::default();
         match const_eval::evaluate(
             default,
@@ -11256,7 +11336,30 @@ impl<'src> Checker<'src> {
             match slot {
                 Some(value) => out.push(value),
                 None => match param_defaults.get(index).and_then(|d| d.as_ref()) {
-                    Some(default) => out.push((**default).clone()),
+                    Some(default) => {
+                        let mut expr = (**default).clone();
+                        // A `caller_file()`/`caller_line()` default takes
+                        // the call's span, not the declaration's: the
+                        // position it reports is where the caller is.
+                        if let Expr::Call {
+                            callee,
+                            args,
+                            span: expr_span,
+                            ..
+                        } = &mut expr
+                        {
+                            if args.is_empty()
+                                && callee.len() == 1
+                                && matches!(
+                                    callee[0].as_str(),
+                                    "caller_file" | "caller_line" | "caller_column"
+                                )
+                            {
+                                *expr_span = span;
+                            }
+                        }
+                        out.push(expr);
+                    }
                     None if variadic => {
                         self.error_code(
                             span,
@@ -14202,6 +14305,14 @@ impl<'src> Checker<'src> {
                             if callee.len() == 1 && name == "hash_value" {
                                 return self.check_hash_value(&arg_vals, *span);
                             }
+                            // `caller_file`/`caller_line`/`caller_column`
+                            // resolve to this call's position, baked in here
+                            // the way `panic`'s position is.
+                            if callee.len() == 1
+                                && matches!(name.as_str(), "caller_file" | "caller_line" | "caller_column")
+                            {
+                                return self.check_caller_location(&name, *span);
+                            }
                             let mut arg_exprs = Vec::with_capacity(arg_vals.len());
                             let mut arg_types = Vec::with_capacity(arg_vals.len());
                             for (arg, param) in arg_vals.iter().zip(params.iter()) {
@@ -16553,6 +16664,19 @@ impl<'src> Checker<'src> {
             span,
             ty: unit(span),
         }
+    }
+
+    /// Resolve `caller_file()`/`caller_line()`/`caller_column()` to the
+    /// literal position of the call, the same facts `panic` reports. The
+    /// arity check against the declared empty parameters has already run,
+    /// so a call with arguments was refused before this point.
+    fn check_caller_location(&mut self, name: &str, span: Span) -> Option<HirExpr> {
+        let index = match name {
+            "caller_file" => 0,
+            "caller_line" => 1,
+            _ => 2,
+        };
+        Some(self.position_args(span).remove(index))
     }
 
     /// Check `hash_value(value) -> int`.

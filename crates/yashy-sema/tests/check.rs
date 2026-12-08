@@ -614,6 +614,36 @@ fn builtin_calls_resolve() {
     result.expect("print(1) should type-check");
 }
 
+#[test]
+fn caller_location_builtins_bake_the_call_position() {
+    // Each builtin resolves to the literal position of its own call:
+    // the checker holds the source map, so no runtime call is emitted.
+    let src = "fn main() {\n    const line = caller_line();\n    const col = caller_column();\n    const name = caller_file();\n}";
+    let (result, _sm, _file) = check_source(src);
+    let hir = result.expect("caller location builtins should type-check");
+    let main_fn = hir
+        .items
+        .iter()
+        .find_map(|item| match item {
+            HirItem::Fn(f) if f.name == "main" => Some(f),
+            _ => None,
+        })
+        .expect("main should exist");
+    let literal = |index: usize| match &main_fn.body.stmts[index] {
+        HirStmt::Const { init, .. } => match init {
+            HirExpr::Literal(literal, _, _) => literal.clone(),
+            other => panic!("expected a baked literal, got {:?}", other),
+        },
+        other => panic!("expected a const binding, got {:?}", other),
+    };
+    assert_eq!(literal(0), Literal::I64(2));
+    assert_eq!(literal(1), Literal::I64(17));
+    match literal(2) {
+        Literal::Str(text) => assert_eq!(text.value, "test.ya"),
+        other => panic!("expected the baked file name, got {:?}", other),
+    }
+}
+
 /// The three conversions a program uses to put a value inside a string.
 fn assert_conversion(param: &str, builtin: &str, arg: &str, expected: TypeKind) {
     let src = format!("fn f({param} x) {{ const s = {builtin}(x); }}");
