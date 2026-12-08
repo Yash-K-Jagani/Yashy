@@ -486,6 +486,8 @@ pub fn parse_events(text: &str) -> (Vec<Event>, u64) {
             5 => "io",
             6 => "clock",
             7 => "alloc_uninit",
+            8 => "task_yield",
+            9 => "task_create",
             _ => continue,
         };
         let stack = fields

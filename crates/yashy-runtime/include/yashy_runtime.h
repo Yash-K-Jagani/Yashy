@@ -48,6 +48,15 @@ typedef struct yashy_str yashy_str;
 /* The explicit unsafe allocation: same bookkeeping as 1, but the caller
  * promised to write before reading, so reports must label the site. */
 #define YASHY_TRACE_ALLOC_UNINIT 7
+/* The deterministic scheduler's per-task schedule (sched.c): a task was
+ * created, resumed to run, yielded by blocking, or finished. `ptr` carries
+ * the task handle (0 for main), so a trace names the interleaving itself
+ * instead of leaving it to be inferred from program output. Kinds 3 and 4
+ * are shared with the executor, which emits them once per task; the
+ * scheduler emits 3 on every resume and 8 whenever the running task
+ * blocks, which is the schedule a deterministic replay compares. */
+#define YASHY_TRACE_TASK_YIELD 8
+#define YASHY_TRACE_TASK_CREATE 9
 
 #ifndef YASHY_TRACE_CALLER
 #if defined(__clang__) || defined(__GNUC__)

@@ -1026,10 +1026,14 @@ claimed green here.
   workers; `crates/yashy-driver/tests/deterministic.rs` additionally builds
   `tests/programs/deterministic/workers.ya` and requires identical stdout at 1
   and 4 workers, and `detached.ya` proves an unjoined task is drained exactly
-  once at exit. Remaining exception: the runtime event trace records clock/io/
-  rng events but not per-task create/run/yield events, so the 1-vs-4 comparison
-  is over program output (the observable contract) rather than raw task ids;
-  task-level trace events remain owed.
+  once at exit. **Task trace events (2026-12-08):** the deterministic
+  scheduler records create(9)/run(3)/yield(8)/end(4) per task handle (the
+  `ptr` field) whenever tracing is on, so the schedule itself is in the
+  trace beside the clock/io/rng events; `yashyc trace --events` names kinds
+  8 and 9. `deterministic_trace_records_the_task_schedule` pins
+  create→run→end for a detached worker and an identical recorded schedule
+  across runs. The 1-vs-4 comparison stays over program output by design
+  (the observable contract); the trace now also carries the task ids.
 
 - **TSan differential and remaining race kinds** — owner: compiler/verify.
   The corpus harness proves E1701, E1702 and a clean program; TSan is not

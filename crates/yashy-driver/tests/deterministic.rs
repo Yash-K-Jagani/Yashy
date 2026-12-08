@@ -195,3 +195,78 @@ fn a_detached_task_runs_before_exit() {
         "main prints first and the unjoined worker runs exactly once at exit"
     );
 }
+
+#[test]
+fn deterministic_trace_records_the_task_schedule() {
+    // The trace names the schedule itself -- create/run/yield/end per task
+    // handle -- so determinism is comparable over task ids, not only over
+    // program output.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = work_dir("trace-tasks");
+    let binary = dir.join(format!("detached{}", std::env::consts::EXE_SUFFIX));
+    let build = Command::new(common::yashyc())
+        .arg("build")
+        .arg(root.join("crates/yashy-driver/tests/programs/deterministic/detached.ya"))
+        .arg("-o")
+        .arg(&binary)
+        .env("YASHY_PATH", root.join("crates/yashy-stdlib/yashy"))
+        .current_dir(&root)
+        .output()
+        .expect("the compiler must run");
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+
+    let mut sequences: Vec<Vec<(u8, String)>> = Vec::new();
+    for index in 1..=2 {
+        let trace = dir.join(format!("tasks{index}.txt"));
+        let run = Command::new(&binary)
+            .env("YASHY_DETERMINISTIC", "1")
+            .env("YASHY_DETERMINISTIC_SEED", "1700000000000")
+            .env("YASHY_TRACE_FILE", &trace)
+            .output()
+            .expect("the program must run");
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            "main\n1\n",
+            "the traced run must keep the detached program's output"
+        );
+        let text = fs::read_to_string(&trace).expect("the trace must exist");
+        let schedule: Vec<(u8, String)> = text
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                if fields.len() < 5 {
+                    return None;
+                }
+                let kind: u8 = fields[1].parse().ok()?;
+                if ![3, 4, 8, 9].contains(&kind) {
+                    return None;
+                }
+                Some((kind, fields[4].to_string()))
+            })
+            .collect();
+        sequences.push(schedule);
+    }
+    assert_eq!(sequences[0], sequences[1], "the recorded schedule diverged");
+    let schedule = &sequences[0];
+
+    // Main (0) is created and started at scheduler init; the detached
+    // worker (1) is created at spawn, runs once when the run loop drains
+    // it at exit, and ends.
+    for event in [(9, "0"), (3, "0"), (9, "1"), (3, "1"), (4, "1")] {
+        assert!(
+            schedule.contains(&(event.0, event.1.to_string())),
+            "missing event {event:?} in {schedule:?}"
+        );
+    }
+    let pos = |kind: u8, handle: &str| {
+        schedule
+            .iter()
+            .position(|&(k, ref h)| k == kind && h == handle)
+            .expect("the event must be present")
+    };
+    assert!(
+        pos(9, "1") < pos(3, "1") && pos(3, "1") < pos(4, "1"),
+        "create must precede run must precede end in {schedule:?}"
+    );
+}

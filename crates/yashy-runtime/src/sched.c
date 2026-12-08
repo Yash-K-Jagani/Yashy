@@ -135,11 +135,20 @@ static sched_task *sched_find(int handle) {
 
 static void sched_yield_to_scheduler(void);
 
+/* Record one deterministic-scheduler task event when tracing is on. The
+ * hook is a no-op without YASHY_TRACE_FILE, so the untraced path pays one
+ * branch per resume. `ptr` carries the task handle, which is what makes
+ * the recorded schedule comparable across runs. */
+static void sched_trace(int kind, int handle) {
+    yashy_trace_record(kind, 0, YASHY_TRACE_CALLER(), (unsigned long long)handle);
+}
+
 #if defined(_WIN32)
 static void WINAPI sched_task_trampoline(void *raw) {
     sched_task *t = (sched_task *)raw;
     t->body(t->arg);
     t->state = SCHED_DONE;
+    sched_trace(YASHY_TRACE_TASK_END, t->handle);
     sched_yield_to_scheduler();
     /* Not reached: the scheduler never resumes a DONE task. */
     SwitchToFiber(g_sched.sched_fiber);
@@ -149,6 +158,7 @@ static void sched_task_trampoline(void) {
     sched_task *t = g_sched.current;
     t->body(t->arg);
     t->state = SCHED_DONE;
+    sched_trace(YASHY_TRACE_TASK_END, t->handle);
     sched_yield_to_scheduler();
     /* Not reached. */
 }
@@ -158,6 +168,7 @@ static void sched_task_trampoline(void) {
 static void sched_resume(sched_task *t) {
     g_sched.current = t;
     t->state = SCHED_RUNNING;
+    sched_trace(YASHY_TRACE_TASK_START, t->handle);
 #if defined(_WIN32)
     SwitchToFiber(t->fiber);
 #else
@@ -170,6 +181,7 @@ static void sched_yield_to_scheduler(void) {
     sched_task *self = g_sched.current;
     g_sched.current = NULL;
     if (self->state == SCHED_RUNNING) {
+        sched_trace(YASHY_TRACE_TASK_YIELD, self->handle);
         self->state = SCHED_BLOCKED;
     }
 #if defined(_WIN32)
@@ -183,11 +195,13 @@ static void sched_yield_to_scheduler(void) {
  * loop itself; a spawned task yields to it. */
 static void sched_suspend(void) {
     if (g_sched.current == g_sched.main_task) {
+        sched_trace(YASHY_TRACE_TASK_YIELD, 0);
 #if defined(_WIN32)
         SwitchToFiber(g_sched.sched_fiber);
 #else
         sched_run_until_ready();
 #endif
+        sched_trace(YASHY_TRACE_TASK_START, 0);
     } else {
         sched_yield_to_scheduler();
     }
@@ -343,6 +357,7 @@ int yashy_sched_spawn(yashy_thread_entry entry, const void *arg, long long arg_s
     makecontext(&t->ctx, sched_task_trampoline, 0);
 #endif
     ready_push(t);
+    sched_trace(YASHY_TRACE_TASK_CREATE, t->handle);
     return (int)handle;
 }
 
@@ -713,4 +728,6 @@ void yashy_sched_init(long long base_ms) {
         return;
     }
 #endif
+    sched_trace(YASHY_TRACE_TASK_CREATE, 0);
+    sched_trace(YASHY_TRACE_TASK_START, 0);
 }
