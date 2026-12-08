@@ -5115,7 +5115,9 @@ impl<'src> Checker<'src> {
                         format!("a channel cannot carry `{element}`: its slots would have no size"),
                     ));
                 }
-                if linearity_of(&element.kind) == Linearity::Linear {
+                if linearity_of(&element.kind) == Linearity::Linear
+                    && !matches!(element.kind, TypeKind::Slice(_))
+                {
                     return Err(TypeError::new(
                         element.span,
                         format!(
@@ -5124,6 +5126,9 @@ impl<'src> Checker<'src> {
                         ),
                     ));
                 }
+                // A slice element is the one owned exception: `send` moves
+                // the sender's binding (see `check_chan_builtin`), so the
+                // receiver is the single owner of the backing array.
                 if matches!(element.kind, TypeKind::Str) {
                     return Err(TypeError::new(
                         element.span,
@@ -12891,6 +12896,18 @@ impl<'src> Checker<'src> {
                 format!("expected `{element}`, found `{value_ty}`"),
             );
             return None;
+        }
+        // Sending a slice moves it: the receiver becomes the single owner
+        // of the backing array, so the sender's binding is spent here.
+        if matches!(element.kind, TypeKind::Slice(_)) {
+            if let Expr::Ident(path, ident_span) = &args[1] {
+                if path.len() == 1 {
+                    let binding = path.last().cloned().unwrap_or_default();
+                    if let Err(error) = self.move_out(&binding, *ident_span) {
+                        self.report(error);
+                    }
+                }
+            }
         }
         Some(HirExpr::Call {
             callee: vec![name.to_string()],

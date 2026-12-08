@@ -1079,6 +1079,17 @@ claimed green here.
   threads.rs`). Without aggregate ownership the per-element channel hop is the
   only shape the checker accepts, so the pool stays an exception until that
   lands.
+  *Update 2026-12-08:* the aggregate admissions above (channel slices,
+  send-moves for slice elements) unblocked the range pool, which landed
+  the same day: `par_iter.ya` now hands each worker one contiguous chunk
+  over per-worker channels (one hop per worker, results concatenated in
+  worker order, no sort). Scaling on this host (`-O2`, 2,000,000 elements,
+  trivial transform): roughly flat 40-55 ms at 1/2/4/8 workers — the
+  serial chunk/collect fraction dominates a trivial transform — against
+  ≈736 ms at 1 worker for the per-element design; with a heavier
+  transform (50-iteration inner loop) the same host measures ≈125 ms at
+  1 worker, ≈75 ms at 2, ≈50 ms at 4, ≈53 ms at 8. Flat-or-better at
+  2/4/8: **closed 2026-12-08**.
 
 - **Non-blocking channel receive and timeout case** — **closed 2026-11-26.**
   The channel exposes `yashy_chan_try_recv` (runtime, codegen and

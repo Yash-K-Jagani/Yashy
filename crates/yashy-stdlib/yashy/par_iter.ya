@@ -1,103 +1,132 @@
-// Ordered parallel iteration over integer slices.
+// Ordered parallel iteration over integer slices, with a range pool.
 //
-// Slices cannot cross a thread boundary, so workers receive packed
-// `(index,value)` pairs over a channel instead of the slice itself. Results
-// carry their index and are sorted before the values are collected, which
-// restores input order regardless of worker completion order. The pool size is
-// passed in; there is no hidden global pool.
+// Slices cannot cross a thread boundary, so the input is copied into one
+// owned chunk per worker and each chunk crosses its worker's job channel
+// exactly once; results come back the same way, one slice per worker.
+// There is no per-element channel traffic and no result sort: worker w
+// owns a contiguous range, receives its chunk, maps it, and sends the
+// mapped chunk on its own result channel, so concatenating the results
+// in worker order restores input order. The pool size is passed in;
+// there is no hidden global pool.
 
-fn map_worker(Channel[int] jobs, Channel[int] out, fn (int) -> int transform, int items) {
-    let taken = 0;
-    while taken < items {
-        if let Some(packed) = jobs.recv() {
-            const index = packed / 1000000;
-            const value = packed % 1000000;
-            out.send(index * 1000000 + transform(value));
+fn range_map_worker(Channel[[]int] jobs, Channel[[]int] out, fn (int) -> int transform) {
+    if let Some(chunk) = jobs.recv() {
+        const mapped = []int {};
+        mapped.reserve(chunk.len());
+        for value in chunk {
+            mapped.push(transform(value));
         }
-        taken = taken + 1;
+        chunk.free();
+        out.send(mapped);
+    }
+}
+
+fn range_filter_worker(Channel[[]int] jobs, Channel[[]int] out, fn (int) -> bool keep) {
+    if let Some(chunk) = jobs.recv() {
+        const kept = []int {};
+        for value in chunk {
+            if keep(value) {
+                kept.push(value);
+            }
+        }
+        chunk.free();
+        out.send(kept);
+    }
+}
+
+fn range_fold_worker(
+    Channel[[]int] jobs,
+    Channel[int] out,
+    fn (int, int) -> int combine,
+    int initial,
+) {
+    if let Some(chunk) = jobs.recv() {
+        let total = initial;
+        for value in chunk {
+            total = combine(total, value);
+        }
+        chunk.free();
+        out.send(total);
     }
 }
 
 /// Apply `transform` to each element and return results in input order.
 pub fn map([]int values, int workers, fn (int) -> int transform) -> []int {
     const count = values.len();
-    const Channel[int] jobs = chan_new(count + 1);
-    const Channel[int] out = chan_new(count + 1);
-    let index = 0;
-    while index < count {
-        const slot = values[index];
-        const value = switch slot {
-            case Some(number) {
-                number
-            }
-            case None {
-                0
-            }
-        };
-        jobs.send(index * 1000000 + value);
-        index = index + 1;
+    let worker_count = workers;
+    if worker_count < 1 {
+        worker_count = 1;
+    }
+
+    const job_channels = []Channel[[]int] {};
+    const out_channels = []Channel[[]int] {};
+    const handles = []int {};
+    let spawned = 0;
+    while spawned < worker_count {
+        let Channel[[]int] jobs_ch = chan_new(1);
+        let Channel[[]int] out_ch = chan_new(1);
+        job_channels.push(jobs_ch);
+        out_channels.push(out_ch);
+        handles.push(thread_spawn(range_map_worker, jobs_ch, out_ch, transform));
+        spawned = spawned + 1;
+    }
+
+    let base = count / worker_count;
+    let remainder = count % worker_count;
+    let worker = 0;
+    for jobs_ch in job_channels {
+        let extra = 0;
+        if worker < remainder {
+            extra = 1;
+        }
+        const len = base + extra;
+        let start = worker * base;
+        if worker < remainder {
+            start = start + worker;
+        } else {
+            start = start + remainder;
+        }
+        const chunk = []int {};
+        chunk.reserve(len);
+        const range_start = start;
+        let index = range_start;
+        while index < range_start + len {
+            const slot = values[index];
+            const value = switch slot {
+                case Some(number) { number }
+                case None { 0 }
+            };
+            chunk.push(value);
+            index = index + 1;
+        }
+        jobs_ch.send(chunk);
+        worker = worker + 1;
     }
     values.free();
 
-    // Spawn every worker before joining any: joining inside the loop would
-    // run the workers one at a time and the "parallel" iterator would not
-    // parallelise at all. The handles are kept in a slice and joined in a
-    // second pass, so all workers pull from the shared job channel at once.
-    const handles = []int {};
-    let spawned = 0;
-    while spawned < workers {
-        let int extra = 0;
-        if spawned < count % workers {
-            extra = 1;
+    const result = []int {};
+    result.reserve(count);
+    for out_ch in out_channels {
+        if let Some(chunk) = out_ch.recv() {
+            for value in chunk {
+                result.push(value);
+            }
+            chunk.free();
         }
-        const items = count / workers + extra;
-        const handle = thread_spawn(map_worker, jobs, out, transform, items);
-        handles.push(handle);
-        spawned = spawned + 1;
     }
-    let joined = 0;
-    while joined < workers {
-        const slot = handles[joined];
-        const handle = switch slot {
-            case Some(number) {
-                number
-            }
-            case None {
-                0
-            }
-        };
+
+    for handle in handles {
         thread_join(handle);
-        joined = joined + 1;
     }
     handles.free();
-
-    const packed = []int {};
-    let received = 0;
-    while received < count {
-        if let Some(value) = out.recv() {
-            packed.push(value);
-        }
-        received = received + 1;
+    for ch in job_channels {
+        ch.free();
     }
-    packed.sort();
-    const result = []int {};
-    index = 0;
-    while index < count {
-        const slot = packed[index];
-        const value = switch slot {
-            case Some(number) {
-                number
-            }
-            case None {
-                0
-            }
-        };
-        result.push(value % 1000000);
-        index = index + 1;
+    job_channels.free();
+    for ch in out_channels {
+        ch.free();
     }
-    packed.free();
-    jobs.free();
-    out.free();
+    out_channels.free();
     return result;
 }
 
@@ -122,180 +151,158 @@ pub fn sum([]int values, int workers) -> int {
     return total;
 }
 
-fn filter_worker(
-Channel[int] jobs,
-Channel[int] out,
-fn (int) -> bool keep,
-int items,
-) {
-    let taken = 0;
-    while taken < items {
-        if let Some(packed) = jobs.recv() {
-            const index = packed / 1000000;
-            const value = packed % 1000000;
-            if keep(value) {
-                out.send(index * 1000000 + value);
-            }
-        }
-        taken = taken + 1;
-    }
-    out.send(0 - 1);
-}
-
 /// Keep the elements that satisfy `keep`, preserving input order.
 pub fn filter([]int values, int workers, fn (int) -> bool keep) -> []int {
     const count = values.len();
-    const Channel[int] jobs = chan_new(count + 1);
-    const Channel[int] out = chan_new(count + workers + 1);
-    let index = 0;
-    while index < count {
-        const slot = values[index];
-        const value = switch slot {
-            case Some(number) {
-                number
-            }
-            case None {
-                0
-            }
-        };
-        jobs.send(index * 1000000 + value);
-        index = index + 1;
+    let worker_count = workers;
+    if worker_count < 1 {
+        worker_count = 1;
+    }
+
+    const job_channels = []Channel[[]int] {};
+    const out_channels = []Channel[[]int] {};
+    const handles = []int {};
+    let spawned = 0;
+    while spawned < worker_count {
+        let Channel[[]int] jobs_ch = chan_new(1);
+        let Channel[[]int] out_ch = chan_new(1);
+        job_channels.push(jobs_ch);
+        out_channels.push(out_ch);
+        handles.push(thread_spawn(range_filter_worker, jobs_ch, out_ch, keep));
+        spawned = spawned + 1;
+    }
+
+    let base = count / worker_count;
+    let remainder = count % worker_count;
+    let worker = 0;
+    for jobs_ch in job_channels {
+        let extra = 0;
+        if worker < remainder {
+            extra = 1;
+        }
+        const len = base + extra;
+        let start = worker * base;
+        if worker < remainder {
+            start = start + worker;
+        } else {
+            start = start + remainder;
+        }
+        const chunk = []int {};
+        chunk.reserve(len);
+        const range_start = start;
+        let index = range_start;
+        while index < range_start + len {
+            const slot = values[index];
+            const value = switch slot {
+                case Some(number) { number }
+                case None { 0 }
+            };
+            chunk.push(value);
+            index = index + 1;
+        }
+        jobs_ch.send(chunk);
+        worker = worker + 1;
     }
     values.free();
 
-    const handles = []int {};
-    let spawned = 0;
-    while spawned < workers {
-        let int extra = 0;
-        if spawned < count % workers {
-            extra = 1;
+    const result = []int {};
+    for out_ch in out_channels {
+        if let Some(chunk) = out_ch.recv() {
+            for value in chunk {
+                result.push(value);
+            }
+            chunk.free();
         }
-        const items = count / workers + extra;
-        const handle = thread_spawn(filter_worker, jobs, out, keep, items);
-        handles.push(handle);
-        spawned = spawned + 1;
     }
-    let joined = 0;
-    while joined < workers {
-        const slot = handles[joined];
-        const handle = switch slot {
-            case Some(number) {
-                number
-            }
-            case None {
-                0
-            }
-        };
+
+    for handle in handles {
         thread_join(handle);
-        joined = joined + 1;
     }
     handles.free();
-
-    const packed = []int {};
-    let finished = 0;
-    while finished < workers {
-        if let Some(value) = out.recv() {
-            if value >= 0 {
-                packed.push(value);
-            } else {
-                finished = finished + 1;
-            }
-        } else {
-            finished = finished + 1;
-        }
+    for ch in job_channels {
+        ch.free();
     }
-    packed.sort();
-    const result = []int {};
-    index = 0;
-    while index < packed.len() {
-        const slot = packed[index];
-        const value = switch slot {
-            case Some(number) {
-                number
-            }
-            case None {
-                0
-            }
-        };
-        result.push(value % 1000000);
-        index = index + 1;
+    job_channels.free();
+    for ch in out_channels {
+        ch.free();
     }
-    packed.free();
-    jobs.free();
-    out.free();
+    out_channels.free();
     return result;
-}
-
-fn fold_worker(Channel[int] jobs, Channel[int] out, fn (int, int) -> int combine, int items, int start) {
-    let total = start;
-    let taken = 0;
-    while taken < items {
-        if let Some(value) = jobs.recv() {
-            total = combine(total, value);
-        }
-        taken = taken + 1;
-    }
-    out.send(total);
 }
 
 /// Reduce the elements with `combine`, starting from `initial`.
 pub fn par_fold([]int values, int workers, int initial, fn (int, int) -> int combine) -> int {
     const count = values.len();
-    const Channel[int] jobs = chan_new(count + 1);
-    const Channel[int] out = chan_new(workers + 1);
-    let index = 0;
-    while index < count {
-        const slot = values[index];
-        const value = switch slot {
-            case Some(number) {
-                number
-            }
-            case None {
-                0
-            }
-        };
-        jobs.send(value);
-        index = index + 1;
+    let worker_count = workers;
+    if worker_count < 1 {
+        worker_count = 1;
+    }
+
+    const job_channels = []Channel[[]int] {};
+    const out_channels = []Channel[int] {};
+    const handles = []int {};
+    let spawned = 0;
+    while spawned < worker_count {
+        let Channel[[]int] jobs_ch = chan_new(1);
+        let Channel[int] out_ch = chan_new(1);
+        job_channels.push(jobs_ch);
+        out_channels.push(out_ch);
+        handles.push(thread_spawn(range_fold_worker, jobs_ch, out_ch, combine, initial));
+        spawned = spawned + 1;
+    }
+
+    let base = count / worker_count;
+    let remainder = count % worker_count;
+    let worker = 0;
+    for jobs_ch in job_channels {
+        let extra = 0;
+        if worker < remainder {
+            extra = 1;
+        }
+        const len = base + extra;
+        let start = worker * base;
+        if worker < remainder {
+            start = start + worker;
+        } else {
+            start = start + remainder;
+        }
+        const chunk = []int {};
+        chunk.reserve(len);
+        const range_start = start;
+        let index = range_start;
+        while index < range_start + len {
+            const slot = values[index];
+            const value = switch slot {
+                case Some(number) { number }
+                case None { 0 }
+            };
+            chunk.push(value);
+            index = index + 1;
+        }
+        jobs_ch.send(chunk);
+        worker = worker + 1;
     }
     values.free();
 
-    const handles = []int {};
-    let spawned = 0;
-    while spawned < workers {
-        let int extra = 0;
-        if spawned < count % workers {
-            extra = 1;
+    let total = initial;
+    for out_ch in out_channels {
+        if let Some(part) = out_ch.recv() {
+            total = combine(total, part);
         }
-        const items = count / workers + extra;
-        const handle = thread_spawn(fold_worker, jobs, out, combine, items, initial);
-        handles.push(handle);
-        spawned = spawned + 1;
     }
-    let joined = 0;
-    while joined < workers {
-        const slot = handles[joined];
-        const handle = switch slot {
-            case Some(number) {
-                number
-            }
-            case None {
-                0
-            }
-        };
+
+    for handle in handles {
         thread_join(handle);
-        joined = joined + 1;
     }
     handles.free();
-    let total = 0;
-    let received = 0;
-    while received < workers {
-        if let Some(value) = out.recv() {
-            total = combine(total, value);
-        }
-        received = received + 1;
+    for ch in job_channels {
+        ch.free();
     }
-    jobs.free();
-    out.free();
+    job_channels.free();
+    for ch in out_channels {
+        ch.free();
+    }
+    out_channels.free();
     return total;
 }
 
