@@ -2956,8 +2956,11 @@ fn sanitizer_flags(value: Option<&str>) -> &'static [&'static str] {
 /// reports for this target — the driver answers those queries, so the
 /// direct link cannot drift from the toolchain the objects were built
 /// for. PIE when the PIC startup variants exist, non-PIE otherwise (the
-/// plain `crtbegin.o` relocations refuse a PIE link). Anything outside
-/// Linux ELF executables is refused by name before any tool runs.
+/// plain `crtbegin.o` relocations refuse a PIE link). MinGW COFF links
+/// mirror the line the clang driver itself composes (`-m i386pep`,
+/// `crt2.o`/`crtbegin.o`, the mingw library groups, `crtend.o` last).
+/// Anything outside Linux ELF and MinGW COFF executables is refused by
+/// name before any tool runs.
 #[allow(clippy::too_many_arguments)]
 fn direct_lld_link(
     toolchain: &Toolchain,
@@ -2973,16 +2976,30 @@ fn direct_lld_link(
     epoch: Option<&str>,
     timings: &mut Vec<TimingRow>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let (machine, interpreter) = if target.starts_with("x86_64") && target.contains("linux") {
-        ("elf_x86_64", "/lib64/ld-linux-x86-64.so.2")
+    enum Family {
+        Elf { machine: &'static str, interpreter: &'static str },
+        Coff { machine: &'static str },
+    }
+    let family = if target.starts_with("x86_64") && target.contains("linux") {
+        Family::Elf {
+            machine: "elf_x86_64",
+            interpreter: "/lib64/ld-linux-x86-64.so.2",
+        }
     } else if target.starts_with("aarch64") && target.contains("linux") {
-        ("elf_aarch64", "/lib/ld-linux-aarch64.so.1")
+        Family::Elf {
+            machine: "elf_aarch64",
+            interpreter: "/lib/ld-linux-aarch64.so.1",
+        }
+    } else if target.starts_with("x86_64") && target.contains("windows-gnu") {
+        Family::Coff { machine: "i386pep" }
+    } else if target.starts_with("aarch64") && target.contains("windows-gnu") {
+        Family::Coff { machine: "arm64pep" }
     } else {
         return Err(vec![toolchain_diagnostic(
             entry_name,
             format!(
-                "`--linker=lld` supports Linux ELF executables only; target `{target}` \
-                 must use the default clang link"
+                "`--linker=lld` supports Linux ELF and MinGW COFF executables only; \
+                 target `{target}` must use the default clang link"
             ),
         )]);
     };
@@ -3058,58 +3075,124 @@ fn direct_lld_link(
             libraries.push(flag);
         }
     }
-    // The C library is implicit under the clang driver and explicit here:
-    // `crt1.o`'s entry calls `__libc_start_main` from nowhere else.
-    if !libraries.iter().any(|flag| flag == "-lc") {
-        libraries.push("-lc".to_string());
-    }
-
     // Sysroot and startup files, as the selected clang reports them.
     let sysroot = clang_sysroot(toolchain, target);
-    let pie = clang_print_file(toolchain, target, "crtbeginS.o")
-        .is_some()
-        && clang_print_file(toolchain, target, "crtendS.o").is_some();
-    let begin_name = if pie { "crtbeginS.o" } else { "crtbegin.o" };
-    let end_name = if pie { "crtendS.o" } else { "crtend.o" };
+    let search_dirs = clang_search_dirs(toolchain, target, &sysroot);
     let mut crt = |name: &str| -> Result<PathBuf, Vec<Diagnostic>> {
-        clang_print_file(toolchain, target, name).ok_or_else(|| {
-            vec![toolchain_diagnostic(
-                entry_name,
-                format!(
-                    "the selected clang cannot locate `{name}` for `--linker=lld` \
+        // `-print-file-name` answers with a bare name when the file is
+        // not where clang looks first (the MinGW startup objects on
+        // some clang builds); the reported search directories are the
+        // fallback, exactly where the driver would find them.
+        clang_print_file(toolchain, target, name)
+            .or_else(|| {
+                search_dirs
+                    .iter()
+                    .map(|dir| dir.join(name))
+                    .find(|candidate| candidate.is_file())
+            })
+            .ok_or_else(|| {
+                vec![toolchain_diagnostic(
+                    entry_name,
+                    format!(
+                        "the selected clang cannot locate `{name}` for `--linker=lld` \
                      (queried with `--target={target} -print-file-name={name}`)"
-                ),
-            )]
-        })
+                    ),
+                )]
+            })
     };
-    let crt1 = crt("crt1.o")?;
-    let crti = crt("crti.o")?;
-    let crtbegin = crt(begin_name)?;
-    let crtend = crt(end_name)?;
-    let crtn = crt("crtn.o")?;
 
-    let mut args: Vec<String> = vec!["-m".to_string(), machine.to_string()];
-    if sysroot != "/" {
-        args.push(format!("--sysroot={sysroot}"));
+    let mut args: Vec<String> = Vec::new();
+    match &family {
+        Family::Elf {
+            machine,
+            interpreter,
+        } => {
+            // The C library is implicit under the clang driver and
+            // explicit here: `crt1.o`'s entry calls `__libc_start_main`
+            // from nowhere else.
+            if !libraries.iter().any(|flag| flag == "-lc") {
+                libraries.push("-lc".to_string());
+            }
+            let pie = clang_print_file(toolchain, target, "crtbeginS.o").is_some()
+                && clang_print_file(toolchain, target, "crtendS.o").is_some();
+            let begin_name = if pie { "crtbeginS.o" } else { "crtbegin.o" };
+            let end_name = if pie { "crtendS.o" } else { "crtend.o" };
+            let crt1 = crt("crt1.o")?;
+            let crti = crt("crti.o")?;
+            let crtbegin = crt(begin_name)?;
+            let crtend = crt(end_name)?;
+            let crtn = crt("crtn.o")?;
+            args.push("-m".to_string());
+            args.push(machine.to_string());
+            if sysroot != "/" {
+                args.push(format!("--sysroot={sysroot}"));
+            }
+            args.push(format!("-dynamic-linker={interpreter}"));
+            args.push("--hash-style=gnu".to_string());
+            args.push(if pie { "-pie".to_string() } else { "-no-pie".to_string() });
+            args.push(display(&crt1));
+            args.push(display(&crti));
+            args.push(display(&crtbegin));
+            for object in &objects {
+                args.push(display(object));
+            }
+            args.push(display(&crtend));
+            args.push(display(&crtn));
+            for dir in &search_dirs {
+                args.push(format!("-L{}", display(dir)));
+            }
+            for dir in &native_lib_dirs {
+                args.push(format!("-L{}", display(dir)));
+            }
+            args.extend(libraries.iter().cloned());
+        }
+        Family::Coff { machine } => {
+            // The line the clang driver composes for a MinGW target:
+            // crt2/crtbegin first, the mingw library groups after the
+            // objects, crtend last. `-Bdynamic` mirrors the driver's
+            // own spelling.
+            let crt2 = crt("crt2.o")?;
+            let crtbegin = crt("crtbegin.o")?;
+            let crtend = crt("crtend.o")?;
+            args.push("-m".to_string());
+            args.push(machine.to_string());
+            args.push("-Bdynamic".to_string());
+            args.push(display(&crt2));
+            args.push(display(&crtbegin));
+            for dir in &search_dirs {
+                args.push(format!("-L{}", display(dir)));
+            }
+            for dir in &native_lib_dirs {
+                args.push(format!("-L{}", display(dir)));
+            }
+            for object in &objects {
+                args.push(display(object));
+            }
+            args.extend(libraries.iter().cloned());
+            for flag in [
+                "-lmingw32",
+                "-lgcc",
+                "-lgcc_eh",
+                "-lmoldname",
+                "-lmingwex",
+                "-lmsvcrt",
+                "-ladvapi32",
+                "-lshell32",
+                "-luser32",
+                "-lkernel32",
+                "-lmingw32",
+                "-lgcc",
+                "-lgcc_eh",
+                "-lmoldname",
+                "-lmingwex",
+                "-lmsvcrt",
+                "-lkernel32",
+            ] {
+                args.push(flag.to_string());
+            }
+            args.push(display(&crtend));
+        }
     }
-    args.push(format!("-dynamic-linker={interpreter}"));
-    args.push("--hash-style=gnu".to_string());
-    args.push(if pie { "-pie".to_string() } else { "-no-pie".to_string() });
-    args.push(display(&crt1));
-    args.push(display(&crti));
-    args.push(display(&crtbegin));
-    for object in &objects {
-        args.push(display(object));
-    }
-    args.push(display(&crtend));
-    args.push(display(&crtn));
-    for dir in clang_search_dirs(toolchain, target, &sysroot) {
-        args.push(format!("-L{}", display(&dir)));
-    }
-    for dir in &native_lib_dirs {
-        args.push(format!("-L{}", display(dir)));
-    }
-    args.extend(libraries);
     args.push("-o".to_string());
     args.push(display(out));
 
@@ -3215,7 +3298,10 @@ fn clang_search_dirs(toolchain: &Toolchain, target: &str, sysroot: &str) -> Vec<
             continue;
         };
         let list = rest.trim().strip_prefix('=').unwrap_or(rest.trim());
-        for entry in list.split(':') {
+        // The separator is the platform path separator: `:` on Unix,
+        // `;` on Windows (where every entry also carries a drive colon).
+        let separator = if target.contains("windows") { ';' } else { ':' };
+        for entry in list.split(separator) {
             if entry.is_empty() {
                 continue;
             }

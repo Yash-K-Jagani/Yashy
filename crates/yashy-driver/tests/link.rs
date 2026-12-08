@@ -330,12 +330,15 @@ fn find_ld_lld() -> Option<PathBuf> {
     None
 }
 
+/// The direct link supports exactly the hosts whose default target it
+/// can link: Linux ELF and MinGW COFF. Everywhere else the refusal is
+/// the behaviour under test.
+#[cfg(not(any(
+    target_os = "linux",
+    all(windows, target_env = "gnu")
+)))]
 #[test]
-fn the_direct_lld_link_refuses_a_non_elf_target_by_name() {
-    if cfg!(target_os = "linux") {
-        eprintln!("skipping: the host target is already Linux ELF");
-        return;
-    }
+fn the_direct_lld_link_refuses_an_unsupported_target_by_name() {
     let dir = common::work_dir("lld-refusal");
     let source = dir.join("main.ya");
     fs::write(&source, "fn main() {\n    print(41);\n}\n").expect("the fixture must be writable");
@@ -354,12 +357,12 @@ fn the_direct_lld_link_refuses_a_non_elf_target_by_name() {
     );
 }
 
+#[cfg(any(
+    all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
+    all(windows, target_env = "gnu", any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 #[test]
-fn the_direct_lld_link_builds_a_linux_executable() {
-    if !cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))) {
-        eprintln!("skipping: the direct lld link is exercised on Linux ELF hosts");
-        return;
-    }
+fn the_direct_lld_link_builds_an_executable() {
     let Some(lld) = find_ld_lld() else {
         eprintln!("skipping: no ld.lld found (set YASHY_LLD to run this test)");
         return;

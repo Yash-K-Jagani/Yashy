@@ -166,9 +166,9 @@ usage:
                them and the bench row each is held to. For bisecting only: none
                of them changes what a program prints
   --opt-list   list the optimization passes in order with their bench rows
-  --linker=<lld|clang>  link Linux ELF executables with ld.lld directly (no C
-                driver at the link step), or keep the default clang link.
-                $YASHY_LLD overrides the search (beside clang, then PATH)
+  --linker=<lld|clang>  link executables with ld.lld directly (no C driver
+                at the link step; Linux ELF and MinGW COFF only), or keep
+                the default clang link. $YASHY_LLD overrides the search
   --inventory  with `verify`: list every `extern` declaration, `unsafe` call,
                and `unsafe` block, with the reason for each; never changes the exit code
   --certificates <file>  with `verify`: write one certificate per proof obligation,
