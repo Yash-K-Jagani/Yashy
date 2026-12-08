@@ -16,10 +16,10 @@ fn next(int state) -> int {
 
 /// A minimal counter-example and the data to replay the run that found it.
 pub struct Failure {
-    seed: int,
-    index: int,
-    original: int,
-    value: int,
+    pub seed: int,
+    pub index: int,
+    pub original: int,
+    pub value: int,
 }
 
 /// Render a failure as a deterministic reproduction line.

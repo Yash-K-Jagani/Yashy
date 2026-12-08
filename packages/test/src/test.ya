@@ -31,9 +31,10 @@ pub fn test_fail(string label, string detail) {
 
 // Typed assertion helpers. Each one names the check and renders the expected
 // and actual values in the failure, so a log says what was wrong rather than
-// only that something was. The concrete spellings are deliberate: there is no
-// `Debug` trait in the language yet, so a generic `expect_eq[T]` cannot render
-// an arbitrary value without a display bound.
+// only that something was. The concrete spellings stay for the primitives:
+// trait impls attach to named types, so `int`/`string`/friends cannot carry
+// a `Display` impl yet and keep their dedicated helpers. Named types get
+// the generic `expect_eq[T: Display]` below.
 
 /// Expect two integers to match.
 pub fn expect_eq_int(int actual, int expected, string label) {
@@ -128,6 +129,34 @@ pub fn expect_none_string(Option[string] actual, string label) {
         print("  expected: None");
         print("  actual:   Some(${value})");
         exit(1);
+    }
+}
+
+/// A value that can render itself for a failure message.
+///
+/// Implement this for a named type to get the generic `expect_eq`
+/// assertion (and any other display-bounded helper) for it.
+pub trait Display {
+    fn display(self) -> string;
+}
+
+/// Expect two `Display` values to match, rendering both sides on failure.
+pub fn expect_eq[T: Display](T actual, T expected, string label) {
+    if actual != expected {
+        print("FAIL ${label}");
+        print("  expected: ${expected.display()}");
+        print("  actual:   ${actual.display()}");
+        exit(1);
+    }
+}
+
+/// Expect a call to fault, catching the fault at the `guard` boundary
+/// instead of ending the process. The thunk returns a value because
+/// `guard` needs a value-returning call; a body that only faults never
+/// produces one.
+pub fn expect_panics[T](fn () -> T body, string label) {
+    if let Some(_) = guard(body) {
+        test_fail(label, "expected a panic, but the call returned");
     }
 }
 

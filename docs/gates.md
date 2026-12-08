@@ -975,11 +975,16 @@ claimed green here.
   when the fault reproduces. `fuzz_cli.rs` pins the crash, hang-timeout,
   clean and replay-refusal paths. The nightly long campaign remains owed.
 
-- **Generic `expect_eq[T]`, automatic file/line, `expect_panics`** — owner:
-  compiler/core. Needs a display bound and catchable faults; the concrete typed
-  helpers and `table`/`property`/`snapshot`/`mock` are in `packages/test/src`.
-  Closes when the language has a display bound and a fault-catching primitive
-  and the corresponding helpers are tested.
+- **Generic `expect_eq[T]`, automatic file/line, `expect_panics`** — **partly
+  closed 2026-12-08.** The catchable-fault primitive (`guard`) plus a
+  `Display` trait bound landed in `packages/test/src/test.ya`:
+  `expect_eq[T: Display]` renders both sides through the impl, and
+  `expect_panics[T]` catches a faulting thunk at the guard boundary.
+  Named types carry the impl; the primitives keep their concrete helpers
+  (`expect_eq_int` and friends) because trait impls attach to named types
+  only — compiler-known primitive impls (the way `Iterator[T]` is
+  compiler-known) remain the way to close that half. Automatic file/line
+  still needs runtime support (the shrinking row below says the same).
 - **Domain-specific shrinking and failure file/line** — **partly closed
   2026-11-26.** `property.ya` now shrinks strings by halves and single-byte
   deletions, with `find_text` generating seeded string inputs; the

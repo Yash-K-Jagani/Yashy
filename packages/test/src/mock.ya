@@ -18,7 +18,7 @@ pub struct Mock {
 }
 
 impl Recorder for Mock {
-    fn record(self: *mut Self, string name, string args) {
+    pub fn record(self: *mut Self, string name, string args) {
         self[0].calls = self[0].calls + name + "(" + args + ")\n";
     }
 }
@@ -60,7 +60,9 @@ pub fn count(Mock mock) -> int {
     if mock.calls.len() == 0 {
         return 0;
     }
-    const lines = mock.calls.trim().split("\n");
+    const text = mock.calls;
+    const trimmed = text.trim();
+    const lines = trimmed.split("\n");
     const total = lines.len();
     lines.free();
     return total;
