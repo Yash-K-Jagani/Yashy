@@ -1083,7 +1083,12 @@ claimed green here.
   reports a reversed nesting. The `Condvar` predicate lint landed 2026-12-08
   as warning `E2004` (a wait whose observed generation did not come from
   `generation()` on the same condvar in the same function). `Locked[T]` as a
-  language-level guard type remains; closes when it lands.
+  language-level guard type remains blocked on aggregate ownership (probed
+  2026-12-08): a struct field cannot hold `Mutex` ("the aggregate is copied
+  by value, so two copies would free one handle"), there is no
+  field-address expression, and mutex methods need a binding receiver —
+  the same restriction the parallel range pool waits on. It lands with
+  that work.
 
 - **Atomic verifier effect and generic `AtomicPtr[T]`** — owner: compiler/core.
   `AtomicI64`, `AtomicU64`, `AtomicBool` and an opaque `AtomicPtr` handle now
