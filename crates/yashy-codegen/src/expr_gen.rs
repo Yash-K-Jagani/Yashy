@@ -1188,6 +1188,17 @@ pub fn gen_expr(ctx: &mut FnCtx<'_>, expr: &HirExpr) -> GenValue {
                         // answer.
                         return crate::slices::gen_index_direct(ctx, base, index, &ty.kind, proven);
                     }
+                    if proven {
+                        // The elided side of the report (v2): a check the
+                        // proof deleted is a decision too, and the report
+                        // names the pass and the fact that removed it.
+                        ctx.module.note(
+                            OptKind::Bounds,
+                            *span,
+                            "bounds check elided: the verifier proved this index is inside the slice",
+                            None,
+                        );
+                    }
                     if !proven {
                         if ctx.module.bounds_enabled() {
                             ctx.module.note(

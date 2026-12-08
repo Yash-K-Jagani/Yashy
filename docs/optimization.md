@@ -123,17 +123,21 @@ fn main() {
 }
 ```
 
-Rebuild with `--opt-report` and the report is now one line:
+Rebuild with `--opt-report` and the report names the elisions instead:
 
 ```text
-no checks or allocations to report: every check was proved and every allocation was promoted
+main.ya:1  fn pick
+  bounds check elided   xs[i]             bounds check elided: the verifier proved this index is inside the slice
+main.ya:9  fn bump
+  overflow check elided n + 1             overflow check elided: the verifier proved this `+` fits in `int`
 ```
 
 The verifier discharged both obligations. `xs` is a literal declared in the
 function, so the domain knows its length is three; the clauses put `i` in
 `0..2`, which is inside that length. For `bump`, the clause narrows `n` to at
 most `i64::MAX - 1`, so the addition cannot leave the range of `int`. Both
-checks are gone from the IR.
+checks are gone from the IR — and the report says which pass removed each
+one and on what proof, so a deletion is never silent either.
 
 For a slice, the length has to be one the domain knows — a literal, or a
 binding whose initializer is written down. On a slice *parameter* the length is

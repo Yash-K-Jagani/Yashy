@@ -268,6 +268,12 @@ pub(crate) fn gen_checked_binary(
     if matches!(op, BinOp::Shl | BinOp::Shr) {
         return l.ty.bit_width().map(|bits| {
             if ctx.module.is_shift_proven(span) {
+                ctx.module.note(
+                    crate::module::OptKind::Overflow,
+                    span,
+                    "shift check elided: the verifier proved the count is inside the type's width",
+                    None,
+                );
                 gen_shift(ctx, op, l, r, &l.ty)
             } else {
                 ctx.module.note(
@@ -289,6 +295,15 @@ pub(crate) fn gen_checked_binary(
             // `+`/`-`/`*` and `-x`. A discharged one means the operand ranges
             // fit, so the check is dead and the bare operation is exact.
             if ctx.module.is_proven(span) {
+                ctx.module.note(
+                    crate::module::OptKind::Overflow,
+                    span,
+                    format!(
+                        "overflow check elided: the verifier proved this `{}` fits in `int`",
+                        symbol_of(op)
+                    ),
+                    None,
+                );
                 return None;
             }
             ctx.module.note(
@@ -428,6 +443,12 @@ pub(crate) fn gen_checked_neg(
     // A discharged `Overflow` obligation for `-x` is the proof that `x` is not
     // `i64::MIN`, so the subtraction from zero is exact.
     if ctx.module.is_proven(span) {
+        ctx.module.note(
+            crate::module::OptKind::Overflow,
+            span,
+            "overflow check elided: the verifier proved `-x` fits in `int`",
+            None,
+        );
         return None;
     }
     ctx.module.note(

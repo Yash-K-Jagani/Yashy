@@ -35,7 +35,7 @@ pub fn render(sources: &SourceMap, report: &OptReport) -> String {
             let snippet = one_line(sources.snippet(function.file, item.span));
             out.push_str(&format!(
                 "  {:<22}{:<18}{}\n",
-                label(item.kind),
+                label(item),
                 snippet,
                 item.reason
             ));
@@ -97,8 +97,21 @@ fn heading(function: &FnOptReport) -> String {
 }
 
 /// The short spelling of a decision, in the report's first column.
-fn label(kind: OptKind) -> &'static str {
-    match kind {
+///
+/// The check kinds name both outcomes: a kept check and an elided one
+/// are the same decision seen from opposite sides, and the column must
+/// say which side this entry is on.
+fn label(item: &yashy_codegen::OptNote) -> &'static str {
+    match item.kind {
+        OptKind::Bounds if item.reason.starts_with("bounds check elided") => {
+            "bounds check elided"
+        }
+        OptKind::Overflow
+            if item.reason.starts_with("overflow check elided")
+                || item.reason.starts_with("shift check elided") =>
+        {
+            "overflow check elided"
+        }
         OptKind::Bounds => "bounds check kept",
         OptKind::Overflow => "overflow check kept",
         OptKind::Alloc => "heap allocation",

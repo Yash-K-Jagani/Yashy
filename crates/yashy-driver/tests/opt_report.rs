@@ -85,11 +85,17 @@ fn main() {
 ";
 
 #[test]
-fn a_proven_index_has_no_bounds_entry() {
+fn a_proven_index_reports_an_elided_entry() {
+    // v2: a deleted check is a decision too. The proved index carries an
+    // `elided` entry naming the pass and the proof, never a `kept` one.
     let text = report("opt-report-proven", PROVEN, &[]);
     assert!(
+        text.contains("bounds check elided"),
+        "a proved index must report its elision:\n{text}"
+    );
+    assert!(
         !text.contains("bounds check kept"),
-        "a proved index must produce no `bounds` entry:\n{text}"
+        "a proved index keeps no check:\n{text}"
     );
 }
 

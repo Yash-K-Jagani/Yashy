@@ -1352,9 +1352,12 @@ claimed green here.
   slot; the by-value string ABI (and its unit test) says the slot holds the
   struct, so the integration test now matches it.
 - **Still owed and named**:
-  interleaved two-OS benchmark rows for `fib`/`loop`/feature rows,
-  and `--opt-report` v2. These stay in
-  the 11B plan and the list below. (The vector IR assertion and the BOLT
+  interleaved two-OS benchmark rows for `fib`/`loop`/feature rows.
+  These stay in
+  the 11B plan and the list below. (`--opt-report` v2 also landed
+  2026-12-08: elided checks are reported with the pass and proof that
+  removed them, alongside the surviving-check, allocation, inlining
+  and attribute entries. The vector IR assertion and the BOLT
   script also landed 2026-12-08: `vector_ir.rs` asserts the vector add
   after `clang -O3` on a proved-index loop, and `scripts/bolt.sh` is
   tools-gated — its skip path is exercised here, its present path first
@@ -1486,8 +1489,8 @@ dropped:
   (`docs/tutorial/04-structs.md`), so copying that header and freeing through
   both copies is not caught; closing it needs aggregate ownership with
   borrow-by-default receivers and field-level moves.
-- Phase 11B: interleaved two-OS benchmark rows, opt-report v2.
-  (Vector IR assertions and the BOLT script landed 2026-12-08 — see the
+- Phase 11B: interleaved two-OS benchmark rows.
+  (Opt-report v2, vector IR assertions and the BOLT script landed 2026-12-08 — see the
   still-owed row above. Loop-check hoisting for
   range loops and the `bounds` pass registration landed 2026-12-08; SROA/
   GVN/loop passes are LLVM-owned — see the still-owed row above.) The per-module incremental
