@@ -89,6 +89,39 @@ fn an_option_of_a_pointer_uses_the_null_niche() {
     assert_eq!((tagged.size, tagged.align), (16, 8));
 }
 
+struct NicheEnum;
+
+impl Decls for NicheEnum {
+    fn named(&self, name: &str) -> Option<NamedType> {
+        if name == "Holder" {
+            Some(NamedType::Enum {
+                payloads: vec![
+                    vec![],
+                    vec![TypeKind::Ptr(Box::new(yashy_hir::ty::Type {
+                        kind: TypeKind::I64,
+                        span: yashy_common::Span::new(0, 0),
+                    }))],
+                ],
+                repr_c: false,
+                tag_bytes: None,
+            })
+        } else {
+            None
+        }
+    }
+}
+
+#[test]
+fn a_two_variant_pointer_enum_uses_the_null_niche() {
+    // `enum Holder { Empty, Ptr(*mut int) }` is a bare pointer: null is
+    // `Empty`, so the layout is the payload's own (8 bytes, no tag).
+    let decls = NicheEnum;
+    let found = layout(&TypeKind::Enum("Holder".to_string()), &decls)
+        .expect("a niche enum layout exists");
+    assert_eq!((found.size, found.align), (8, 8));
+    assert!(found.offsets.is_empty());
+}
+
 struct Recursive;
 
 impl Decls for Recursive {

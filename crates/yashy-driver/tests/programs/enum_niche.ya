@@ -1,0 +1,49 @@
+// A declared two-variant enum with one unit variant and one
+// single-pointer payload uses the null niche: the unit variant is the
+// null pointer and the payload variant is the pointer itself, so the
+// enum is one word (`sizeof` is 8, where the tagged shape paid for a
+// tag plus padding). Construction, `if let`, `switch`, equality and a
+// struct field all read the pointer directly.
+
+import alloc;
+
+enum Holder {
+    Ptr(*mut int),
+    Empty,
+}
+
+struct Wrap {
+    held: Holder,
+    tag: int,
+}
+
+fn describe(Holder h) -> int {
+    return switch h {
+        case Ptr(p) {
+            p[0]
+        }
+        case Empty {
+            0 - 1
+        }
+    };
+}
+
+fn main() {
+    let cell = alloc_one(41);
+    let h = Holder.Ptr(cell);
+    print(describe(h));
+    print(describe(Holder.Empty));
+    const sz = sizeof(Holder);
+    print(sz);
+    print(h == Holder.Empty);
+    let w = Wrap {
+        held: h, tag: 7
+    };
+    print(describe(w.held));
+    print(w.tag);
+    if let Ptr(p) = w.held {
+        p[0] = p[0] + 1;
+        print(p[0]);
+        p.free();
+    }
+}

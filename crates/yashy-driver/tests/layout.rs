@@ -164,18 +164,21 @@ mod ir_cross_check {
     use super::*;
     use std::collections::HashMap;
 
-    /// One type as the IR declares it: its element spellings in order.
+    /// One type as the IR declares it: its element spellings in order. A
+    /// null-niche enum is defined as the bare pointer type, which reads as
+    /// a one-element body here.
     fn definitions(ir: &str) -> HashMap<String, Vec<String>> {
         let mut out = HashMap::new();
         for line in ir.lines() {
             let line = line.trim();
-            let Some((name, rest)) = line.split_once(" = type { ") else {
+            let Some((name, rest)) = line.split_once(" = type ") else {
                 continue;
             };
-            let Some(body) = rest.strip_suffix(" }") else {
-                continue;
-            };
-            out.insert(name.to_string(), split_top_level(body));
+            if let Some(body) = rest.strip_prefix("{ ").and_then(|b| b.strip_suffix(" }")) {
+                out.insert(name.to_string(), split_top_level(body));
+            } else {
+                out.insert(name.to_string(), vec![rest.to_string()]);
+            }
         }
         out
     }
@@ -302,6 +305,7 @@ mod ir_cross_check {
                    struct Inner { tag: char, value: int }\n\
                    struct Outer { inner: Inner, flag: bool, tail: char }\n\
                    enum Shape { Dot, Line(int), Box { w: int, h: int } }\n\
+                   enum Holder { Empty, Ptr(*mut int) }\n\
                    struct Item { name: char, shape: Shape, count: int }\n\
                    struct Table { items: [int; 3], flag: bool, item: Item }\n\
                    fn main() {\n\
@@ -312,7 +316,9 @@ mod ir_cross_check {
                            item: Item { name: 'x', shape: Shape.Line(2), count: 3 },\n\
                        };\n\
                        let o = Outer { inner: Inner { tag: 'x', value: 3 }, flag: true, tail: 'y' };\n\
+                       let held = Holder.Ptr(alloc(1));\n\
                        print(t.item.count + o.inner.value);\n\
+                       if let Ptr(p) = held { p.free(); }\n\
                    }";
         let program = check(src);
         let decls = yashy_driver::layout::HirDecls::from_program(&program);
@@ -341,11 +347,21 @@ mod ir_cross_check {
             for (position, &declaration) in order.iter().enumerate() {
                 declared_offsets[declaration] = emitted_offsets[position];
             }
-            assert_eq!(
-                (size, align, declared_offsets),
-                (found.size, found.align, found.offsets),
-                "the report and the IR disagree about `{name}`"
-            );
+            // A niche enum's layout is its pointer payload's, which carries
+            // no field offsets; size and alignment are the comparison.
+            if found.offsets.is_empty() {
+                assert_eq!(
+                    (size, align),
+                    (found.size, found.align),
+                    "the report and the IR disagree about `{name}`"
+                );
+            } else {
+                assert_eq!(
+                    (size, align, declared_offsets),
+                    (found.size, found.align, found.offsets),
+                    "the report and the IR disagree about `{name}`"
+                );
+            }
         }
     }
 

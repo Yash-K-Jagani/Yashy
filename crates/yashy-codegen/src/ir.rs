@@ -269,6 +269,26 @@ pub fn option_is_niche(ty: &TypeKind) -> bool {
     matches!(ty, TypeKind::Option(inner) if matches!(inner.kind, TypeKind::Ptr(_) | TypeKind::CPtr(_)))
 }
 
+/// The payload variant index of a declared enum that uses the null niche,
+/// if it qualifies: exactly two variants, one unit and one carrying a
+/// single pointer payload. The unit variant is the null pointer and the
+/// payload variant is the pointer itself, so no tag word is stored — the
+/// declared-enum twin of [`option_is_niche`].
+///
+/// The shape alone decides it here: a `repr(C)` enum is fieldless (the
+/// checker refuses payloads), so it can never match, and a non-`repr(C)`
+/// enum crosses the C boundary only by pointer, where the layout is
+/// internal. The layout walk's twin is
+/// `yashy_hir::layout::enum_niche_payload`, which also refuses an
+/// integer-tagged repr.
+pub fn enum_niche_variant(variants: &[VariantRepr]) -> Option<usize> {
+    let payloads: Vec<Vec<TypeKind>> = variants
+        .iter()
+        .map(|variant| variant.fields.iter().map(|(_, ty)| ty.clone()).collect())
+        .collect();
+    yashy_hir::layout::enum_niche_payload(&payloads, false, None)
+}
+
 /// The tag constant for a variant pattern of a scrutinee type.
 ///
 /// `Option`: `None` = 0, `Some` = 1. `Result`: `Ok` = 0, `Err` = 1. A user
@@ -291,10 +311,17 @@ pub fn variant_tag(
             "Err" => Some(1),
             _ => None,
         },
-        TypeKind::Enum(_) => user?
-            .iter()
-            .position(|v| v.name == variant)
-            .and_then(|index| u8::try_from(index).ok()),
+        TypeKind::Enum(_) => {
+            // A niche enum has no tag to compare; the pattern lowering
+            // tests the pointer for null instead (see `patterns.rs`).
+            if enum_niche_variant(user?).is_some() {
+                return None;
+            }
+            user?
+                .iter()
+                .position(|v| v.name == variant)
+                .and_then(|index| u8::try_from(index).ok())
+        }
         _ => None,
     }
 }
@@ -317,16 +344,26 @@ pub fn variant_payload_index(
         TypeKind::Result(_, _) if variant == "Ok" => Some(1),
         TypeKind::Result(_, _) if variant == "Err" => Some(2),
         TypeKind::Enum(_) => {
+            let declared = user?;
+            // A niche enum's payload variant is the pointer itself, at
+            // field 0; its unit variant has no payload.
+            if let Some(payload_index) = enum_niche_variant(declared) {
+                return if declared[payload_index].name == variant {
+                    Some(0)
+                } else {
+                    None
+                };
+            }
             let mut index = 1u32;
-            for declared in user? {
-                if declared.name == variant {
-                    return if declared.fields.is_empty() {
+            for variant_decl in declared {
+                if variant_decl.name == variant {
+                    return if variant_decl.fields.is_empty() {
                         None
                     } else {
                         Some(index)
                     };
                 }
-                index += declared.fields.len() as u32;
+                index += variant_decl.fields.len() as u32;
             }
             None
         }
@@ -382,6 +419,37 @@ mod tests {
         });
         assert_eq!(variant_tag(&ty, "Last", Some(&four)), Some(3));
         assert_eq!(variant_payload_index(&ty, "Last", Some(&four)), Some(4));
+    }
+
+    #[test]
+    fn a_two_variant_pointer_enum_uses_the_null_niche() {
+        // `enum Holder { Empty, Ptr(*mut int) }`: no tag exists to compare,
+        // and the payload variant's field is the value itself at index 0.
+        let holder = TypeKind::Enum("Holder".to_string());
+        let declared = vec![
+            VariantRepr {
+                name: "Empty".to_string(),
+                fields: Vec::new(),
+            },
+            VariantRepr {
+                name: "Ptr".to_string(),
+                fields: vec![(None, TypeKind::Ptr(Box::new(ty(TypeKind::I64))))],
+            },
+        ];
+        assert_eq!(enum_niche_variant(&declared), Some(1));
+        assert_eq!(variant_tag(&holder, "Empty", Some(&declared)), None);
+        assert_eq!(variant_tag(&holder, "Ptr", Some(&declared)), None);
+        assert_eq!(variant_payload_index(&holder, "Empty", Some(&declared)), None);
+        assert_eq!(variant_payload_index(&holder, "Ptr", Some(&declared)), Some(0));
+        // A third variant breaks the niche: two unit variants cannot both
+        // be the null pointer.
+        let mut three = declared.clone();
+        three.push(VariantRepr {
+            name: "Other".to_string(),
+            fields: Vec::new(),
+        });
+        assert_eq!(enum_niche_variant(&three), None);
+        assert_eq!(variant_tag(&holder, "Ptr", Some(&three)), Some(1));
     }
 
     fn ty(kind: TypeKind) -> Type {

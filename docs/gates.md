@@ -1149,9 +1149,12 @@ claimed green here.
   `saved` reported; declared representations keep declaration order. The
   null niche landed for `Option[*mut T]`/`Option[*const T]`/`Option[CPtr]`
   on 2026-12-08 (bare pointer, the encoding FFI already used, so it is
-  ABI-safe by construction); declared enums keep a tag even with a single
-  pointer payload (pointer payloads were admitted 2026-12-08; niche
-  encoding for declared enums remains owed).
+  ABI-safe by construction). Declared enums followed the same day for the
+  two-variant shape — one unit variant plus one single-pointer payload
+  stores no tag (`enum_niche_payload` in `yashy-hir` decides, the backend
+  defines the type as the bare pointer, and `inspect --layout` reports
+  `"niche": "null"`); wider shapes (three or more variants, multi-field
+  payloads) keep their tag.
 
 - **Runtime allocation routing** — **closed 2026-11-30.** Every allocator call in
   the six compiled C sources now goes through the allocator interface: tracked
@@ -1402,10 +1405,9 @@ Every checkbox in the active plans now has a closing note naming its condition.
 The following groups remain unimplemented and are tracked in those plans, not
 dropped:
 
-- Phase 11A: a used niche for declared enums remains (`Option[*mut T]`
-  has the null niche since 2026-12-08; pointer enum payloads are admitted
-  since the same day but keep their tag — the niche encoding for declared
-  enums is unimplemented). Real
+- Phase 11A: the declared-enum null niche landed 2026-12-08 for the
+  two-variant shape (one unit, one single-pointer payload; wider shapes
+  keep their tag — see the layout row). Real
   runtime size
   classes landed 2026-12-08 (pooled bins to 64 KiB behind a sized free; the
   report's `size_class` mirrors the allocator's table), and the three

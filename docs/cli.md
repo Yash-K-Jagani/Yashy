@@ -1185,7 +1185,9 @@ layout table. `--layout --all <file.ya>` reports every declared type, sorted by
 name, with size, alignment and field offsets; both read the same table a
 `sizeof` query uses, so they cannot disagree. The JSON form also carries
 `padding` (bytes no field occupies, inter-field gaps plus the trailing tail),
-`niche` (`null` while no type has a spare representation), `saved` (bytes the
+`niche` (`"null"` for a declared enum using the null niche — one unit
+variant plus one single-pointer payload, stored tag-free as the bare
+pointer; `null` otherwise), `saved` (bytes the
 chosen field order removes) and `order` (the field names in emission order), and
 each field entry carries its `size`. A declared representation fixes the order
 at declaration order and reports `saved: 0`; a plain struct is emitted

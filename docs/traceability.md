@@ -381,6 +381,7 @@ Codes: `E2000`
 Tests:
 
 - `crates/yashy-driver/tests/verify.rs`
+- `crates/yashy-verify/tests/warnings.rs`
 
 ## `LINT-2`
 
@@ -405,6 +406,7 @@ Codes: `E2003`
 Tests:
 
 - `crates/yashy-common/tests/catalog.rs`
+- `crates/yashy-verify/tests/warnings.rs`
 
 ## `LINT-5`
 

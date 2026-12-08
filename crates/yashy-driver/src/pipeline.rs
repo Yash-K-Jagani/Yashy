@@ -735,8 +735,9 @@ pub(crate) fn runtime_cache_key(tool: &Path, triple: &str, opt: OptLevel, pic: b
 /// alone is not enough during development: `0.1.0` does not change between
 /// commits, so without this constant a developer's warm cache would serve IR
 /// from the previous codegen. Format 2 stores one text per source file instead
-/// of one text per program.
-const IR_CACHE_FORMAT: &str = "8";
+/// of one text per program. Format 9 stores declared-enum null-niche values
+/// as the bare pointer instead of a tagged aggregate.
+const IR_CACHE_FORMAT: &str = "9";
 
 /// The content-addressed store the emitted IR lives in.
 ///

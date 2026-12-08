@@ -285,6 +285,22 @@ fn emit_tag_test(ctx: &mut FnCtx<'_>, pattern: &HirPattern, subject: &GenValue) 
         ));
         return Some(is_match);
     }
+    if let Some(payload_index) = enum_niche_index(ctx, &subject.ty) {
+        // A niche declared enum: the unit variant is the null pointer and
+        // the payload variant is not null. The variants were fetched by
+        // `enum_niche_index` a moment ago; fetch the name the same way.
+        let user = ctx.module.enum_variants(&subject.ty).unwrap_or(&[]);
+        let is_payload = user
+            .get(payload_index)
+            .is_some_and(|variant| variant.name == name);
+        let is_match = ctx.tmp();
+        let op = if is_payload { "ne" } else { "eq" };
+        ctx.push(format!(
+            "{is_match} = icmp {op} i8* {}, null",
+            subject.value
+        ));
+        return Some(is_match);
+    }
     let user = ctx.module.enum_variants(&subject.ty);
     let tag = variant_tag(&subject.ty, name, user)?;
     let subject_repr = repr_type(&subject.ty);
@@ -383,9 +399,18 @@ fn or_all(ctx: &mut FnCtx<'_>, conditions: Vec<String>) -> Option<String> {
     Some(acc)
 }
 
+/// The payload variant index of a niche declared enum subject, if any.
+fn enum_niche_index(ctx: &FnCtx<'_>, ty: &TypeKind) -> Option<usize> {
+    let variants = ctx.module.enum_variants(ty)?;
+    crate::ir::enum_niche_variant(variants)
+}
+
 /// Extract one field of the subject aggregate.
 fn extract_field(ctx: &mut FnCtx<'_>, subject: &GenValue, index: u32) -> String {
-    if crate::ir::option_is_niche(&subject.ty) && index == 0 {
+    if index == 0
+        && (crate::ir::option_is_niche(&subject.ty)
+            || enum_niche_index(ctx, &subject.ty).is_some())
+    {
         // The niche payload is the value itself; there is no aggregate.
         return subject.value.clone();
     }

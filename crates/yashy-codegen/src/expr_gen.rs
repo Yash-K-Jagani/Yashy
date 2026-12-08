@@ -1776,6 +1776,25 @@ fn gen_enum_ctor(
     }
     let variants = ctx.module.enum_variants(ty)?.to_vec();
     let position = variants.iter().position(|v| v.name == *variant_name)?;
+    if let Some(payload_index) = crate::ir::enum_niche_variant(&variants) {
+        // The niche encoding: the unit variant is the null pointer itself
+        // and the payload variant is the pointer itself (the declared-enum
+        // twin of the `Option` niche at the `None`/`Some` arms below).
+        if position == payload_index {
+            let payload = match args.first() {
+                Some(arg) => gen_expr(ctx, arg),
+                None => zero_of(&TypeKind::I64, ctx),
+            };
+            return Some(GenValue {
+                value: payload.value,
+                ty: ty.clone(),
+            });
+        }
+        return Some(GenValue {
+            value: "null".to_string(),
+            ty: ty.clone(),
+        });
+    }
     let tag = u8::try_from(position).ok()?;
     let mut field = 1u32;
     for variant in &variants {

@@ -11,7 +11,9 @@
 //! each aligned to its own alignment, and the whole rounded up to the largest
 //! one. An enum is its tag followed by every variant's payload, flattened in
 //! declaration order -- the shape the backend emits as one literal struct. A
-//! `repr(C)` enum's tag is a C `int`; every other enum's tag is one byte.
+//! `repr(C)` enum's tag is a C `int`; every other enum's tag is one byte. The
+//! exception is the null niche ([`enum_niche_payload`]): a two-variant enum
+//! with one unit variant and one single-pointer payload stores no tag.
 //!
 //! A declared type is looked up through [`Decls`] because the walk cannot see
 //! the program. [`NoDecls`] is the answer for a caller with no declaration
@@ -67,6 +69,41 @@ pub enum NamedType {
         repr_c: bool,
         tag_bytes: Option<usize>,
     },
+}
+
+/// The payload variant index of a declared enum that uses the null niche,
+/// if it qualifies.
+///
+/// The niche shape is the `Option[*mut T]` one: exactly two variants, one
+/// unit and one carrying a single pointer payload. The unit variant is
+/// the null pointer and the payload variant is the pointer itself, so no
+/// tag word is stored. The encoding is ABI-safe only where no C layout
+/// was promised: a `repr(C)` enum (whose tag is a C `int`) and an
+/// integer-tagged enum (`tag_bytes`) keep their tag, and a non-`repr(C)`
+/// enum never crosses the C boundary by value (the checker refuses it),
+/// so nothing outside this compiler reads the representation.
+pub fn enum_niche_payload(
+    payloads: &[Vec<TypeKind>],
+    repr_c: bool,
+    tag_bytes: Option<usize>,
+) -> Option<usize> {
+    if repr_c || tag_bytes.is_some() || payloads.len() != 2 {
+        return None;
+    }
+    let mut payload_variant = None;
+    for (index, fields) in payloads.iter().enumerate() {
+        match fields.as_slice() {
+            [] => {}
+            [field] if matches!(field, TypeKind::Ptr(_) | TypeKind::CPtr(_)) => {
+                if payload_variant.is_some() {
+                    return None;
+                }
+                payload_variant = Some(index);
+            }
+            _ => return None,
+        }
+    }
+    payload_variant
 }
 
 /// A [`Decls`] that knows no declarations.
@@ -139,6 +176,14 @@ fn layout_inner(ty: &TypeKind, decls: &dyn Decls, seen: &mut Vec<String>) -> Opt
             else {
                 return None;
             };
+            // The null niche (see [`enum_niche_payload`]): the layout is
+            // the pointer payload's own, exactly as for `Option[*mut T]`.
+            if let Some(payload_index) = enum_niche_payload(&payloads, repr_c, tag_bytes) {
+                let pointer = payloads[payload_index][0].clone();
+                let result = layout_inner(&pointer, decls, seen);
+                seen.pop();
+                return result;
+            }
             // The tag is a C `int` under `repr(C)` and one byte otherwise, and
             // every payload is appended in declaration order, which is exactly
             // the aggregate the backend defines for the type.

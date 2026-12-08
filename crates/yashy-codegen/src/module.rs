@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use yashy_common::{FileId, ParamFacts, Span};
 use yashy_sema::{HirExternDecl, TypeKind};
 
-use crate::ir::repr_type;
+use crate::ir::{enum_niche_variant, repr_type};
 
 /// The DWARF spelling of a value's type, for the debug-build variable marker.
 ///
@@ -168,7 +168,7 @@ pub struct Module {
     /// hoisted out of any function body and emitted at the top of the module,
     /// because a `%struct.X = type { … }` line inside a `define` block is not
     /// valid LLVM IR.
-    named_types: Vec<(String, Vec<String>)>,
+    named_types: Vec<(String, String)>,
     /// User-declared enums by name, in declaration order. This is the table
     /// the tag and payload lookups need: the pattern side is handed only a
     /// variant's spelling, so the declaration order has to come from here.
@@ -556,8 +556,14 @@ impl Module {
     }
 
     pub fn define_named_type(&mut self, name: &str, fields: Vec<String>) {
+        self.define_named_type_body(name, format!("{{ {} }}", fields.join(", ")));
+    }
+
+    /// Define a named type from its whole body spelling (`{ i8, i64 }`, or
+    /// a bare `i8*` for a niche enum, whose value is the pointer itself).
+    pub fn define_named_type_body(&mut self, name: &str, body: String) {
         if !self.named_types.iter().any(|(n, _)| n == name) {
-            self.named_types.push((name.to_string(), fields));
+            self.named_types.push((name.to_string(), body));
         }
     }
 
@@ -571,9 +577,22 @@ impl Module {
     ///
     /// A `repr(C)` enum's tag is an `i32`, because a C `enum` is an `int`; the
     /// declaration's variants are all fieldless, so the aggregate is `{ i32 }`.
+    ///
+    /// A niche enum (see [`enum_niche_variant`]) defines no aggregate at
+    /// all: its named type is the pointer payload's own representation, so
+    /// the unit variant is null and the payload variant is the pointer.
     pub fn define_enum(&mut self, name: &str, variants: Vec<VariantRepr>, repr_c: bool) {
         if self.enums.contains_key(name) {
             return;
+        }
+        if !repr_c {
+            if let Some(payload_index) = enum_niche_variant(&variants) {
+                let pointer_ty = variants[payload_index].fields[0].1.clone();
+                self.define_named_type_body(&format!("%enum.{name}"), repr_type(&pointer_ty));
+                self.enums
+                    .insert(name.to_string(), EnumRepr { variants, repr_c });
+                return;
+            }
         }
         let mut fields = vec![if repr_c { "i32" } else { "i8" }.to_string()];
         for variant in &variants {
@@ -1021,8 +1040,8 @@ impl Module {
         // order and width that match `struct yashy_str` in the runtime, which
         // is what lets one layout describe a value on both sides of a call.
         out.push_str("%yashy_str = type { i64, i64, i64, i8*, [24 x i8] }\n");
-        for (name, fields) in &self.named_types {
-            out.push_str(&format!("{name} = type {{ {} }}\n", fields.join(", ")));
+        for (name, body) in &self.named_types {
+            out.push_str(&format!("{name} = type {body}\n"));
         }
         out.push('\n');
         out.push_str("declare void @yashy_print_str(i8*)\n");

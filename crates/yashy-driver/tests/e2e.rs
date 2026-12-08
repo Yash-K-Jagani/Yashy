@@ -639,6 +639,12 @@ fn a_pointer_enum_payload_alias_reads_the_store_through_it() {
 }
 
 #[test]
+fn a_two_variant_pointer_enum_uses_the_null_niche() {
+    let output = build_and_run("enum_niche");
+    assert_eq!(stdout_of(&output), "41\n-1\n8\nfalse\n41\n7\n42\n");
+}
+
+#[test]
 fn an_object_field_can_hold_a_pointer_and_a_mutex() {
     let output = build_and_run("object_ptr_field");
     assert_eq!(stdout_of(&output), "42\n42\n7\n");

@@ -239,19 +239,25 @@ pub fn padding_bytes(name: &str, decls: &HirDecls) -> usize {
 
 /// A spare representation the layout already provides, if any.
 ///
-/// `Option` and `Result` carry an explicit tag, and a pointer keeps all of its
-/// bit patterns meaningful, so Yashy 1.0 exploits no niche. The report says so
-/// rather than inventing one the backend does not use.
-///
-/// `Option[*mut T]`/`Option[*const T]`/`Option[CPtr]` do use the null niche
+/// `Option[*mut T]`/`Option[*const T]`/`Option[CPtr]` use the null niche
 /// in the backend (the layout walk sizes them as the bare pointer, and FFI
 /// already crossed them that way), but `Option` is a builtin with no
 /// declared name for this report to attach the fact to; a struct wrapping
-/// one reports through its field layout. Declared enums cannot use the
-/// niche yet: a pointer payload is refused as an aggregate field (the same
-/// aggregate-ownership restriction as `Locked[T]`).
-pub fn niche(_name: &str, _decls: &HirDecls) -> Option<String> {
-    None
+/// one reports through its field layout. A declared two-variant enum with
+/// one unit variant and one single-pointer payload uses the same null
+/// niche (`yashy_hir::layout::enum_niche_payload` decides eligibility,
+/// and the report names it so a reader can see the tag word is gone).
+pub fn niche(name: &str, decls: &HirDecls) -> Option<String> {
+    let NamedType::Enum {
+        payloads,
+        repr_c,
+        tag_bytes,
+    } = decls.named(name)?
+    else {
+        return None;
+    };
+    yashy_hir::layout::enum_niche_payload(&payloads, repr_c, tag_bytes)?;
+    Some("null".to_string())
 }
 
 /// A stable, human-readable form of the whole layout table.
