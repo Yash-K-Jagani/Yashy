@@ -1053,7 +1053,8 @@ claimed green here.
   runtime sources with `-fsanitize=thread`, `halt_on_error=1`; clang
   rejects the flag for the windows-msvc target, hence Linux-only). First
   local run (WSL Ubuntu, clang 18) is clean, with detection sanity-checked
-  against a seeded race. Closes when the CI job is green.
+  against a seeded race. **Closed 2026-12-08** — first CI run green (run
+  48020259444).
 
 - **Parallel iterator scaling row** — owner: compiler/stdlib. `map`, `filter`,
   `fold` and `collect` preserve order with a caller-named worker count and are
