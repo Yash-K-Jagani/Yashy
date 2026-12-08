@@ -50,6 +50,7 @@ yashyc build lib.ya --emit=staticlib
 | `--target <triple>` | Build for this platform rather than the host. See [`cfg` and `--target`](#cfg-and---target). |
 | `--reproducible` | Build for bytes that depend only on the tree: a fixed timestamp, no absolute paths in the IR, and a reproducible link. See [Reproducible builds](#reproducible-builds). |
 | `--object-emitter clang\|llc` | Which tool turns one module's IR into an object: `clang` (default) or `llc` (`llc -filetype=obj`, found beside the selected clang, on `PATH`, or at `$YASHY_LLC`). The link still goes through the C driver, which compiles the runtime sources. Sanitizer and coverage instrumentation cannot be spelled by `llc` alone and fall back to the clang path. |
+| `--linker clang\|lld` | Which tool performs the final link: the `clang` driver (default), or `ld.lld` invoked directly with the sysroot, startup files and search paths the selected clang reports (found beside clang, on `PATH`, or at `$YASHY_LLD`). The direct path supports Linux ELF executables (x86-64/aarch64) only — no shared/static libraries, PGO or instrumented builds — and refuses other targets by name. Object compilation still uses `clang -c`/`llc`; the C driver is out of the link step, not out of the build. |
 | `--emit-object <dir>` | Also write the per-module objects to `<dir>` as `unit-00.o`, `unit-01.o`, … in source order, before linking. Bypasses the binary cache, because the objects are the asked-for output. |
 
 ## `yashyc bridge --host <host> <file.ya>`

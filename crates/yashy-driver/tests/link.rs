@@ -297,3 +297,95 @@ fn a_cold_runtime_cache_still_builds() {
         "the fallback build writes the Unicode header beside runtime.c"
     );
 }
+
+/// Find `ld.lld` the way the direct-link path does: `$YASHY_LLD`, beside
+/// a `clang` on PATH, or on PATH itself.
+fn find_ld_lld() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("YASHY_LLD") {
+        let path = PathBuf::from(explicit);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let path_var = std::env::var_os("PATH")?;
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
+    for dir in &dirs {
+        if dir.join("clang.exe").is_file() || dir.join("clang").is_file() {
+            for name in ["ld.lld.exe", "ld.lld"] {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    for dir in &dirs {
+        for name in ["ld.lld.exe", "ld.lld"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn the_direct_lld_link_refuses_a_non_elf_target_by_name() {
+    if cfg!(target_os = "linux") {
+        eprintln!("skipping: the host target is already Linux ELF");
+        return;
+    }
+    let dir = common::work_dir("lld-refusal");
+    let source = dir.join("main.ya");
+    fs::write(&source, "fn main() {\n    print(41);\n}\n").expect("the fixture must be writable");
+    let built = Command::new(common::yashyc())
+        .args(["build", "--linker=lld"])
+        .arg(&source)
+        .arg("-o")
+        .arg(dir.join("hello"))
+        .output()
+        .expect("the yashyc CLI must be runnable");
+    assert!(!built.status.success(), "a non-ELF target must be refused");
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        stderr.contains("Linux ELF"),
+        "the refusal must name the supported shape:\n{stderr}"
+    );
+}
+
+#[test]
+fn the_direct_lld_link_builds_a_linux_executable() {
+    if !cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))) {
+        eprintln!("skipping: the direct lld link is exercised on Linux ELF hosts");
+        return;
+    }
+    let Some(lld) = find_ld_lld() else {
+        eprintln!("skipping: no ld.lld found (set YASHY_LLD to run this test)");
+        return;
+    };
+    let dir = common::work_dir("lld-link");
+    let source = dir.join("main.ya");
+    fs::write(
+        &source,
+        "fn main() {\n    let xs = []int { 10, 20, 30 };\n    let total = 0;\n    for i in 0..xs.len() {\n        if let Some(v) = xs[i] {\n            total = total + v;\n        }\n    }\n    xs.free();\n    print(total);\n}\n",
+    )
+    .expect("the fixture must be writable");
+    let exe = dir.join("hello-lld");
+    let built = Command::new(common::yashyc())
+        .env("YASHY_LLD", &lld)
+        .args(["build", "--linker=lld"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("the yashyc CLI must be runnable");
+    assert!(
+        built.status.success(),
+        "the direct lld link must succeed:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let output = run_or_skip(&exe).expect("the directly linked executable must run");
+    assert!(output.status.success(), "the directly linked executable must exit 0");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "60\n");
+}

@@ -1421,9 +1421,11 @@ claimed green here.
   supplies it) and `--emit-object <dir>` writes `unit-NN.o` per module;
   pinned by `--test emit_object`, the link itself still going through the
   C driver. Coverage gained its CI job (below) and the LLVM 20 profile
-  runtime name. Still owed: the linker/sysroot abstraction with no C
-  driver in the link, ThinLTO/PGO on `llvm-*` tools alone, the signed
-  toolchain package, and the clean-machine matrix.
+  runtime name. Still owed: direct linking beyond Linux ELF executables
+  (the `--linker=lld` path landed 2026-12-08 for that shape, with the
+  sysroot and startup files queried from clang), ThinLTO/PGO on
+  `llvm-*` tools alone, the signed toolchain package, and the
+  clean-machine matrix.
 
 ## Plan obligations deferred with exceptions (2026-11-26)
 

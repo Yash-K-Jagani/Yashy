@@ -39,7 +39,7 @@ use yashy_driver::{
     check_and_verify_timed, check_and_verify_timed_with_features, compile_hir_timed, detect,
     diagnostic_json, load_and_check_exports_timed, load_and_check_exports_timed_with_features,
     opt_report, resolve_opt, span_json, stack_report, timed, BuildOptions, CommandKind, CpuTarget,
-    ObjectEmitter, OptLevel, TimingRow,
+    LinkerChoice, ObjectEmitter, OptLevel, TimingRow,
 };
 use yashy_manifest::{Lockfile, Manifest};
 use yashy_verify::{
@@ -63,7 +63,7 @@ const OPTIONS: VerifyOptions = VerifyOptions {
 
 const USAGE: &str = "\
 usage:
-  yashyc build <file.ya> [-o <out>] [-O0|-O1|-O2|-O3] [--cpu <tier>] [--fast-math] [--release] [--no-lto] [--pgo] [--emit-ir] [--opt-report[=json]] [--timings] [--jobs <n>] [--no-opt=<pass>] [--opt-list] [--no-verify] [--stdlib-source] [--runtime-source] [--target <triple>] [--reproducible]
+  yashyc build <file.ya> [-o <out>] [-O0|-O1|-O2|-O3] [--cpu <tier>] [--fast-math] [--release] [--no-lto] [--pgo] [--emit-ir] [--opt-report[=json]] [--timings] [--jobs <n>] [--no-opt=<pass>] [--opt-list] [--linker=<lld|clang>] [--no-verify] [--stdlib-source] [--runtime-source] [--target <triple>] [--reproducible]
   yashyc run <file.ya> [-O0|-O1|-O2|-O3] [--cpu <tier>] [--fast-math] [--release] [--no-lto] [--timings] [--jobs <n>] [--no-opt=<pass>] [--no-verify] [--stdlib-source] [--runtime-source] [--target <triple>] [--reproducible] [--debug] [--sandbox] [--json] [--allow-read <path>] [--allow-write <path>] [--time <ms>] [--memory <mb>] [--output-cap <bytes>] [-- <args>...]
   yashyc tasks <file.ya> [-- <args>...]
   yashyc check <file.ya> [--json] [--timings] [--jobs <n>]
@@ -166,6 +166,9 @@ usage:
                them and the bench row each is held to. For bisecting only: none
                of them changes what a program prints
   --opt-list   list the optimization passes in order with their bench rows
+  --linker=<lld|clang>  link Linux ELF executables with ld.lld directly (no C
+                driver at the link step), or keep the default clang link.
+                $YASHY_LLD overrides the search (beside clang, then PATH)
   --inventory  with `verify`: list every `extern` declaration, `unsafe` call,
                and `unsafe` block, with the reason for each; never changes the exit code
   --certificates <file>  with `verify`: write one certificate per proof obligation,
@@ -460,6 +463,8 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
     // A read-through remote cache to consult on a local miss. `None` is
     // the default build: no network in the path at all.
     let mut cache_remote: Option<String> = None;
+    // `--linker=lld`: link with ld.lld directly (Linux ELF executables).
+    let mut linker_choice = LinkerChoice::Clang;
     // Print the registry and stop; no input is needed.
     let mut opt_list = false;
     // `--opt-report` prints why decisions survived and stops. `None` is "not
@@ -630,6 +635,16 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
                     disabled.push(pass.to_string());
                 } else if let Some(value) = other.strip_prefix("--cache-remote=") {
                     cache_remote = Some(value.to_string());
+                } else if let Some(value) = other.strip_prefix("--linker=") {
+                    match value {
+                        "clang" => linker_choice = LinkerChoice::Clang,
+                        "lld" => linker_choice = LinkerChoice::Lld,
+                        _ => {
+                            return stopped(usage_error(&format!(
+                                "`--linker={value}` is not a linker; valid linkers: clang, lld"
+                            )))
+                        }
+                    }
                 } else if let Some(value) = other.strip_prefix("--opt-report=") {
                     match value {
                         "json" => opt_report_flag = Some(true),
@@ -1207,6 +1222,7 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
         bounds,
         intern,
         cache_remote,
+        linker: linker_choice,
         release,
         lto: release && !no_lto,
         pgo,
@@ -3042,7 +3058,11 @@ fn run_as(args: &[String], mode: RunMode) -> ExitCode {
             {
                 build_args.push(argument.clone())
             }
-            other if other.starts_with("--no-opt=") || other.starts_with("--cache-remote=") => {
+            other
+                if other.starts_with("--no-opt=")
+                    || other.starts_with("--cache-remote=")
+                    || other.starts_with("--linker=") =>
+            {
                 build_args.push(argument.clone())
             }
             other if OptLevel::parse(other).is_some() => build_args.push(argument.clone()),

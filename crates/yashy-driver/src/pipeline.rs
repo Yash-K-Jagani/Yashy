@@ -1431,6 +1431,21 @@ pub enum ObjectEmitter {
     Llc,
 }
 
+/// Which tool performs the final link: the `clang` driver (the default,
+/// every target), or `ld.lld` invoked directly with the sysroot and
+/// startup files the selected clang reports. The direct path exists for
+/// toolchain-light machines: objects are still compiled with `clang -c`
+/// (or `llc`), but no C driver is involved in the link itself. It is
+/// deliberately narrow — Linux ELF executables only, no shared/static/
+/// instrumented/PGO links — and refuses everything else by name rather
+/// than linking it wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LinkerChoice {
+    #[default]
+    Clang,
+    Lld,
+}
+
 /// Everything a caller chooses about a build, apart from the source and the
 /// output path.
 ///
@@ -1553,6 +1568,9 @@ pub struct BuildOptions {
     /// Which tool emits per-module objects: `clang` by default, `llc`
     /// when `--object-emitter llc` asks for the Phase 11C path.
     pub object_emitter: ObjectEmitter,
+    /// Link executables with `ld.lld` directly instead of through the
+    /// `clang` driver; see [`LinkerChoice`]. Off by default.
+    pub linker: LinkerChoice,
     /// Also write the per-module objects to this directory, one stable
     /// `unit-NN.o` per source file, before linking (`--emit-object`).
     pub emit_objects_to: Option<PathBuf>,
@@ -1585,6 +1603,7 @@ impl Default for BuildOptions {
             target: host_target_triple(),
             reproducible: false,
             object_emitter: ObjectEmitter::Clang,
+            linker: LinkerChoice::Clang,
             emit_objects_to: None,
         }
     }
@@ -2812,6 +2831,39 @@ pub fn compile_hir_timed(
         return Ok(());
     }
 
+    if options.linker == LinkerChoice::Lld {
+        if options.pgo || options.shared || instrumented {
+            return Err(vec![toolchain_diagnostic(
+                entry_name,
+                "`--linker=lld` does not support PGO, shared-library or instrumented \
+                 (sanitizer/coverage) builds; use the default clang link"
+                    .to_string(),
+            )]);
+        }
+        direct_lld_link(
+            toolchain,
+            sources,
+            hir,
+            &options,
+            target,
+            &native_inputs,
+            runtime_objects.as_deref(),
+            &runtime_dir,
+            out,
+            entry_name,
+            epoch.as_deref(),
+            timings,
+        )?;
+        if !options.runtime_source {
+            if let (Some(store), Some(key)) = (&cache, &key) {
+                // A cached binary is only written after the link succeeded,
+                // exactly as on the driver path below.
+                let _ = store.put_binary(key, out);
+            }
+        }
+        return Ok(());
+    }
+
     let link = |extra: &[String],
                 output: &Path,
                 what: &str,
@@ -2894,6 +2946,290 @@ fn sanitizer_flags(value: Option<&str>) -> &'static [&'static str] {
         Some(value) if !value.is_empty() && value != "0" => &FLAGS,
         _ => &[],
     }
+}
+
+/// Link an executable with `ld.lld` directly, no C driver at the link step.
+///
+/// Objects are produced exactly as the archive path produces them
+/// (`compile_object` per `.ll` or C input), then `ld.lld` runs with the
+/// sysroot, startup files and library search paths the selected clang
+/// reports for this target — the driver answers those queries, so the
+/// direct link cannot drift from the toolchain the objects were built
+/// for. PIE when the PIC startup variants exist, non-PIE otherwise (the
+/// plain `crtbegin.o` relocations refuse a PIE link). Anything outside
+/// Linux ELF executables is refused by name before any tool runs.
+#[allow(clippy::too_many_arguments)]
+fn direct_lld_link(
+    toolchain: &Toolchain,
+    sources: &SourceMap,
+    hir: &HirProgram,
+    options: &BuildOptions,
+    target: &str,
+    native_inputs: &[PathBuf],
+    runtime_objects: Option<&[PathBuf]>,
+    runtime_dir: &Path,
+    out: &Path,
+    entry_name: &str,
+    epoch: Option<&str>,
+    timings: &mut Vec<TimingRow>,
+) -> Result<(), Vec<Diagnostic>> {
+    let (machine, interpreter) = if target.starts_with("x86_64") && target.contains("linux") {
+        ("elf_x86_64", "/lib64/ld-linux-x86-64.so.2")
+    } else if target.starts_with("aarch64") && target.contains("linux") {
+        ("elf_aarch64", "/lib/ld-linux-aarch64.so.1")
+    } else {
+        return Err(vec![toolchain_diagnostic(
+            entry_name,
+            format!(
+                "`--linker=lld` supports Linux ELF executables only; target `{target}` \
+                 must use the default clang link"
+            ),
+        )]);
+    };
+    let Some(lld) = find_lld(toolchain) else {
+        return Err(vec![toolchain_diagnostic(
+            entry_name,
+            "cannot find `ld.lld` for `--linker=lld`: looked beside the selected clang, \
+             on `PATH`, and at $YASHY_LLD; install lld or use the default clang link"
+                .to_string(),
+        )]);
+    };
+
+    // Objects first: every `.ll` and C input becomes an object with the
+    // ordinary compile step; `.o`/`.a` inputs pass through. C inputs are
+    // always compiled by clang here (llc cannot spell them).
+    let scratch = out
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(".yashy")
+        .join(format!("lld-{}", std::process::id()));
+    ensure_dir(&scratch, entry_name)?;
+    let clang_options = BuildOptions {
+        object_emitter: ObjectEmitter::Clang,
+        ..options.clone()
+    };
+    let compile_to = |source: &Path, object: &Path, extra: &[String]| -> Result<(), Vec<Diagnostic>> {
+        compile_object(toolchain, source, object, target, &clang_options, epoch, entry_name, extra)
+    };
+    let mut objects: Vec<PathBuf> = Vec::new();
+    for (index, input) in native_inputs.iter().enumerate() {
+        if input.extension().and_then(|e| e.to_str()) == Some("ll") {
+            let object = scratch.join(format!("unit-{index}.o"));
+            compile_to(input, &object, &[])?;
+            objects.push(object);
+        } else {
+            objects.push(input.clone());
+        }
+    }
+    match runtime_objects {
+        Some(runtime) => objects.extend(runtime.iter().cloned()),
+        None => {
+            let include = format!("-I{}", display(runtime_dir));
+            for (index, name) in RUNTIME_SOURCE_NAMES.iter().enumerate() {
+                let object = scratch.join(format!("runtime-{index}.o"));
+                compile_to(&runtime_dir.join(name), &object, &[include.clone()])?;
+                objects.push(object);
+            }
+        }
+    }
+    let (native_includes, native_lib_dirs) = native_dirs(sources);
+    let mut libraries: Vec<String> = Vec::new();
+    for input in link_inputs(hir, sources) {
+        let path = PathBuf::from(&input);
+        match path.extension().and_then(|e| e.to_str()) {
+            Some("c" | "cc" | "cpp") => {
+                let index = objects.len();
+                let object = scratch.join(format!("native-{index}.o"));
+                let includes: Vec<String> = native_includes
+                    .iter()
+                    .map(|dir| format!("-I{}", display(dir)))
+                    .collect();
+                compile_to(&path, &object, &includes)?;
+                objects.push(object);
+            }
+            _ => objects.push(path),
+        }
+    }
+    libraries.extend(link_directives(hir));
+    libraries.extend(native_libraries(sources, target, &native_lib_dirs));
+    for flag in platform_library_flags(target) {
+        let flag = flag.to_string();
+        if !libraries.contains(&flag) {
+            libraries.push(flag);
+        }
+    }
+    // The C library is implicit under the clang driver and explicit here:
+    // `crt1.o`'s entry calls `__libc_start_main` from nowhere else.
+    if !libraries.iter().any(|flag| flag == "-lc") {
+        libraries.push("-lc".to_string());
+    }
+
+    // Sysroot and startup files, as the selected clang reports them.
+    let sysroot = clang_sysroot(toolchain, target);
+    let pie = clang_print_file(toolchain, target, "crtbeginS.o")
+        .is_some()
+        && clang_print_file(toolchain, target, "crtendS.o").is_some();
+    let begin_name = if pie { "crtbeginS.o" } else { "crtbegin.o" };
+    let end_name = if pie { "crtendS.o" } else { "crtend.o" };
+    let mut crt = |name: &str| -> Result<PathBuf, Vec<Diagnostic>> {
+        clang_print_file(toolchain, target, name).ok_or_else(|| {
+            vec![toolchain_diagnostic(
+                entry_name,
+                format!(
+                    "the selected clang cannot locate `{name}` for `--linker=lld` \
+                     (queried with `--target={target} -print-file-name={name}`)"
+                ),
+            )]
+        })
+    };
+    let crt1 = crt("crt1.o")?;
+    let crti = crt("crti.o")?;
+    let crtbegin = crt(begin_name)?;
+    let crtend = crt(end_name)?;
+    let crtn = crt("crtn.o")?;
+
+    let mut args: Vec<String> = vec!["-m".to_string(), machine.to_string()];
+    if sysroot != "/" {
+        args.push(format!("--sysroot={sysroot}"));
+    }
+    args.push(format!("-dynamic-linker={interpreter}"));
+    args.push("--hash-style=gnu".to_string());
+    args.push(if pie { "-pie".to_string() } else { "-no-pie".to_string() });
+    args.push(display(&crt1));
+    args.push(display(&crti));
+    args.push(display(&crtbegin));
+    for object in &objects {
+        args.push(display(object));
+    }
+    args.push(display(&crtend));
+    args.push(display(&crtn));
+    for dir in clang_search_dirs(toolchain, target, &sysroot) {
+        args.push(format!("-L{}", display(&dir)));
+    }
+    for dir in &native_lib_dirs {
+        args.push(format!("-L{}", display(dir)));
+    }
+    args.extend(libraries);
+    args.push("-o".to_string());
+    args.push(display(out));
+
+    if std::env::var("YASHY_DEBUG_LINK").is_ok() {
+        eprintln!("LINK (lld): {}", args.join(" "));
+    }
+    let mut command = Command::new(&lld);
+    command.args(&args);
+    if let Some(epoch) = epoch {
+        command.env("SOURCE_DATE_EPOCH", epoch);
+    }
+    let result = timed(timings, "link", || command.output());
+    let remove_scratch = |ok: bool| {
+        if ok {
+            let _ = fs::remove_dir_all(&scratch);
+        }
+    };
+    match result {
+        Ok(output) if output.status.success() => {
+            remove_scratch(true);
+            Ok(())
+        }
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let summary = linker_summary(&stdout, &stderr).unwrap_or("no output from the tool");
+            Err(vec![toolchain_diagnostic(
+                entry_name,
+                format!("`{}` failed while linking: {summary}", lld.display()),
+            )])
+        }
+        Err(error) => Err(vec![toolchain_diagnostic(
+            entry_name,
+            format!("could not run `{}` while linking: {error}", lld.display()),
+        )]),
+    }
+}
+
+/// Find `ld.lld`: `$YASHY_LLD`, beside the selected clang, then `PATH`.
+fn find_lld(toolchain: &Toolchain) -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("YASHY_LLD") {
+        let path = PathBuf::from(explicit);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(parent) = toolchain.llc.parent() {
+        candidates.push(parent.to_path_buf());
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        candidates.extend(std::env::split_paths(&path));
+    }
+    for dir in candidates {
+        for name in ["ld.lld.exe", "ld.lld"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Run the selected clang for one `-print-*` query and return its
+/// trimmed stdout, when it answers successfully.
+fn clang_query(toolchain: &Toolchain, target: &str, flag: &str) -> Option<String> {
+    let output = Command::new(&toolchain.llc)
+        .args([format!("--target={target}"), flag.to_string()])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// The sysroot the selected clang reports for `target`, or `/`.
+fn clang_sysroot(toolchain: &Toolchain, target: &str) -> String {
+    match clang_query(toolchain, target, "-print-sysroot") {
+        Some(root) if !root.is_empty() => root,
+        _ => "/".to_string(),
+    }
+}
+
+/// One startup file as the selected clang locates it, when it exists.
+fn clang_print_file(toolchain: &Toolchain, target: &str, name: &str) -> Option<PathBuf> {
+    let flag = format!("-print-file-name={name}");
+    let printed = clang_query(toolchain, target, &flag)?;
+    let path = PathBuf::from(printed);
+    path.is_file().then_some(path)
+}
+
+/// The library search directories the selected clang reports, with the
+/// `=` sysroot placeholder resolved against `sysroot`.
+fn clang_search_dirs(toolchain: &Toolchain, target: &str, sysroot: &str) -> Vec<PathBuf> {
+    let Some(output) = clang_query(toolchain, target, "-print-search-dirs") else {
+        return Vec::new();
+    };
+    let mut dirs = Vec::new();
+    for line in output.lines() {
+        let Some(rest) = line.strip_prefix("libraries:") else {
+            continue;
+        };
+        let list = rest.trim().strip_prefix('=').unwrap_or(rest.trim());
+        for entry in list.split(':') {
+            if entry.is_empty() {
+                continue;
+            }
+            let path = if sysroot == "/" {
+                PathBuf::from(entry)
+            } else {
+                Path::new(sysroot).join(entry.trim_start_matches('/'))
+            };
+            if path.is_dir() {
+                dirs.push(path);
+            }
+        }
+    }
+    dirs
 }
 
 /// The `clang` command line for one link, without the timing wrapper.
