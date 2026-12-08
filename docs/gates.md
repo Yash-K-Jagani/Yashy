@@ -1353,9 +1353,11 @@ claimed green here.
   struct, so the integration test now matches it.
 - **Still owed and named**: LLVM pass-level vector IR assertions,
   interleaved two-OS benchmark rows for `fib`/`loop`/feature rows,
-  the PGO training corpus and BOLT, the
-  optional distributed cache (`remote.rs`, `cache_server.rs`, `remote_cache.rs`),
-  and `--opt-report` v2. These stay in the 11B plan and the list below.
+  the PGO training corpus and BOLT, and `--opt-report` v2. These stay in
+  the 11B plan and the list below. (The distributed cache also landed
+  2026-12-08: `yashy_cache::remote` + `yashyc cache serve` +
+  `--cache-remote`, read-through and verified — see the remote-cache
+  test.)
   Landed 2026-12-08 from this list: loop-check hoisting for range loops
   (the contracts walk proves `for i in 0..xs.len()` indices in range,
   so the check is deleted rather than merely unreported) and the
@@ -1482,7 +1484,7 @@ dropped:
   borrow-by-default receivers and field-level moves.
 - Phase 11B: LLVM pass-level vector IR assertions,
   interleaved two-OS benchmark rows, PGO profile
-  corpus, BOLT, distributed cache, opt-report v2. (Loop-check hoisting for
+  corpus, BOLT, opt-report v2. (Loop-check hoisting for
   range loops and the `bounds` pass registration landed 2026-12-08; SROA/
   GVN/loop passes are LLVM-owned — see the still-owed row above.) The per-module incremental
   link now has dated green rows above (2026-12-03).

@@ -7,9 +7,25 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct CacheKey(pub [u8; 32]);
 
+pub mod remote;
+
 impl CacheKey {
     pub fn hex(&self) -> String {
         self.0.iter().map(|b| format!("{:02x}", b)).collect()
+    }
+
+    /// The key a 64-digit hex string names, or `None` when it is not one.
+    pub fn from_hex(text: &str) -> Option<CacheKey> {
+        if text.len() != 64 {
+            return None;
+        }
+        let mut bytes = [0u8; 32];
+        for (index, pair) in text.as_bytes().chunks(2).enumerate() {
+            let hi = char::from(pair[0]).to_digit(16)?;
+            let lo = char::from(pair[1]).to_digit(16)?;
+            bytes[index] = ((hi << 4) | lo) as u8;
+        }
+        Some(CacheKey(bytes))
     }
 }
 

@@ -862,6 +862,7 @@ Codes: `E1503`
 Tests:
 
 - `crates/yashy-sema/tests/iterators.rs`
+- `crates/yashy-sema/tests/trait_bounds.rs`
 
 ## `TRAIT-5`
 

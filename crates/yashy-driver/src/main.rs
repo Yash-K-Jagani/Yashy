@@ -457,6 +457,9 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
     // Registered optimization passes the user asked to disable. Validated
     // after parsing, so one message can list every pass that exists.
     let mut disabled: Vec<String> = Vec::new();
+    // A read-through remote cache to consult on a local miss. `None` is
+    // the default build: no network in the path at all.
+    let mut cache_remote: Option<String> = None;
     // Print the registry and stop; no input is needed.
     let mut opt_list = false;
     // `--opt-report` prints why decisions survived and stops. `None` is "not
@@ -625,6 +628,8 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
                     }
                 } else if let Some(pass) = other.strip_prefix("--no-opt=") {
                     disabled.push(pass.to_string());
+                } else if let Some(value) = other.strip_prefix("--cache-remote=") {
+                    cache_remote = Some(value.to_string());
                 } else if let Some(value) = other.strip_prefix("--opt-report=") {
                     match value {
                         "json" => opt_report_flag = Some(true),
@@ -1201,6 +1206,7 @@ fn build_measured(command: CommandKind, args: &[String]) -> BuildOutcome {
         facts,
         bounds,
         intern,
+        cache_remote,
         release,
         lto: release && !no_lto,
         pgo,
@@ -3036,7 +3042,9 @@ fn run_as(args: &[String], mode: RunMode) -> ExitCode {
             {
                 build_args.push(argument.clone())
             }
-            other if other.starts_with("--no-opt=") => build_args.push(argument.clone()),
+            other if other.starts_with("--no-opt=") || other.starts_with("--cache-remote=") => {
+                build_args.push(argument.clone())
+            }
             other if OptLevel::parse(other).is_some() => build_args.push(argument.clone()),
             other if other.starts_with('-') => {
                 return usage_error(&format!("unknown option `{other}` for `run`"))
@@ -4016,8 +4024,26 @@ fn tokens(args: &[String]) -> ExitCode {
 /// whether the store holds a matching entry. A stale entry is an error: the
 /// whole point of key v2 is that every input is named, so a mismatch is a bug.
 fn cache_cmd(args: &[String]) -> ExitCode {
+    if args.first().map(String::as_str) == Some("serve") {
+        // `yashyc cache serve <dir> <port>`: a loopback read-through
+        // cache server over one store directory. Port 0 asks the OS for
+        // a free port and prints it.
+        let (Some(dir), Some(port)) = (args.get(1), args.get(2)) else {
+            return usage_error("usage: yashyc cache serve <dir> <port>");
+        };
+        let Ok(port) = port.parse::<u16>() else {
+            return usage_error("`cache serve` needs a port number");
+        };
+        return match yashy_driver::cache_server::serve(PathBuf::from(dir), port) {
+            Ok(()) => exit_code(EXIT_OK),
+            Err(error) => {
+                eprintln!("error: cache server failed: {error}");
+                exit_code(EXIT_USAGE)
+            }
+        };
+    }
     if args.first().map(String::as_str) != Some("verify") {
-        return usage_error("usage: yashyc cache verify <file.ya>");
+        return usage_error("usage: yashyc cache verify <file.ya> | yashyc cache serve <dir> <port>");
     }
     let Some(path) = args.get(1) else {
         return usage_error("`cache verify` needs a file");

@@ -1530,6 +1530,11 @@ pub struct BuildOptions {
     /// miss, an unreadable cache or a failed write all fall back to emitting,
     /// because a cache is an optimization and never a requirement.
     pub ir_cache: bool,
+    /// A read-through remote cache base URL (`http://host:port`); see
+    /// [`yashy_cache::remote`]. `None` (the default) means no network in
+    /// the build path at all. A remote hit is verified against its stored
+    /// checksum before it is trusted, and every failure is a miss.
+    pub cache_remote: Option<String>,
     /// The triple this build is for.
     ///
     /// The host unless `--target` says otherwise. It is the *only* input the
@@ -1576,6 +1581,7 @@ impl Default for BuildOptions {
             async_: true,
             jobs: 0,
             ir_cache: true,
+            cache_remote: None,
             target: host_target_triple(),
             reproducible: false,
             object_emitter: ObjectEmitter::Clang,
@@ -2465,6 +2471,24 @@ pub fn compile_hir_timed(
             .and_then(|bytes| decode_units(&bytes)),
         _ => None,
     };
+    // Read-through: a local miss asks the remote (when one was named),
+    // the fetched bytes are verified inside `Remote::fetch` and seeded
+    // into the local store, and anything that does not decode as this
+    // program's units falls through to the ordinary local build below.
+    let remote = options
+        .cache_remote
+        .as_deref()
+        .and_then(yashy_cache::remote::Remote::new);
+    let cached_units = match cached_units {
+        Some(units) => Some(units),
+        None => match (&cache, &key, &remote) {
+            (Some(store), Some(key), Some(remote)) => remote.fetch(key).and_then(|bytes| {
+                let _ = store.put(key, &bytes);
+                decode_units(&bytes)
+            }),
+            _ => None,
+        },
+    };
     let expected = units.len().max(1);
     let (ir_texts, hit) = match cached_units {
         Some(texts) if texts.len() == expected => {
@@ -2496,8 +2520,13 @@ pub fn compile_hir_timed(
             });
             if let (Some(store), Some(key)) = (&cache, &key) {
                 // A cache that cannot be written is a lost optimization, not
-                // a build failure.
-                let _ = store.put(key, &encode_units(&texts));
+                // a build failure. The same bytes go to the remote when one
+                // was named, so the next machine's miss becomes a hit.
+                let encoded = encode_units(&texts);
+                let _ = store.put(key, &encoded);
+                if let Some(remote) = &remote {
+                    let _ = remote.store(key, &encoded);
+                }
             }
             (texts, false)
         }

@@ -42,6 +42,7 @@ yashyc build lib.ya --emit=staticlib
 | `--stack-report[=json]` | Show only the allocation placements from the same report: site, stack/heap and the reason. See [The optimization report](#the-optimization-report). |
 | `--emit-ir` | Print LLVM IR and stop; do not link. With `--debug-info` the dump is the annotated debug IR: the same metadata a debug build links, so the variable and type tables can be inspected without a toolchain. |
 | `--stdlib-source` | Derive the program from source instead of reusing cached IR. The IR cache is neither read nor written, for bisecting a suspected cache problem. |
+| `--cache-remote <url>` | Consult a read-through remote cache (`http://host:port`) on a local IR-cache miss, and publish each locally built entry to it. Opt-in and best-effort: every failure is a miss, and a fetched entry is used only when its stored checksum verifies. See [The remote cache](#the-remote-cache). |
 | `--runtime-source` | Compile the runtime's C sources instead of linking the archive the compiler was built with. A development path for comparing the two; it is never the default. |
 | `--no-verify` | Build without the verifier and stamp `<output>.unverified`. Refused for a program with a contract, or when `YASHY_REQUIRE_VERIFY` is set. See [`--no-verify`](#--no-verify). |
 | `--timings` | Print how long each pipeline phase took. See [Timings](#timings). |
@@ -853,6 +854,20 @@ those inputs produce. The cache shares
 [`YASHY_CACHE_DIR`](#environment) with the runtime objects and the package
 store. `--stdlib-source` neither reads nor writes it and prints no `ir_cache`
 line.
+
+### The remote cache
+
+`yashyc cache serve <dir> <port>` serves one cache store directory on
+loopback (`127.0.0.1` only; port `0` picks a free port and prints it).
+A build with `--cache-remote http://host:port` asks that server for an
+entry on a local miss, verifies the bytes against the entry's stored
+checksum before trusting them, seeds the local store, and publishes
+each entry it builds itself. There is no network in the default build
+path: without the flag nothing connects anywhere, and with it every
+failure — unreachable server, timeout, corrupt entry — is an ordinary
+miss and an ordinary build. The checksum guards against corruption,
+not against a hostile server: point the flag only at servers you
+trust, and never in CI.
 
 `stdlib_modules=N` counts the modules the build loaded from the standard
 library. The stdlib is not ambient: the loader adds only modules the program

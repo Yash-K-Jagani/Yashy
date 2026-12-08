@@ -18,6 +18,7 @@ pub mod audit;
 pub mod approval;
 pub mod bench;
 pub mod bridge;
+pub mod cache_server;
 pub mod capability_check;
 pub mod c_header_emit;
 pub mod cfg;
