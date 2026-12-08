@@ -35,10 +35,10 @@ fn range_filter_worker(Channel[[]int] jobs, Channel[[]int] out, fn (int) -> bool
 }
 
 fn range_fold_worker(
-    Channel[[]int] jobs,
-    Channel[int] out,
-    fn (int, int) -> int combine,
-    int initial,
+Channel[[]int] jobs,
+Channel[int] out,
+fn (int, int) -> int combine,
+int initial,
 ) {
     if let Some(chunk) = jobs.recv() {
         let total = initial;
@@ -93,8 +93,12 @@ pub fn map([]int values, int workers, fn (int) -> int transform) -> []int {
         while index < range_start + len {
             const slot = values[index];
             const value = switch slot {
-                case Some(number) { number }
-                case None { 0 }
+                case Some(number) {
+                    number
+                }
+                case None {
+                    0
+                }
             };
             chunk.push(value);
             index = index + 1;
@@ -194,8 +198,12 @@ pub fn filter([]int values, int workers, fn (int) -> bool keep) -> []int {
         while index < range_start + len {
             const slot = values[index];
             const value = switch slot {
-                case Some(number) { number }
-                case None { 0 }
+                case Some(number) {
+                    number
+                }
+                case None {
+                    0
+                }
             };
             chunk.push(value);
             index = index + 1;
@@ -273,8 +281,12 @@ pub fn par_fold([]int values, int workers, int initial, fn (int, int) -> int com
         while index < range_start + len {
             const slot = values[index];
             const value = switch slot {
-                case Some(number) { number }
-                case None { 0 }
+                case Some(number) {
+                    number
+                }
+                case None {
+                    0
+                }
             };
             chunk.push(value);
             index = index + 1;
