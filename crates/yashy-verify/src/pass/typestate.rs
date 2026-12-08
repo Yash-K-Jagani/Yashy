@@ -599,6 +599,7 @@ fn check_hold_fn(function: &HirFn, out: &mut Vec<Diagnostic>) {
         held: &mut held,
         edges: Vec::new(),
         reported: Vec::new(),
+        generations: Vec::new(),
     };
     walker.block(&function.body);
 }
@@ -613,6 +614,9 @@ struct HoldWalker<'a> {
     /// Unordered lock pairs already reported, so one inversion is one
     /// diagnostic even if the reversed nesting is spelled twice.
     reported: Vec<(String, String)>,
+    /// Bindings initialized from `generation()` on a condvar, mapped to the
+    /// receiver's root binding name, for the `E2004` predicate lint.
+    generations: Vec<(String, String)>,
 }
 
 impl HoldWalker<'_> {
@@ -649,6 +653,7 @@ impl HoldWalker<'_> {
         match stmt {
             HirStmt::Var { name, init, .. } | HirStmt::Const { name, init, .. } => {
                 self.note_init(name, init);
+                self.note_generation(name, init);
                 self.expr(init);
             }
             HirStmt::Defer { body, .. } => {
@@ -834,6 +839,63 @@ impl HoldWalker<'_> {
         }
     }
 
+    /// Remember a binding initialized from `generation()` on a condvar, for
+    /// the `E2004` predicate lint.
+    fn note_generation(&mut self, name: &str, init: &HirExpr) {
+        let HirExpr::Call { callee, args, .. } = init else {
+            return;
+        };
+        if method_leaf(callee) != "generation" {
+            return;
+        }
+        let Some(receiver) = args.first() else {
+            return;
+        };
+        if !is_condvar_expr(receiver) {
+            return;
+        }
+        if let Some(root) = receiver_root(receiver) {
+            self.generations.push((name.to_string(), root));
+        }
+    }
+
+    /// `E2004`: a `Condvar.wait` whose observed generation did not come from
+    /// `generation()` on the same condvar in this function. A plain binding
+    /// of unknown origin (a parameter, a copy) is not diagnosed; only
+    /// spellings that cannot be such a read are.
+    fn note_condvar_wait(&mut self, receiver: &HirExpr, observed: &HirExpr, span: Span) {
+        let HirExpr::Ident(path, ..) = root_ident(observed) else {
+            self.out.push(
+                Diagnostic::new(
+                    Severity::Warning,
+                    self.file,
+                    span,
+                    "bare `Condvar.wait`: pass the value `generation()` returned on this condvar",
+                )
+                .with_code(codes::CONDVAR_BARE_WAIT),
+            );
+            return;
+        };
+        let (Some(root), Some(binding)) = (receiver_root(receiver), path.first()) else {
+            return;
+        };
+        let wrong_condvar = match self.generations.iter().find(|(b, _)| b == binding) {
+            Some((_, gen_root)) => gen_root != &root,
+            None => false,
+        };
+        if wrong_condvar {
+            self.out.push(
+                Diagnostic::new(
+                    Severity::Warning,
+                    self.file,
+                    span,
+                    "`Condvar.wait` given a generation read from a different condvar",
+                )
+                .with_code(codes::CONDVAR_BARE_WAIT),
+            );
+        }
+    }
+
     fn note_init(&mut self, name: &str, init: &HirExpr) {
         let HirExpr::Call { callee, .. } = init else {
             return;
@@ -853,10 +915,8 @@ impl HoldWalker<'_> {
 
     fn expr(&mut self, expr: &HirExpr) {
         match expr {
-            HirExpr::Call {
-                callee, args, span, ..
-            } => {
-                match callee.last().map(|s| s.as_str()).unwrap_or("") {
+            HirExpr::Call { callee, args, span, .. } => {
+                match method_leaf(callee) {
                     "mutex_lock" | "lock" => {
                         if let Some(name) = first_arg_name(args) {
                             self.note_lock_order(&name, *span);
@@ -873,6 +933,15 @@ impl HoldWalker<'_> {
                     "mutex_unlock" | "unlock" | "free" | "dealloc" | "mutex_free" => {
                         if let Some(name) = first_arg_name(args) {
                             self.held.retain(|(held, ..)| held != &name);
+                        }
+                    }
+                    "wait" => {
+                        if let (Some(receiver), Some(observed)) =
+                            (args.first(), args.get(1))
+                        {
+                            if is_condvar_expr(receiver) {
+                                self.note_condvar_wait(receiver, observed, *span);
+                            }
                         }
                     }
                     _ => {}
@@ -960,6 +1029,31 @@ fn first_arg_name(args: &[HirExpr]) -> Option<String> {
         HirExpr::Ident(path, ..) if path.len() == 1 => path.first().cloned(),
         _ => None,
     }
+}
+
+/// The root binding name of a receiver expression: `cv` for `cv`,
+/// `self.cv` and `&cv`.
+fn receiver_root(expr: &HirExpr) -> Option<String> {
+    match root_ident(expr) {
+        HirExpr::Ident(path, ..) => path.first().cloned(),
+        HirExpr::AddrOf { name, .. } => Some(name.clone()),
+        HirExpr::FieldAccess { base, .. } => receiver_root(base),
+        _ => None,
+    }
+}
+
+/// Whether `expr` has the stdlib `Condvar` struct type (by final path
+/// segment, so test-local shapes count too).
+fn is_condvar_expr(expr: &HirExpr) -> bool {
+    use yashy_hir::ty::TypeKind;
+    matches!(&yashy_hir::hir::expr_ty(expr).kind, TypeKind::Struct(name) if name == "Condvar" || name.ends_with(".Condvar"))
+}
+
+/// The method name a call callee ends with: builtin callees are plain
+/// (`mutex_lock`), user methods are mangled `{type}.{method}`.
+fn method_leaf(callee: &[String]) -> &str {
+    let last = callee.last().map(|s| s.as_str()).unwrap_or("");
+    last.rsplit('.').next().unwrap_or(last)
 }
 
 /// The span of the first `await` a statement suspends at, if any.

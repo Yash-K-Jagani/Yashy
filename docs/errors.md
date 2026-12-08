@@ -131,6 +131,7 @@ the declaration or import involved when that is not obvious.
 | [E2001](errors/E2001.md) | unused import |
 | [E2002](errors/E2002.md) | unreachable code |
 | [E2003](errors/E2003.md) | unused parameter |
+| [E2004](errors/E2004.md) | condvar wait without a generation |
 | [E2100](errors/E2100.md) | doc comment with no item |
 | [E0802](errors/E0802.md) | import cycle |
 | [E0801](errors/E0801.md) | private item used from another module |

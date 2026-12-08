@@ -235,3 +235,63 @@ fn main() {
     let report = verify_source(source);
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
 }
+
+#[test]
+fn waiting_without_a_generation_is_a_lint_warning() {
+    let source = "\
+struct Condvar { id: int }
+impl Condvar {
+    pub fn generation(self) -> int { return self.id; }
+    pub fn wait(self, int observed) { }
+}
+fn main() {
+    let cv = Condvar { id: 0 };
+    cv.wait(0);
+}
+";
+    let report = verify_source(source);
+    for d in &report.diagnostics {
+        eprintln!("DIAG: code={:?} msg={}", d.code, d.message);
+    }
+    assert_eq!(codes(&report), vec!["E2004"], "{:?}", report.diagnostics);
+}
+
+#[test]
+fn waiting_on_a_generation_from_this_condvar_is_legal() {
+    let source = "\
+struct Condvar { id: int }
+impl Condvar {
+    pub fn generation(self) -> int { return self.id; }
+    pub fn wait(self, int observed) { }
+}
+fn main() {
+    let cv = Condvar { id: 0 };
+    const seen = cv.generation();
+    cv.wait(seen);
+}
+";
+    let report = verify_source(source);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn waiting_on_another_condvars_generation_is_a_lint_warning() {
+    let source = "\
+struct Condvar { id: int }
+impl Condvar {
+    pub fn generation(self) -> int { return self.id; }
+    pub fn wait(self, int observed) { }
+}
+fn main() {
+    let a = Condvar { id: 0 };
+    let b = Condvar { id: 1 };
+    const seen = a.generation();
+    b.wait(seen);
+}
+";
+    let report = verify_source(source);
+    for d in &report.diagnostics {
+        eprintln!("DIAG: code={:?} msg={}", d.code, d.message);
+    }
+    assert_eq!(codes(&report), vec!["E2004"], "{:?}", report.diagnostics);
+}

@@ -1080,9 +1080,10 @@ claimed green here.
   waits and tested under threads. Static lock-order checking landed
   2026-12-08 as `E1704`: the hold walker records each nesting edge in
   statement order (per function, branches kept separate until they join) and
-  reports a reversed nesting. `Locked[T]` as a language-level guard type and
-  the `Condvar` predicate lint remain; closes when those are diagnostics
-  rather than documentation.
+  reports a reversed nesting. The `Condvar` predicate lint landed 2026-12-08
+  as warning `E2004` (a wait whose observed generation did not come from
+  `generation()` on the same condvar in the same function). `Locked[T]` as a
+  language-level guard type remains; closes when it lands.
 
 - **Atomic verifier effect and generic `AtomicPtr[T]`** — owner: compiler/core.
   `AtomicI64`, `AtomicU64`, `AtomicBool` and an opaque `AtomicPtr` handle now

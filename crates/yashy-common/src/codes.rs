@@ -183,6 +183,9 @@ pub const ASYNC_TRAIT: &str = "E1703";
 pub const LOCK_ORDER_INVERSION: &str = "E1704";
 /// An `import` is never used.
 pub const UNUSED_IMPORT: &str = "E2001";
+/// A `Condvar.wait` whose observed generation did not come from
+/// `generation()` on the same condvar in this function.
+pub const CONDVAR_BARE_WAIT: &str = "E2004";
 /// `impl Trait for Type` names a trait that is not declared.
 pub const UNKNOWN_TRAIT: &str = "E1500";
 /// Two impls of one trait for one type.
@@ -893,6 +896,12 @@ pub const CODES: &[Code] = &[
         page: include_str!("../../../docs/errors/E2001.md"),
     },
     Code {
+        id: CONDVAR_BARE_WAIT,
+        title: "condvar wait without a generation",
+        summary: "`Condvar.wait` was not given the value `generation()` returned on the same condvar, so the wait can return before any signal it was meant to sleep for.",
+        page: include_str!("../../../docs/errors/E2004.md"),
+    },
+    Code {
         id: UNREACHABLE_CODE,
         title: "unreachable code",
         summary: "A statement cannot be reached.",
@@ -1133,6 +1142,7 @@ pub fn rule_for(id: &str) -> &'static str {
         SANDBOX_LIMIT => "SANDBOX-2",
         UNUSED_BINDING => "LINT-1",
         UNUSED_IMPORT => "LINT-2",
+        CONDVAR_BARE_WAIT => "LINT-5",
         UNREACHABLE_CODE => "LINT-3",
         UNUSED_PARAMETER => "LINT-4",
         DOC_COMMENT_MISPLACED => "DOC-1",

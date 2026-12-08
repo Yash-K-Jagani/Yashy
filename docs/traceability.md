@@ -406,6 +406,14 @@ Tests:
 
 - `crates/yashy-common/tests/catalog.rs`
 
+## `LINT-5`
+
+Codes: `E2004`
+
+Tests:
+
+- `crates/yashy-verify/tests/async.rs`
+
 ## `MACRO-1`
 
 Codes: `E1600`
