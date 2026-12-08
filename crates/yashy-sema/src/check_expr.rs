@@ -17169,6 +17169,14 @@ fn tuple_element_is_supported(kind: &TypeKind) -> bool {
             // Handles ride the same discipline as struct fields: the tuple
             // is Copy, so the handle may be aliased by copies and must be
             // freed exactly once through a binding.
+            | TypeKind::Mutex
+            | TypeKind::Channel(_)
+            // Pointer elements likewise; the verifier withholds
+            // bare-pointer facts from bodies that destructure or index a
+            // pointer tuple (see `pass::params`), so the copies a
+            // destructure mints cannot be optimized as if unique.
+            | TypeKind::Ptr(_)
+            | TypeKind::CPtr(_)
     ) || handle_field_admitted(kind)
     || matches!(
         kind,

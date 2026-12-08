@@ -119,10 +119,10 @@ struct Scan<'f> {
     params: &'f [yashy_hir::hir::HirParam],
     writes: Vec<bool>,
     escapes: Vec<bool>,
-    /// The body loaded or stored through a struct field of pointer type.
-    /// Such a field may name the same allocation as a bare pointer
-    /// parameter (both were copied in), so no uniqueness fact about any
-    /// pointer parameter survives it.
+    /// The body loaded a pointer through a struct field or a tuple
+    /// destructure/index. Such a load may name the same allocation as a
+    /// bare pointer parameter (both were copied in alongside it), so no
+    /// uniqueness fact about any pointer parameter survives it.
     saw_ptr_field: bool,
     /// Lambdas found while walking, to be analysed as functions of their own.
     lambdas: Vec<&'f HirFn>,
@@ -179,6 +179,16 @@ impl<'f> Scan<'f> {
     fn stmt(&mut self, stmt: &'f HirStmt) {
         match stmt {
             HirStmt::Expr(expr, ..) => self.expr(expr),
+            HirStmt::Destructure { pattern, init, .. } => {
+                if pattern
+                    .bindings()
+                    .iter()
+                    .any(|(_, ty)| matches!(ty.kind, TypeKind::Ptr(_) | TypeKind::CPtr(_)))
+                {
+                    self.saw_ptr_field = true;
+                }
+                self.expr(init);
+            }
             HirStmt::Const { init, .. }
             | HirStmt::Var { init, .. }
             | HirStmt::Destructure { init, .. } | HirStmt::LetElse { init, .. } => self.expr(init),
@@ -347,6 +357,12 @@ impl<'f> Scan<'f> {
                 }
             }
             HirExpr::Index { base, index, .. } => {
+                if matches!(
+                    yashy_hir::hir::expr_ty(expr).kind,
+                    TypeKind::Ptr(_) | TypeKind::CPtr(_)
+                ) {
+                    self.saw_ptr_field = true;
+                }
                 if self.bare_param(base).is_none() {
                     self.expr(base);
                 }
@@ -491,6 +507,25 @@ struct Box { ptr: *mut int }
 fn bump(Box b, *mut int p) -> int {
     b.ptr[0] = b.ptr[0] + 1;
     return p[0];
+}
+fn main() { }
+";
+        let facts = params_of(source, "bump").expect("bump has facts");
+        let attrs = facts.get(1).expect("the pointer parameter has facts");
+        assert!(!attrs.noalias);
+        assert!(!attrs.readonly);
+        assert!(attrs.nonnull);
+    }
+
+    #[test]
+    fn destructuring_a_pointer_tuple_suppresses_bare_pointer_facts() {
+        let source = "\
+fn bump((*mut int, int) pair, *mut int p) -> int {
+    let (held, value) = pair;
+    held[0] = held[0] + 1;
+    let result = p[0] + value;
+    held.free();
+    return result;
 }
 fn main() { }
 ";

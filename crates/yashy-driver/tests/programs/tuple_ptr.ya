@@ -1,0 +1,21 @@
+// A `*mut int` carried as a tuple element, destructured into a binding
+// that aliases a bare pointer parameter: the store through the tuple
+// element must be visible through the parameter (the verifier withholds
+// `noalias`/`readonly` there), and the cell is freed exactly once.
+
+import alloc;
+
+fn bump((*mut int, int) pair, *mut int p) -> int {
+    let (held, value) = pair;
+    held[0] = held[0] + 1;
+    let result = p[0];
+    held.free();
+    return result + value;
+}
+
+fn main() {
+    let cell = alloc_one(41);
+    let pair = (cell, 1);
+    const (alias, _) = pair;
+    print(bump(pair, alias));
+}

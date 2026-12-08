@@ -148,10 +148,10 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
         "fn main() { let pair = (mutex_new(), 41); let (held, value) = pair; held.lock(); held.unlock(); held.free(); }\n",
     );
     assert!(result.is_ok(), "{:?}", result.err());
-    assert_error(
+    let (result, _, _) = check_source(
         "fn main() { let pair = (alloc(1), 41); }\n",
-        "cannot hold",
     );
+    assert!(result.is_ok(), "{:?}", result.err());
     // A pointer struct field is admitted (the verifier withholds
     // bare-pointer facts from bodies that touch pointer fields); pointer
     // slice elements stay refused.
