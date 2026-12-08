@@ -579,6 +579,12 @@ fn a_channel_field_sends_and_receives() {
 }
 
 #[test]
+fn a_slice_of_channels_round_trips_values() {
+    let output = build_and_run("channel_slice");
+    assert_eq!(stdout_of(&output), "41\n");
+}
+
+#[test]
 fn a_mutex_field_is_admitted_but_other_handles_are_not() {
     let output = build_and_run("mutex_field");
     assert_eq!(stdout_of(&output), "2\n");

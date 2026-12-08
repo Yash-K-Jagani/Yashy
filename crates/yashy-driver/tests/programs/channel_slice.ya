@@ -1,0 +1,29 @@
+// A slice of channels: handles ride slice elements under the same
+// discipline as struct fields — indexing copies a handle out, each
+// element is freed exactly once through such a copy, and the backing
+// array is freed last.
+
+fn main() {
+    let Channel[int] a = chan_new(1);
+    let Channel[int] b = chan_new(1);
+    let xs = []Channel[int] { a, b };
+
+    if let Some(ch) = xs[0] {
+        ch.send(41);
+        if let Some(v) = ch.try_recv() {
+            print(v);
+        } else {
+            print(-1);
+        }
+    } else {
+        print(-2);
+    }
+
+    if let Some(ch) = xs[1] {
+        ch.free();
+    }
+    if let Some(ch) = xs[0] {
+        ch.free();
+    }
+    xs.free();
+}

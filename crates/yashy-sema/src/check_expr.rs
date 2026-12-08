@@ -10619,7 +10619,7 @@ impl<'src> Checker<'src> {
             "set" => Some(self.check_array_set(receiver_path, args, span)),
             "insert" => Some(self.check_array_insert(receiver_path, args, span)),
             "remove" => Some(self.check_array_remove(receiver_path, args, span)),
-            "clear" => Some(self.check_array_mutation(receiver_path, "slice_clear", span)),
+            "clear" => Some(self.check_array_clear(receiver_path, span)),
             "reserve" => Some(self.check_array_reserve(receiver_path, args, span)),
             "reverse" => Some(self.check_array_mutation(receiver_path, "slice_reverse", span)),
             "sort" => Some(self.check_array_sort(receiver_path, span)),
@@ -11698,6 +11698,26 @@ impl<'src> Checker<'src> {
         })
     }
 
+    /// `xs.clear()`: like the other mutations, but clearing a handle array
+    /// would drop every handle without freeing it (the runtime clear only
+    /// resets the length), so handle elements are refused here.
+    fn check_array_clear(
+        &mut self,
+        receiver_path: &[String],
+        span: Span,
+    ) -> Option<HirExpr> {
+        let (checked, ty) = self.check_array_receiver(receiver_path, span)?;
+        let element = Self::array_element(&ty)?;
+        if matches!(element.kind, TypeKind::Mutex | TypeKind::Channel(_)) {
+            self.error(
+                expr_span(&checked),
+                "clearing an array of handles would leak them: free each element first",
+            );
+            return None;
+        }
+        self.check_array_mutation(receiver_path, "slice_clear", span)
+    }
+
     /// `xs.sort()`, limited to `[]i64` in this phase.
     fn check_array_sort(&mut self, receiver_path: &[String], span: Span) -> Option<HirExpr> {
         let (checked, ty) = self.check_array_receiver(receiver_path, span)?;
@@ -11903,6 +11923,13 @@ impl<'src> Checker<'src> {
             self.error(
                 expr_span(&checked),
                 "setting a `string` element is not supported yet: the array owns the old reference, and the replacement would need a retain and a release",
+            );
+            return None;
+        }
+        if matches!(element.kind, TypeKind::Mutex | TypeKind::Channel(_)) {
+            self.error(
+                expr_span(&checked),
+                "setting a handle element is not supported yet: the array owns the old handle, and overwriting it would leak it; free it first",
             );
             return None;
         }
@@ -17087,6 +17114,12 @@ fn slice_element_is_operable(kind: &TypeKind) -> bool {
             | TypeKind::CUInt(_)
             | TypeKind::CFloat(_)
             | TypeKind::CSize
+            // Handles ride the same discipline as struct fields: the slice
+            // owns one copy of each handle, elements are freed through
+            // bound copies, and `set`/`clear` (which would drop a handle
+            // without freeing it) stay refused below.
+            | TypeKind::Mutex
+            | TypeKind::Channel(_)
     )
 }
 
@@ -17122,7 +17155,7 @@ fn map_key_is_supported(kind: &TypeKind) -> bool {
 
 /// The diagnostic for an element kind [`slice_element_is_operable`] rejects.
 fn unsupported_element_message(element: &Type) -> String {
-    format!("an array of `{element}` is not supported yet: only numbers, `bool` and `string` can be elements")
+    format!("an array of `{element}` is not supported yet: only numbers, `bool`, `string`, `Mutex` and `Channel` can be elements")
 }
 
 /// Split `p[i].field` into the pointer it starts from, its index, and the

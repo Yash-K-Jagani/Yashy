@@ -126,6 +126,20 @@ fn a_mutex_field_is_admitted_but_other_handles_are_not() {
         "enum E { A(Channel[int]) }\nfn main() { }\n",
         "cannot hold",
     );
+    // Handle slice elements are admitted for literal/push/index, but the
+    // operations that would drop a handle without freeing it are not.
+    let (result, _, _) = check_source(
+        "fn main() { let Channel[int] a = chan_new(1); let xs = []Channel[int] { a }; }\n",
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_error(
+        "fn main() { let Channel[int] a = chan_new(1); let xs = []Channel[int] { a }; xs.clear(); }\n",
+        "free each element first",
+    );
+    assert_error(
+        "fn main() { let Channel[int] a = chan_new(1); let Channel[int] b = chan_new(1); let xs = []Channel[int] { a }; xs.set(0, b); }\n",
+        "overwriting it would leak it",
+    );
 }
 
 #[test]
