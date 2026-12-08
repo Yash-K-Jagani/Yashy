@@ -409,12 +409,12 @@ The standard library is documented in [the reference page](stdlib.md).
 
 - `fn collect([]int values, int workers) -> []int`
 - `fn filter([]int values, int workers, fn(int) -> bool keep) -> []int`
-- `fn filter_worker(Channel[int] jobs, Channel[int] out, fn(int) -> bool keep, int items) -> void`
-- `fn fold_worker(Channel[int] jobs, Channel[int] out, fn(int, int) -> int combine, int items, int start) -> void`
 - `fn identity(int value) -> int`
 - `fn map([]int values, int workers, fn(int) -> int transform) -> []int`
-- `fn map_worker(Channel[int] jobs, Channel[int] out, fn(int) -> int transform, int items) -> void`
 - `fn par_fold([]int values, int workers, int initial, fn(int, int) -> int combine) -> int`
+- `fn range_filter_worker(Channel[[]int] jobs, Channel[[]int] out, fn(int) -> bool keep) -> void`
+- `fn range_fold_worker(Channel[[]int] jobs, Channel[int] out, fn(int, int) -> int combine, int initial) -> void`
+- `fn range_map_worker(Channel[[]int] jobs, Channel[[]int] out, fn(int) -> int transform) -> void`
 - `fn sum([]int values, int workers) -> int`
 ### `path`
 
@@ -548,6 +548,7 @@ The standard library is documented in [the reference page](stdlib.md).
 - `fn barrier(int parties) -> Barrier`
 - `fn code(Ordering ordering) -> int`
 - `fn condvar() -> Condvar`
+- `fn mutex_value[T](T initial) -> MutexValue[T]`
 - `fn once() -> Once`
 - `fn rwlock() -> RwLock`
 ### `term`

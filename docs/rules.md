@@ -14,6 +14,7 @@ Every catalog code names one rule. Rules enforced by construction — properties
 | `ASYNC-2` | [E1701](errors/E1701.md) | task handle escapes its scope |
 | `ASYNC-3` | [E1702](errors/E1702.md) | resource held across an await |
 | `ASYNC-4` | [E1703](errors/E1703.md) | async method in a trait |
+| `ASYNC-5` | [E1704](errors/E1704.md) | lock-order inversion |
 | `CALL-1` | [E0700](errors/E0700.md) | wrong argument count |
 | `CALL-2` | [E0701](errors/E0701.md) | unknown named argument |
 | `CALL-3` | [E0702](errors/E0702.md) | duplicate argument |
@@ -49,6 +50,7 @@ Every catalog code names one rule. Rules enforced by construction — properties
 | `LINT-2` | [E2001](errors/E2001.md) | unused import |
 | `LINT-3` | [E2002](errors/E2002.md) | unreachable code |
 | `LINT-4` | [E2003](errors/E2003.md) | unused parameter |
+| `LINT-5` | [E2004](errors/E2004.md) | condvar wait without a generation |
 | `MACRO-1` | [E1600](errors/E1600.md) | macro invocation matches no arm |
 | `MACRO-2` | [E1601](errors/E1601.md) | macro expansion limit exceeded |
 | `MACRO-3` | [E1602](errors/E1602.md) | macro metavariable kind mismatch |
