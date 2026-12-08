@@ -247,7 +247,9 @@ pub fn padding_bytes(name: &str, decls: &HirDecls) -> usize {
 /// in the backend (the layout walk sizes them as the bare pointer, and FFI
 /// already crossed them that way), but `Option` is a builtin with no
 /// declared name for this report to attach the fact to; a struct wrapping
-/// one reports through its field layout. Declared enums still carry tags.
+/// one reports through its field layout. Declared enums cannot use the
+/// niche yet: a pointer payload is refused as an aggregate field (the same
+/// aggregate-ownership restriction as `Locked[T]`).
 pub fn niche(_name: &str, _decls: &HirDecls) -> Option<String> {
     None
 }

@@ -1123,8 +1123,11 @@ claimed green here.
   re-derives size, alignment and every field offset from the backend's emitted
   aggregates and fails on a mismatch; `find` resolves enums as well as structs.
   Plain structs are now emitted largest-first with the chosen `order` and real
-  `saved` reported; declared representations keep declaration order. A used
-  niche remains open because the backend has no ABI-safe niche encoding.
+  `saved` reported; declared representations keep declaration order. The
+  null niche landed for `Option[*mut T]`/`Option[*const T]`/`Option[CPtr]`
+  on 2026-12-08 (bare pointer, the encoding FFI already used, so it is
+  ABI-safe by construction); a niche for declared enums remains blocked
+  on aggregate ownership — an enum field cannot hold `*mut T` yet.
 
 - **Runtime allocation routing** — **closed 2026-11-30.** Every allocator call in
   the six compiled C sources now goes through the allocator interface: tracked
@@ -1271,7 +1274,9 @@ claimed green here.
   the two-OS startup gate have the dated rows above. Still owed and named, not
   dropped: a used niche for declared enums (Task 1 Step 2; `Option[*mut T]`
   gained the null niche 2026-12-08 — bare pointer, the encoding FFI already
-  used — but user enums still carry tags). Landed since: real runtime size
+  used — but a declared enum cannot hold a `*mut T` payload yet: the
+  aggregate-ownership restriction refuses pointer fields, probed
+  2026-12-08). Landed since: real runtime size
   classes (2026-12-08 — pooled
   bins to 64 KiB behind a sized free, and the report's `size_class` now
   mirrors the allocator's own table), and the three feature rows' budget
@@ -1373,8 +1378,9 @@ Every checkbox in the active plans now has a closing note naming its condition.
 The following groups remain unimplemented and are tracked in those plans, not
 dropped:
 
-- Phase 11A: a used niche for declared enums remains (`Option[*mut T]`
-  has the null niche since 2026-12-08; user enums still carry tags). Real
+- Phase 11A: a used niche for declared enums remains blocked on aggregate
+  ownership (`Option[*mut T]` has the null niche since 2026-12-08; an enum
+  field cannot hold `*mut T` yet). Real
   runtime size
   classes landed 2026-12-08 (pooled bins to 64 KiB behind a sized free; the
   report's `size_class` mirrors the allocator's table), and the three
