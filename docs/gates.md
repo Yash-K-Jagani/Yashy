@@ -1411,8 +1411,11 @@ claimed green here.
   and attribute entries. The vector IR assertion and the BOLT
   script also landed 2026-12-08: `vector_ir.rs` asserts the vector add
   after `clang -O3` on a proved-index loop, and `scripts/bolt.sh` is
-  tools-gated — its skip path is exercised here, its present path first
-  runs where `llvm-bolt`/`perf` exist. The distributed cache also landed
+  tools-gated — its skip path is exercised here and in CI (Bench dispatch
+  48102413366, ubuntu-22.04: `SKIP bolt: missing: llvm-bolt`); its present
+  path first runs where `llvm-bolt` and a working `perf` exist (not the
+  development host's WSL, which has neither and no sudo, and not the
+  ubuntu-22.04 runner image, which lacks the package). The distributed cache also landed
   2026-12-08: `yashy_cache::remote` + `yashyc cache serve` +
   `--cache-remote`, read-through and verified — see the remote-cache
   test.)
