@@ -29,6 +29,7 @@
 #include "yashy_sched.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #if defined(_WIN32)
@@ -76,6 +77,8 @@ struct sched_chan {
     int closed;
     sched_task *recv_head, *recv_tail; /* FIFO of blocked receivers */
     sched_task *send_head, *send_tail; /* FIFO of blocked senders */
+    long long id;          /* runtime wrapper's creation id, for dumps */
+    sched_chan *next_all;  /* live-channel registry, for dumps */
 };
 
 typedef struct sched {
@@ -98,6 +101,11 @@ typedef struct sched {
 
 static sched g_sched;
 static void sched_run_until_ready(void);
+
+/* Every live channel, newest first. Maintained at creation/free so a
+ * state dump can enumerate channels no task is blocked on (the
+ * wrapper's owner may simply be holding one). */
+static sched_chan *g_chans_live = NULL;
 
 /* ---- Ready queue ------------------------------------------------------ */
 
@@ -279,6 +287,8 @@ sched_chan *yashy_sched_chan_new(long long capacity) {
         return NULL;
     }
     c->capacity = capacity;
+    c->next_all = g_chans_live;
+    g_chans_live = c;
     return c;
 }
 
@@ -286,8 +296,89 @@ void yashy_sched_chan_free(sched_chan *c) {
     if (c == NULL) {
         return;
     }
+    sched_chan **link = &g_chans_live;
+    while (*link != NULL && *link != c) {
+        link = &(*link)->next_all;
+    }
+    if (*link == c) {
+        *link = c->next_all;
+    }
     yashy_os_free(c->slots);
     yashy_os_free(c);
+}
+
+void yashy_sched_chan_set_id(sched_chan *chan, long long id) {
+    if (chan != NULL) {
+        chan->id = id;
+    }
+}
+
+long long yashy_sched_current_handle(void) {
+    if (!g_sched.active) {
+        return -2;
+    }
+    return g_sched.current != NULL ? g_sched.current->handle : 0;
+}
+
+/* One task row: handle, state, and why it is parked (or `-`). */
+static void sched_dump_task(FILE *out, const sched_task *t) {
+    if (t == NULL) {
+        return;
+    }
+    const char *state = "ready";
+    switch (t->state) {
+    case SCHED_RUNNING:
+        state = "running";
+        break;
+    case SCHED_BLOCKED:
+        state = "blocked";
+        break;
+    case SCHED_DONE:
+        state = "done";
+        break;
+    default:
+        break;
+    }
+    fprintf(out, "task %d %s", t->handle, state);
+    if (t->block_chan != NULL) {
+        fprintf(out, " chan=%lld %s%s", t->block_chan->id,
+                t->block_send ? "send" : "recv",
+                t->block_delivered ? " delivered" : "");
+    } else if (t->join_target != NULL) {
+        fprintf(out, " join=%d", t->join_target->handle);
+    } else if (t->wake_vclock >= 0 && t->state == SCHED_BLOCKED) {
+        fprintf(out, " sleep_until=%lld", t->wake_vclock);
+    } else {
+        fprintf(out, " -");
+    }
+    fprintf(out, "\n");
+}
+
+void yashy_sched_dump(FILE *out, long long seq) {
+    fprintf(out, "seq %lld\n", seq);
+    fprintf(out, "vclock %lld\n", g_sched.vclock);
+    sched_dump_task(out, g_sched.main_task);
+    for (long long i = 0; i < g_sched.task_count; i++) {
+        sched_dump_task(out, g_sched.tasks[i]);
+    }
+    for (sched_chan *c = g_chans_live; c != NULL; c = c->next_all) {
+        fprintf(out, "chan %lld count=%lld capacity=%lld closed=%d",
+                c->id, c->count, c->capacity, c->closed);
+        if (c->count > 0 && c->slot_size > 0) {
+            long long shown = c->slot_size > 64 ? 64 : c->slot_size;
+            fprintf(out, " items=");
+            for (long long i = 0; i < c->count; i++) {
+                long long slot = (c->head + i) % c->capacity;
+                if (i > 0) {
+                    fprintf(out, ",");
+                }
+                for (long long b = 0; b < shown; b++) {
+                    fprintf(out, "%02x", c->slots[slot * c->slot_size + b]);
+                }
+            }
+        }
+        fprintf(out, "\n");
+    }
 }
 
 int yashy_sched_spawn(yashy_thread_entry entry, const void *arg, long long arg_size) {

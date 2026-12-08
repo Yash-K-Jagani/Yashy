@@ -9,6 +9,8 @@
 
 #include "yashy_runtime.h"
 
+#include <stdio.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -35,6 +37,21 @@ void yashy_sched_chan_close(sched_chan *chan);
 /* The virtual millisecond clock, advanced only by the scheduler. */
 long long yashy_sched_now_ms(void);
 void yashy_sched_sleep(long long ms);
+
+/* The running task's handle (0 for main), or -2 when the scheduler is
+ * not active. The runtime's mutex wrappers record it as the lock
+ * holder so a state dump can name who holds each mutex. */
+long long yashy_sched_current_handle(void);
+
+/* Name a channel with the runtime wrapper's creation id, so a state
+ * dump's channel rows correlate with the trace's `ptr` field. */
+void yashy_sched_chan_set_id(sched_chan *chan, long long id);
+
+/* Write the scheduler state at trace sequence `seq` to `out`: the
+ * virtual clock, every task's state and block reason, and every live
+ * channel with its queued items. Used by the trace stop hook
+ * (`YASHY_TRACE_STOP_AT`) that checkpoint step-back replays to. */
+void yashy_sched_dump(FILE *out, long long seq);
 
 #ifdef __cplusplus
 }

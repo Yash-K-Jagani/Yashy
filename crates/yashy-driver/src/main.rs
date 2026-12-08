@@ -4184,6 +4184,7 @@ fn replay_cmd(args: &[String]) -> ExitCode {
     use yashy_driver::record;
     let mut trace_path: Option<PathBuf> = None;
     let mut source: Option<PathBuf> = None;
+    let mut to_seq: Option<usize> = None;
     let mut json = false;
     let mut iter = args.iter();
     while let Some(argument) = iter.next() {
@@ -4194,6 +4195,19 @@ fn replay_cmd(args: &[String]) -> ExitCode {
                     return usage_error("`--source` needs a file path");
                 };
                 source = Some(PathBuf::from(value));
+            }
+            "--to" => {
+                let Some(value) = iter.next() else {
+                    return usage_error("`--to` needs a sequence number");
+                };
+                match value.parse::<usize>() {
+                    Ok(seq) if seq > 0 => to_seq = Some(seq),
+                    _ => {
+                        return usage_error(&format!(
+                            "`--to` needs a positive sequence number, got `{value}`"
+                        ));
+                    }
+                }
             }
             other if other.starts_with('-') => {
                 return usage_error(&format!("unknown option `{other}` for `replay`"))
@@ -4216,8 +4230,8 @@ fn replay_cmd(args: &[String]) -> ExitCode {
             return exit_code(EXIT_USAGE);
         }
     };
-    if let Some(source_path) = source {
-        let text = match std::fs::read_to_string(&source_path) {
+    if let Some(source_path) = &source {
+        let text = match std::fs::read_to_string(source_path) {
             Ok(text) => text,
             Err(error) => {
                 eprintln!("error: cannot read {}: {error}", source_path.display());
@@ -4229,6 +4243,17 @@ fn replay_cmd(args: &[String]) -> ExitCode {
             return exit_code(EXIT_USAGE);
         }
     }
+    if let Some(seq) = to_seq {
+        // Step-back by restart-and-replay: re-run the program under
+        // the deterministic scheduler, stop it at the target event,
+        // verify the recorded prefix event by event, and show the
+        // scheduler state dumped at that point. A divergence is a
+        // refusal naming the first mismatched event, never a guess.
+        let Some(source_path) = &source else {
+            return usage_error("`replay --to` needs `--source` (the program to re-run)");
+        };
+        return replay_to(&trace, source_path, seq, json);
+    }
     if json {
         println!(
             "{{\"schema_version\":1,\"tool\":\"replay\",\"program_hash\":\"{}\",\"compiler_hash\":\"{}\",\"target\":\"{}\",\"events\":{}}}",
@@ -4239,6 +4264,119 @@ fn replay_cmd(args: &[String]) -> ExitCode {
         );
     } else {
         println!("{}", record::summary(&trace));
+    }
+    exit_code(EXIT_OK)
+}
+
+/// `replay --to <seq>`: re-run `source` deterministically, stop at
+/// trace sequence `seq`, verify the recorded event prefix, and print
+/// the scheduler state dumped there. The runtime's stop exit code is
+/// 86 (see `YASHY_TRACE_STOP_EXIT` in runtime.c).
+fn replay_to(
+    trace: &yashy_driver::record::Trace,
+    source: &Path,
+    seq: usize,
+    json: bool,
+) -> ExitCode {
+    use yashy_driver::record;
+    // The runtime's trailing `# dropped N` line is metadata, not an
+    // event; sequence numbers count only real events.
+    let recorded: &[String] = match trace.events.last() {
+        Some(last) if last.starts_with("# dropped") => &trace.events[..trace.events.len() - 1],
+        _ => &trace.events,
+    };
+    if seq > recorded.len() {
+        eprintln!(
+            "error: seq {seq} is past the recorded trace ({} events)",
+            recorded.len()
+        );
+        return exit_code(EXIT_USAGE);
+    }
+    let dir = std::env::temp_dir().join(format!("yashy-replay-{}", std::process::id()));
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        eprintln!("error: cannot create {}: {error}", dir.display());
+        return exit_code(EXIT_INTERNAL);
+    }
+    let binary = dir.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+    let events_path = dir.join("events.txt");
+    let state_path = dir.join("events.state");
+    let compiler = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(_) => return exit_code(EXIT_INTERNAL),
+    };
+    let built = Command::new(&compiler)
+        .arg("build")
+        .arg(source)
+        .arg("-o")
+        .arg(&binary)
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+    if !built {
+        return exit_code(EXIT_COMPILE_ERROR);
+    }
+    let run = Command::new(&binary)
+        .env("YASHY_DETERMINISTIC", "1")
+        .env("YASHY_DETERMINISTIC_SEED", "1700000000000")
+        .env("YASHY_TRACE_FILE", &events_path)
+        .env("YASHY_TRACE_STOP_AT", seq.to_string())
+        .env("YASHY_TRACE_DUMP", &state_path)
+        .status();
+    let stopped = matches!(run, Ok(status) if status.code() == Some(86));
+    let replay_text = match std::fs::read_to_string(&events_path) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("error: cannot read the replay trace: {error}");
+            return exit_code(EXIT_INTERNAL);
+        }
+    };
+    let mut replayed: Vec<String> = replay_text
+        .lines()
+        .map(|line| record::redact(&record::normalise(line)))
+        .collect();
+    if matches!(replayed.last().map(String::as_str), Some(last) if last.starts_with("# dropped")) {
+        replayed.pop();
+    }
+    if !stopped && replayed.len() < seq {
+        eprintln!(
+            "error: replay ended after {} events, before seq {seq}",
+            replayed.len()
+        );
+        return exit_code(EXIT_COMPILE_ERROR);
+    }
+    for (index, (want, got)) in recorded.iter().zip(replayed.iter()).take(seq).enumerate() {
+        if want != got {
+            eprintln!(
+                "error: replay diverged at seq {}: recorded `{want}`, replay produced `{got}`",
+                index + 1
+            );
+            return exit_code(EXIT_COMPILE_ERROR);
+        }
+    }
+    let state = match std::fs::read_to_string(&state_path) {
+        Ok(text) => text,
+        Err(_) => {
+            eprintln!(
+                "error: replay produced no state dump at seq {seq} \
+                 (the deterministic scheduler must be active to stop)"
+            );
+            return exit_code(EXIT_INTERNAL);
+        }
+    };
+    if json {
+        use yashy_common::json_rpc::{number, object, string, to_string, Value};
+        let lines: Vec<Value> = state.lines().map(|line| string(line)).collect();
+        let value = object([
+            ("schema_version", number(1)),
+            ("tool", string("replay")),
+            ("matched", number(seq as i64)),
+            ("events", number(recorded.len() as i64)),
+            ("state", Value::Arr(lines)),
+        ]);
+        println!("{}", to_string(&value));
+    } else {
+        print!("{state}");
+        println!("replay ok: stopped at seq {seq} of {} recorded events", recorded.len());
     }
     exit_code(EXIT_OK)
 }

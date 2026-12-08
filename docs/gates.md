@@ -178,6 +178,17 @@ measurable on shared runners whose sequential runs move ~25%.
 |---|---|---|---|---|---|
 | `--per-pass` on both operating systems | **closed 2026-12-07.** The suite has its `async_run_ms` row (20,000 awaited calls, in `ci.ps1`/`ci.sh` output and gated like the other run rows), and `benchmarks/per-pass.ps1` / `per-pass.sh` measure each pass interleaved: the row program is built with the pass on and off, then run in alternating-order pairs (7 pairs, medians), so drift lands on both sides. Recorded tables: Windows (facts +0.3%, escape +5.7%, intern 0.0%, async −0.2%) and Linux/WSL (facts +1.1%, escape +1.5%, intern 0.0%, async +0.6%) — every pass holds its row within 2% on the recorded runs (`yashy-bench --per-pass` exit 0 on both). One honest caveat: an earlier Linux recording under load showed escape at −5.9% (absolute times swung 124→102 ms between recordings), which is why the interleaved medians and not single runs are the record | benchmark owner | re-run `benchmarks/per-pass.ps1` / `per-pass.sh` in the Bench job |
 
+**Bench dispatch note 2026-12-08.** Two dispatched Bench runs then read
+`async_run_ms` at +22.9% and +58.8% over its 522.2 ms recording while every
+other row improved or held, on `windows-latest` hosts from a different pool
+than the recording. A local interleaved A/B (15 alternating rounds each)
+of an `async_run.ya` binary built by the pre-trace-slice compiler
+(`956cdd86`) against the current one measured medians 474.2 ms vs 483.0 ms
+(+1.9%, minima 468.4 vs 470.0) — no code regression; the row is pool
+variance beyond its documented band on those hosts. Re-dispatch on another
+host class before touching the baseline; bisect only if a same-host A/B
+moves.
+
 #### Compile-time regression detection — closed 2026-12-07
 
 `benchmarks/thresholds.bench` used to gate `*_compile_ms` at 20% (25% for
@@ -1045,9 +1056,22 @@ claimed green here.
   state, in-use allocator pool pages), the restore algorithm, the memory
   budget and the refusal cases, and phases the work as typed lock/channel
   trace events (landed 2026-12-08, kinds 10–13 above), then
-  capture/restore in deterministic mode, then DAP reverse stepping. The
-  row stays open until the `reverse_step` gate
-  passes; the design also records one plain limitation — a checkpoint
+  capture/restore in deterministic mode, then DAP reverse stepping.
+  **Phase 2a landed 2026-12-08 (restart-and-replay):** the runtime's
+  trace stop hook (`YASHY_TRACE_STOP_AT=<seq>`,
+  `YASHY_TRACE_DUMP=<file>`) stops a deterministic run at the target
+  event with exit code 86 after dumping scheduler state (virtual
+  clock, per-task state/block reason, live channels with queued
+  items) and lock holders; `yashyc replay --to <seq> --source <file>`
+  re-runs the program deterministically, verifies the recorded
+  prefix event by event (a divergence refuses by name), and prints
+  the dumped state. `--test reverse_step` pins the acquire/send/
+  receive stops over `lock_chan.ya`, the JSON form, and both refusals
+  (past-the-end and tampered recording). Still open in this row:
+  true checkpoints bounding the re-execution distance (phase 2b),
+  the heap-page snapshot, DAP reverse stepping (phase 3), and the
+  toolchain archive hash above. The design also records one plain
+  limitation — a checkpoint
   page cannot both avoid recording a secret and restore the bytes it was
   written to, so redacted spans make the affected step a refusal.
 

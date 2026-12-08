@@ -87,8 +87,16 @@ static long long yashy_trace_dropped = 0;
 static int yashy_trace_enabled = -1;
 static int yashy_trace_registered = 0;
 static const char *yashy_trace_path = NULL;
+/* `YASHY_TRACE_STOP_AT=<seq>`: after recording that sequence number,
+ * dump scheduler + lock state and stop the process with exit code
+ * `YASHY_TRACE_STOP_EXIT`. The driver uses it for checkpoint
+ * step-back by restart-and-replay; 0 (unset) never stops. */
+static long long yashy_trace_stop_at = 0;
+#define YASHY_TRACE_STOP_EXIT 86
 
 static void yashy_trace_flush(void);
+static void yashy_trace_stop_here(long long seq);
+static void yashy_mutex_dump_all(FILE *out);
 
 /* Thread-local storage and the two atomics the runtime needs, spelled once for
  * both compilers. MSVC's C front end rejects C11 `_Thread_local` and has none
@@ -118,6 +126,10 @@ static void yashy_trace_configure(void) {
     }
     yashy_trace_path = getenv("YASHY_TRACE_FILE");
     yashy_trace_enabled = yashy_trace_path != NULL && yashy_trace_path[0] != '\0';
+    {
+        const char *stop = getenv("YASHY_TRACE_STOP_AT");
+        yashy_trace_stop_at = stop != NULL ? atoll(stop) : 0;
+    }
     if (yashy_trace_enabled) {
         /* The table is 56 bytes per slot; keeping it static put a megabyte of
          * zeroes in every program's image. It exists only while a trace is
@@ -165,6 +177,13 @@ void yashy_trace_record(int kind, long long size, unsigned long long pc,
     } else {
         yashy_atomic_add(&yashy_trace_dropped, 1);
     }
+    /* The stop hook is checked only on the tracing path, so a program
+     * that never records a trace pays nothing for it. It fires only
+     * under the deterministic scheduler, whose state is the dump. */
+    if (yashy_trace_stop_at > 0 && slot + 1 == yashy_trace_stop_at &&
+        yashy_sched_active()) {
+        yashy_trace_stop_here(slot + 1);
+    }
 }
 
 static void yashy_trace_flush(void) {
@@ -185,6 +204,35 @@ static void yashy_trace_flush(void) {
     }
     fprintf(out, "# dropped %lld\n", yashy_trace_dropped);
     fclose(out);
+}
+
+/* The trace stop hook: flush the trace, dump scheduler and lock state
+ * to `YASHY_TRACE_DUMP` (default: the trace path plus `.state`), and
+ * stop with `YASHY_TRACE_STOP_EXIT`. `exit` (not `_exit`) so stdio
+ * buffers — the program's stdout included — flush; the atexit trace
+ * flush simply rewrites the identical table. */
+static void yashy_trace_stop_here(long long seq) {
+    yashy_trace_flush();
+    const char *dump_path = getenv("YASHY_TRACE_DUMP");
+    char *fallback = NULL;
+    if (dump_path == NULL && yashy_trace_path != NULL) {
+        size_t len = strlen(yashy_trace_path);
+        fallback = (char *)yashy_os_malloc(len + 8);
+        if (fallback != NULL) {
+            memcpy(fallback, yashy_trace_path, len);
+            memcpy(fallback + len, ".state", 7);
+            dump_path = fallback;
+        }
+    }
+    if (dump_path != NULL) {
+        FILE *out = fopen(dump_path, "w");
+        if (out != NULL) {
+            yashy_sched_dump(out, seq);
+            yashy_mutex_dump_all(out);
+            fclose(out);
+        }
+    }
+    exit(YASHY_TRACE_STOP_EXIT);
 }
 
 /* `yashy_str_release`, defined with the string type further down. The closure
@@ -4179,7 +4227,21 @@ static long long yashy_sync_trace_id(void) {
 struct yashy_mutex {
     yashy_os_lock lock;
     long long id;
+    /* Deterministic-scheduler handle of the current holder, -1 when
+     * free, -2 when the holder is not a scheduler task. Maintained
+     * only so a state dump can name the holder; the OS lock above is
+     * the actual exclusion. */
+    long long holder;
+    struct yashy_mutex *next_all; /* live-mutex registry, for dumps */
 };
+
+static yashy_mutex *yashy_mutexes_live = NULL;
+
+static void yashy_mutex_dump_all(FILE *out) {
+    for (yashy_mutex *m = yashy_mutexes_live; m != NULL; m = m->next_all) {
+        fprintf(out, "mutex %lld holder %lld\n", m->id, m->holder);
+    }
+}
 
 yashy_mutex *yashy_mutex_new(void) {
     yashy_mutex *mutex = (yashy_mutex *)yashy_os_malloc(sizeof *mutex);
@@ -4191,12 +4253,16 @@ yashy_mutex *yashy_mutex_new(void) {
         return NULL;
     }
     mutex->id = yashy_sync_trace_id();
+    mutex->holder = -1;
+    mutex->next_all = yashy_mutexes_live;
+    yashy_mutexes_live = mutex;
     return mutex;
 }
 
 void yashy_mutex_lock(yashy_mutex *mutex) {
     if (mutex != NULL) {
         yashy_os_lock_acquire(&mutex->lock);
+        mutex->holder = yashy_sched_current_handle();
         yashy_trace_record(YASHY_TRACE_LOCK_ACQUIRE, 0, YASHY_TRACE_CALLER(),
                            (unsigned long long)mutex->id);
     }
@@ -4204,6 +4270,7 @@ void yashy_mutex_lock(yashy_mutex *mutex) {
 
 void yashy_mutex_unlock(yashy_mutex *mutex) {
     if (mutex != NULL) {
+        mutex->holder = -1;
         yashy_os_lock_release(&mutex->lock);
         yashy_trace_record(YASHY_TRACE_LOCK_RELEASE, 0, YASHY_TRACE_CALLER(),
                            (unsigned long long)mutex->id);
@@ -4213,6 +4280,13 @@ void yashy_mutex_unlock(yashy_mutex *mutex) {
 void yashy_mutex_free(yashy_mutex *mutex) {
     if (mutex == NULL) {
         return;
+    }
+    yashy_mutex **link = &yashy_mutexes_live;
+    while (*link != NULL && *link != mutex) {
+        link = &(*link)->next_all;
+    }
+    if (*link == mutex) {
+        *link = mutex->next_all;
     }
     yashy_os_lock_destroy(&mutex->lock);
     yashy_os_free(mutex);
@@ -4436,6 +4510,7 @@ yashy_chan *yashy_chan_new(long long capacity) {
             yashy_os_free(chan);
             return NULL;
         }
+        yashy_sched_chan_set_id(chan->sched, chan->id);
         chan->capacity = capacity;
         chan->slot_size = 0;
         chan->slots = NULL;

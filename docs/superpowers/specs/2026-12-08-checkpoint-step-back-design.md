@@ -159,7 +159,13 @@ channel decisions, and the debugger cannot name what it stopped on.
    POSIX, bounded restart-and-replay on Windows per the platform
    split above), invoked by the driver every N events when recording
    in deterministic mode; format schema 2; restore refuses on hash
-   mismatch. Gate:
+   mismatch. *Phase 2a landed 2026-12-08 (restart-and-replay, both
+   OSes):* the trace stop hook dumps scheduler/lock state at a target
+   sequence and `yashyc replay --to <seq>` re-runs deterministically
+   to it, verifying the recorded prefix — `--test reverse_step`
+   passes. The re-execution distance is unbounded until true
+   checkpoints (2b) land; the dump covers scheduler and lock state,
+   not heap pages. Gate:
    `cargo test -p yashy-driver --test reverse_step` — a recorded
    multi-task program steps backward over a channel receive and a
    lock acquire, sees the same values forward stepping saw, resumes
