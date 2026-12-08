@@ -1,0 +1,27 @@
+// Lock and channel hand-offs under the deterministic scheduler: one
+// worker takes a mutex, releases it, and sends on a channel; main
+// receives the value and joins. The runtime trace must carry the
+// acquire/release/send/receive completions in that hand-off order,
+// identically on every deterministic run.
+fn worker(Mutex gate, Channel[int] ch) {
+    gate.lock();
+    gate.unlock();
+    ch.send(41);
+}
+
+fn main() {
+    let gate = mutex_new();
+    let Channel[int] ch = chan_new(4);
+    let handle = thread_spawn(worker, gate, ch);
+    switch ch.recv() {
+        case Some(value) {
+            print(value);
+        }
+        case None {
+            print(0 - 1);
+        }
+    }
+    thread_join(handle);
+    gate.free();
+    ch.free();
+}

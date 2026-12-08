@@ -4165,8 +4165,20 @@ static void yashy_os_cond_broadcast(yashy_os_cond *cond) {
 
 /* ---- Mutexes ---------------------------------------------------------- */
 
+/* Creation ids for the lock/channel trace events (kinds 10-13). One
+ * counter for both object kinds: the kind field already separates the
+ * namespaces, and a single sequence keeps every id unique. Ids are
+ * assigned at creation, which in deterministic mode happens in the
+ * same order on every run, so a trace compares over ids instead of
+ * raw addresses. */
+static long long yashy_sync_trace_next_id = 0;
+static long long yashy_sync_trace_id(void) {
+    return yashy_atomic_add(&yashy_sync_trace_next_id, 1) + 1;
+}
+
 struct yashy_mutex {
     yashy_os_lock lock;
+    long long id;
 };
 
 yashy_mutex *yashy_mutex_new(void) {
@@ -4178,18 +4190,23 @@ yashy_mutex *yashy_mutex_new(void) {
         yashy_os_free(mutex);
         return NULL;
     }
+    mutex->id = yashy_sync_trace_id();
     return mutex;
 }
 
 void yashy_mutex_lock(yashy_mutex *mutex) {
     if (mutex != NULL) {
         yashy_os_lock_acquire(&mutex->lock);
+        yashy_trace_record(YASHY_TRACE_LOCK_ACQUIRE, 0, YASHY_TRACE_CALLER(),
+                           (unsigned long long)mutex->id);
     }
 }
 
 void yashy_mutex_unlock(yashy_mutex *mutex) {
     if (mutex != NULL) {
         yashy_os_lock_release(&mutex->lock);
+        yashy_trace_record(YASHY_TRACE_LOCK_RELEASE, 0, YASHY_TRACE_CALLER(),
+                           (unsigned long long)mutex->id);
     }
 }
 
@@ -4401,6 +4418,7 @@ struct yashy_chan {
     long long head;
     long long count;
     int closed;
+    long long id;
 };
 
 yashy_chan *yashy_chan_new(long long capacity) {
@@ -4411,6 +4429,7 @@ yashy_chan *yashy_chan_new(long long capacity) {
     if (chan == NULL) {
         return NULL;
     }
+    chan->id = yashy_sync_trace_id();
     if (yashy_sched_active()) {
         chan->sched = yashy_sched_chan_new(capacity);
         if (chan->sched == NULL) {
@@ -4473,60 +4492,58 @@ char yashy_chan_send(yashy_chan *chan, const void *item, long long size) {
     if (chan == NULL || item == NULL || size <= 0) {
         return 0;
     }
+    char sent;
     if (chan->sched != NULL) {
-        return yashy_sched_chan_send(chan->sched, item, size);
-    }
-
-    yashy_os_lock_acquire(&chan->lock);
-    while (chan->count == chan->capacity && !chan->closed) {
-        yashy_os_cond_wait(&chan->not_full, &chan->lock);
-    }
-    if (chan->closed) {
+        sent = yashy_sched_chan_send(chan->sched, item, size);
+    } else {
+        sent = 0;
+        yashy_os_lock_acquire(&chan->lock);
+        while (chan->count == chan->capacity && !chan->closed) {
+            yashy_os_cond_wait(&chan->not_full, &chan->lock);
+        }
+        if (!chan->closed && yashy_chan_reserve(chan, size)) {
+            long long tail = (chan->head + chan->count) % chan->capacity;
+            memcpy(chan->slots + tail * chan->slot_size, item, (size_t)chan->slot_size);
+            chan->count++;
+            yashy_os_cond_signal(&chan->not_empty);
+            sent = 1;
+        }
         yashy_os_lock_release(&chan->lock);
-        return 0;
     }
-    if (!yashy_chan_reserve(chan, size)) {
-        yashy_os_lock_release(&chan->lock);
-        return 0;
-    }
-
-    long long tail = (chan->head + chan->count) % chan->capacity;
-    memcpy(chan->slots + tail * chan->slot_size, item, (size_t)chan->slot_size);
-    chan->count++;
-    yashy_os_cond_signal(&chan->not_empty);
-    yashy_os_lock_release(&chan->lock);
-    return 1;
+    yashy_trace_record(YASHY_TRACE_CHAN_SEND, sent ? size : 0, YASHY_TRACE_CALLER(),
+                       (unsigned long long)chan->id);
+    return sent;
 }
 
 char yashy_chan_recv(yashy_chan *chan, void *out_item, long long size) {
     if (chan == NULL || out_item == NULL || size <= 0) {
         return 0;
     }
+    char received;
     if (chan->sched != NULL) {
-        return yashy_sched_chan_recv(chan->sched, out_item, size);
-    }
-
-    yashy_os_lock_acquire(&chan->lock);
-    while (chan->count == 0 && !chan->closed) {
-        yashy_os_cond_wait(&chan->not_empty, &chan->lock);
-    }
-    if (chan->count == 0) {
-        /* Closed and drained. Queued values are never discarded by a close, so
-         * this is the only state in which a receive reports "no value". */
+        received = yashy_sched_chan_recv(chan->sched, out_item, size);
+    } else {
+        received = 0;
+        yashy_os_lock_acquire(&chan->lock);
+        while (chan->count == 0 && !chan->closed) {
+            yashy_os_cond_wait(&chan->not_empty, &chan->lock);
+        }
+        /* Closed and drained: count is 0 and reserved stays false, so a
+         * receive reports "no value". Queued values are never discarded
+         * by a close, so this is the only such state. */
+        if (chan->count > 0 && yashy_chan_reserve(chan, size)) {
+            memcpy(out_item, chan->slots + chan->head * chan->slot_size,
+                   (size_t)chan->slot_size);
+            chan->head = (chan->head + 1) % chan->capacity;
+            chan->count--;
+            yashy_os_cond_signal(&chan->not_full);
+            received = 1;
+        }
         yashy_os_lock_release(&chan->lock);
-        return 0;
     }
-    if (!yashy_chan_reserve(chan, size)) {
-        yashy_os_lock_release(&chan->lock);
-        return 0;
-    }
-
-    memcpy(out_item, chan->slots + chan->head * chan->slot_size, (size_t)chan->slot_size);
-    chan->head = (chan->head + 1) % chan->capacity;
-    chan->count--;
-    yashy_os_cond_signal(&chan->not_full);
-    yashy_os_lock_release(&chan->lock);
-    return 1;
+    yashy_trace_record(YASHY_TRACE_CHAN_RECV, received ? size : 0, YASHY_TRACE_CALLER(),
+                       (unsigned long long)chan->id);
+    return received;
 }
 
 /* The non-blocking form: reports 0 immediately when the ring is empty instead
@@ -4537,26 +4554,29 @@ char yashy_chan_try_recv(yashy_chan *chan, void *out_item, long long size) {
     if (chan == NULL || out_item == NULL || size <= 0) {
         return 0;
     }
+    char received;
     if (chan->sched != NULL) {
-        return yashy_sched_chan_try_recv(chan->sched, out_item, size);
-    }
-
-    yashy_os_lock_acquire(&chan->lock);
-    if (chan->count == 0) {
+        received = yashy_sched_chan_try_recv(chan->sched, out_item, size);
+    } else {
+        received = 0;
+        yashy_os_lock_acquire(&chan->lock);
+        if (chan->count > 0 && yashy_chan_reserve(chan, size)) {
+            memcpy(out_item, chan->slots + chan->head * chan->slot_size,
+                   (size_t)chan->slot_size);
+            chan->head = (chan->head + 1) % chan->capacity;
+            chan->count--;
+            yashy_os_cond_signal(&chan->not_full);
+            received = 1;
+        }
         yashy_os_lock_release(&chan->lock);
-        return 0;
     }
-    if (!yashy_chan_reserve(chan, size)) {
-        yashy_os_lock_release(&chan->lock);
-        return 0;
+    /* Only a transfer is an event: an empty poll changes no state and
+     * would flood the bounded table in a polling loop. */
+    if (received) {
+        yashy_trace_record(YASHY_TRACE_CHAN_RECV, size, YASHY_TRACE_CALLER(),
+                           (unsigned long long)chan->id);
     }
-
-    memcpy(out_item, chan->slots + chan->head * chan->slot_size, (size_t)chan->slot_size);
-    chan->head = (chan->head + 1) % chan->capacity;
-    chan->count--;
-    yashy_os_cond_signal(&chan->not_full);
-    yashy_os_lock_release(&chan->lock);
-    return 1;
+    return received;
 }
 
 void yashy_chan_close(yashy_chan *chan) {

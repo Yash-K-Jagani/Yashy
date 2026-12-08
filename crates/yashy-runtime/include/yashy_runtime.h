@@ -57,6 +57,19 @@ typedef struct yashy_str yashy_str;
  * blocks, which is the schedule a deterministic replay compares. */
 #define YASHY_TRACE_TASK_YIELD 8
 #define YASHY_TRACE_TASK_CREATE 9
+/* Lock and channel hand-offs (runtime.c): a mutex was acquired or
+ * released, a channel send or receive completed. Recorded at
+ * completion, so a blocking operation appears when it completes, not
+ * when it starts waiting. `ptr` carries the object's creation id
+ * (assigned in `yashy_mutex_new`/`yashy_chan_new`, stable across
+ * deterministic runs) and `size` the element size for a transfer that
+ * moved a value, 0 for a completion that did not (a send refused by a
+ * close, a receive on a closed-and-drained channel). A failed
+ * `try_recv` poll records nothing: it changes no state. */
+#define YASHY_TRACE_LOCK_ACQUIRE 10
+#define YASHY_TRACE_LOCK_RELEASE 11
+#define YASHY_TRACE_CHAN_SEND 12
+#define YASHY_TRACE_CHAN_RECV 13
 
 #ifndef YASHY_TRACE_CALLER
 #if defined(__clang__) || defined(__GNUC__)

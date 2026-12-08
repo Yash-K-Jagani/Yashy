@@ -270,3 +270,100 @@ fn deterministic_trace_records_the_task_schedule() {
         "create must precede run must precede end in {schedule:?}"
     );
 }
+
+#[test]
+fn deterministic_trace_records_lock_and_channel_handoffs() {
+    // The trace names the synchronization hand-offs themselves --
+    // lock acquire/release and channel send/receive completions over
+    // creation ids -- identically across deterministic runs, so a
+    // replay can be driven through lock and channel decisions and a
+    // debugger can name what it stopped on.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = work_dir("trace-lock-chan");
+    let binary = dir.join(format!("lockchan{}", std::env::consts::EXE_SUFFIX));
+    let build = Command::new(common::yashyc())
+        .arg("build")
+        .arg(root.join("crates/yashy-driver/tests/programs/deterministic/lock_chan.ya"))
+        .arg("-o")
+        .arg(&binary)
+        .env("YASHY_PATH", root.join("crates/yashy-stdlib/yashy"))
+        .current_dir(&root)
+        .output()
+        .expect("the compiler must run");
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+
+    let mut sequences: Vec<Vec<(u8, String)>> = Vec::new();
+    for index in 1..=2 {
+        let trace = dir.join(format!("lockchan{index}.txt"));
+        let run = Command::new(&binary)
+            .env("YASHY_DETERMINISTIC", "1")
+            .env("YASHY_DETERMINISTIC_SEED", "1700000000000")
+            .env("YASHY_TRACE_FILE", &trace)
+            .output()
+            .expect("the program must run");
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            "41\n",
+            "the traced run must keep the lock/channel program's output"
+        );
+        let text = fs::read_to_string(&trace).expect("the trace must exist");
+        let handoffs: Vec<(u8, String)> = text
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                if fields.len() < 5 {
+                    return None;
+                }
+                let kind: u8 = fields[1].parse().ok()?;
+                if ![10, 11, 12, 13].contains(&kind) {
+                    return None;
+                }
+                Some((kind, fields[4].to_string()))
+            })
+            .collect();
+        sequences.push(handoffs);
+    }
+    assert_eq!(sequences[0], sequences[1], "the recorded hand-offs diverged");
+    let handoffs = &sequences[0];
+
+    // Exactly one acquire/release pair on one mutex id and one
+    // send/receive pair on one channel id; the ids are creation ids,
+    // so the sequence is comparable across runs without normalising
+    // addresses.
+    let ids = |kind: u8| -> Vec<&String> {
+        handoffs
+            .iter()
+            .filter(|(k, _)| *k == kind)
+            .map(|(_, id)| id)
+            .collect()
+    };
+    let (acquires, releases, sends, receives) = (
+        ids(10),
+        ids(11),
+        ids(12),
+        ids(13),
+    );
+    assert_eq!(acquires.len(), 1, "one lock acquire expected: {handoffs:?}");
+    assert_eq!(releases.len(), 1, "one lock release expected: {handoffs:?}");
+    assert_eq!(sends.len(), 1, "one channel send expected: {handoffs:?}");
+    assert_eq!(receives.len(), 1, "one channel receive expected: {handoffs:?}");
+    assert_eq!(
+        acquires[0], releases[0],
+        "acquire and release must name the same mutex"
+    );
+    assert_eq!(
+        sends[0], receives[0],
+        "send and receive must name the same channel"
+    );
+    let pos = |kind: u8| {
+        handoffs
+            .iter()
+            .position(|&(k, _)| k == kind)
+            .expect("the event must be present")
+    };
+    assert!(
+        pos(10) < pos(11) && pos(11) < pos(12) && pos(12) < pos(13),
+        "acquire, release, send, receive must complete in hand-off order: {handoffs:?}"
+    );
+}

@@ -488,6 +488,10 @@ pub fn parse_events(text: &str) -> (Vec<Event>, u64) {
             7 => "alloc_uninit",
             8 => "task_yield",
             9 => "task_create",
+            10 => "lock_acquire",
+            11 => "lock_release",
+            12 => "chan_send",
+            13 => "chan_recv",
             _ => continue,
         };
         let stack = fields

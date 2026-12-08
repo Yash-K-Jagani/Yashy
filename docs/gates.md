@@ -1043,8 +1043,9 @@ claimed green here.
   the checkpoint contents (scheduler/fiber stacks, channel queues, lock
   state, in-use allocator pool pages), the restore algorithm, the memory
   budget and the refusal cases, and phases the work as typed lock/channel
-  trace events, then capture/restore in deterministic mode, then DAP
-  reverse stepping. The row stays open until the `reverse_step` gate
+  trace events (landed 2026-12-08, kinds 10–13 above), then
+  capture/restore in deterministic mode, then DAP reverse stepping. The
+  row stays open until the `reverse_step` gate
   passes; the design also records one plain limitation — a checkpoint
   page cannot both avoid recording a secret and restore the bytes it was
   written to, so redacted spans make the affected step a refusal.
@@ -1071,6 +1072,15 @@ claimed green here.
   create→run→end for a detached worker and an identical recorded schedule
   across runs. The 1-vs-4 comparison stays over program output by design
   (the observable contract); the trace now also carries the task ids.
+  **Lock/channel trace events (2026-12-08, checkpoint design phase 1):**
+  the runtime records lock acquire(10)/release(11) and channel
+  send(12)/receive(13) completions over per-object creation ids
+  (assigned in `yashy_mutex_new`/`yashy_chan_new`, stable across
+  deterministic runs), `ptr` carrying the id and `size` the element
+  size for a transfer that moved a value. A failed `try_recv` poll
+  records nothing. `deterministic_trace_records_lock_and_channel_handoffs`
+  pins acquire→release→send→receive over `lock_chan.ya` and an
+  identical recorded hand-off sequence across runs.
 
 - **TSan differential and remaining race kinds** — owner: compiler/verify.
   The corpus harness proves E1701, E1702 and a clean program. The seeded
