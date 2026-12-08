@@ -139,7 +139,19 @@ For a slice, the length has to be one the domain knows — a literal, or a
 binding whose initializer is written down. On a slice *parameter* the length is
 not a fact the domain has, so a clause such as `requires 0 < xs.len()` does not
 remove the check; there the other suggested fix applies, and `for value in xs`
-removes the index (and its check) instead.
+removes the index (and its check) instead. The range spelling counts too:
+`for i in 0..xs.len()` proves `i` against the very slice being ranged, whatever
+its length is, so that check goes as well.
+
+## BOLT
+
+BOLT is a post-link rewriter, not a Yashy pass: `scripts/bolt.sh`
+profiles the PGO corpus under `perf`, rewrites each binary with
+`llvm-bolt`, and reports the size and median-time delta (correctness
+first — an optimized binary that prints a different answer fails the
+script). It is Linux/ELF only in practice, and self-skips with a SKIP
+line when `llvm-bolt` or `perf` is unavailable or the kernel refuses
+sampling, so it never gates a machine that cannot run it.
 
 ## Related
 

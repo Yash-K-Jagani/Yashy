@@ -190,6 +190,17 @@ jobs:
           set -o pipefail
           BENCH_RUNS=5 sh scripts/pgo.sh benchmarks/build/pgo-linux.txt 2>&1 | tee pgo-output.txt
 
+      # BOLT post-link optimization over the same corpus. The script
+      # self-skips (exit 0, SKIP line in the log) when llvm-bolt/perf are
+      # absent or the kernel refuses sampling; when the tools are present
+      # it is a correctness gate, like the PGO step.
+      - name: BOLT report (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -o pipefail
+          sh scripts/bolt.sh benchmarks/build/bolt-linux.txt 2>&1 | tee bolt-output.txt
+
       # The phase's constraint is "both operating systems or it is not done —
       # including PGO, where the profile file format differs". The Linux script
       # proves the ELF half; this one proves the PE half, on the same checked-in
@@ -245,6 +256,8 @@ jobs:
             sanitizer-output.txt
             pgo-output.txt
             pgo-output-windows.txt
+            bolt-output.txt
             benchmarks/build/pgo-linux.txt
             benchmarks/build/pgo-windows.txt
+            benchmarks/build/bolt-linux.txt
           if-no-files-found: warn
