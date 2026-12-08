@@ -40,7 +40,7 @@ pub use ffi::gen_ffi_call;
 pub use fn_gen::{
     fn_return_repr, gen_extern_decl, gen_fn, gen_fn_decl, gen_main, gen_main_with_symbol,
 };
-pub use ir::{llvm_type_string, repr_type, variant_payload_index, variant_tag};
+pub use ir::{llvm_type_string, option_is_niche, repr_type, variant_payload_index, variant_tag};
 pub use module::data_layout;
 pub use module::host_target_triple;
 pub use module::{FnOptReport, Module, OptKind, OptNote, OptReport, VariantRepr};

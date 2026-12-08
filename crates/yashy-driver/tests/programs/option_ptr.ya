@@ -1,0 +1,51 @@
+// `Option[*mut int]` uses the null niche: `None` is a null pointer and
+// `Some(p)` is `p` itself, with no tag word. Construction, matching, and
+// `?` all read the pointer directly.
+
+import alloc;
+
+fn deref_or(Option[*mut int] o, int fallback) -> int {
+    return switch o {
+        case Some(p) { p[0] }
+        case None { fallback }
+    };
+}
+
+fn pick_one(*mut int p) -> Option[*mut int] {
+    return Some(p);
+}
+
+fn unwrap_or_zero(Option[*mut int] o) -> Option[int] {
+    const p = o?;
+    let value = p[0];
+    p.free();
+    return Some(value);
+}
+
+fn show(Option[int] o) -> int {
+    return switch o {
+        case Some(v) { v }
+        case None { 0 - 1 }
+    };
+}
+
+fn main() {
+    let a = alloc_one(41);
+    const first = pick_one(a);
+    let shown = 0 - 1;
+    if let Some(p) = first {
+        shown = p[0];
+        p.free();
+    }
+    print(shown);
+
+    let Option[*mut int] none1 = None;
+    print(deref_or(none1, 7));
+
+    let b = alloc_one(42);
+    const second = pick_one(b);
+    print(show(unwrap_or_zero(second)));
+
+    let Option[*mut int] none2 = None;
+    print(show(unwrap_or_zero(none2)));
+}

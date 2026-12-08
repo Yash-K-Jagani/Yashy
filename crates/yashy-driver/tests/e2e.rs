@@ -573,6 +573,12 @@ fn slice_reserve_preallocates_and_keeps_elements() {
 }
 
 #[test]
+fn option_of_pointer_uses_the_null_niche() {
+    let output = build_and_run("option_ptr");
+    assert_eq!(stdout_of(&output), "41\n7\n42\n-1\n");
+}
+
+#[test]
 fn array_query_methods_answer_in_options() {
     let output = build_and_run("array_query");
     assert_eq!(

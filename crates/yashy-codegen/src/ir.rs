@@ -124,7 +124,13 @@ pub fn llvm_type_string(t: &TypeKind) -> String {
 pub fn repr_type(t: &TypeKind) -> String {
     match t {
         TypeKind::Str => "%yashy_str".to_string(),
-        TypeKind::Option(inner) => format!("{{ i8, {} }}", field_repr(&inner.kind)),
+        TypeKind::Option(inner) => {
+            if option_is_niche(t) {
+                field_repr(&inner.kind)
+            } else {
+                format!("{{ i8, {} }}", field_repr(&inner.kind))
+            }
+        }
         TypeKind::Result(ok, err) => {
             format!(
                 "{{ i8, {}, {} }}",
@@ -254,6 +260,15 @@ pub fn size_of(kind: &TypeKind) -> u64 {
     }
 }
 
+/// Whether `Option[T]` uses the null niche: `None` is a null pointer and
+/// `Some(p)` is `p` itself, with no tag word. Only pointer payloads
+/// qualify, and those already cross `extern "C"` as bare pointers
+/// (`ffi::c_type`), so the internal and C spellings agree by construction —
+/// the encoding is ABI-safe because the boundary already speaks it.
+pub fn option_is_niche(ty: &TypeKind) -> bool {
+    matches!(ty, TypeKind::Option(inner) if matches!(inner.kind, TypeKind::Ptr(_) | TypeKind::CPtr(_)))
+}
+
 /// The tag constant for a variant pattern of a scrutinee type.
 ///
 /// `Option`: `None` = 0, `Some` = 1. `Result`: `Ok` = 0, `Err` = 1. A user
@@ -265,6 +280,7 @@ pub fn variant_tag(
     user: Option<&[VariantRepr]>,
 ) -> Option<u8> {
     match scrutinee {
+        TypeKind::Option(_) if option_is_niche(scrutinee) => None,
         TypeKind::Option(_) => match variant {
             "None" => Some(0),
             "Some" => Some(1),
@@ -295,7 +311,9 @@ pub fn variant_payload_index(
     user: Option<&[VariantRepr]>,
 ) -> Option<u32> {
     match scrutinee {
-        TypeKind::Option(_) if variant == "Some" => Some(1),
+        TypeKind::Option(_) if variant == "Some" => {
+            Some(if option_is_niche(scrutinee) { 0 } else { 1 })
+        }
         TypeKind::Result(_, _) if variant == "Ok" => Some(1),
         TypeKind::Result(_, _) if variant == "Err" => Some(2),
         TypeKind::Enum(_) => {

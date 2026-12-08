@@ -1269,8 +1269,10 @@ claimed green here.
   closed 2026-11-29 (`audit --alloc` reports zero direct-libc sites); the
   trait, size classes and the stack-promoted view ship; the 1M-key map row and
   the two-OS startup gate have the dated rows above. Still owed and named, not
-  dropped: a used niche (Task 1 Step 2, the backend has no ABI-safe niche
-  encoding). Landed since: real runtime size classes (2026-12-08 — pooled
+  dropped: a used niche for declared enums (Task 1 Step 2; `Option[*mut T]`
+  gained the null niche 2026-12-08 — bare pointer, the encoding FFI already
+  used — but user enums still carry tags). Landed since: real runtime size
+  classes (2026-12-08 — pooled
   bins to 64 KiB behind a sized free, and the report's `size_class` now
   mirrors the allocator's own table), and the three feature rows' budget
   (all closed 2026-12-07/08 inside their gates on both OSes; see the
@@ -1371,7 +1373,9 @@ Every checkbox in the active plans now has a closing note naming its condition.
 The following groups remain unimplemented and are tracked in those plans, not
 dropped:
 
-- Phase 11A: a used niche (no ABI-safe encoding) remains. Real runtime size
+- Phase 11A: a used niche for declared enums remains (`Option[*mut T]`
+  has the null niche since 2026-12-08; user enums still carry tags). Real
+  runtime size
   classes landed 2026-12-08 (pooled bins to 64 KiB behind a sized free; the
   report's `size_class` mirrors the allocator's table), and the three
   feature rows closed 2026-12-07/08 inside their gates on both OSes

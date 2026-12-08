@@ -1219,12 +1219,17 @@ pub fn gen_expr(ctx: &mut FnCtx<'_>, expr: &HirExpr) -> GenValue {
                             span: yashy_common::Span::new(0, 0),
                         }));
                         let option = crate::fixed::gen_index(ctx, base, index, &option_ty);
-                        let option_repr = crate::ir::repr_type(&option_ty);
-                        let payload = ctx.tmp();
-                        ctx.push(format!(
-                            "{payload} = extractvalue {option_repr} {}, 1",
-                            option.value
-                        ));
+                        let payload = if crate::ir::option_is_niche(&option_ty) {
+                            option.value.clone()
+                        } else {
+                            let option_repr = crate::ir::repr_type(&option_ty);
+                            let payload = ctx.tmp();
+                            ctx.push(format!(
+                                "{payload} = extractvalue {option_repr} {}, 1",
+                                option.value
+                            ));
+                            payload
+                        };
                         return GenValue {
                             value: payload,
                             ty: ty.kind.clone(),
@@ -2209,6 +2214,13 @@ fn gen_call(
             }
         }
         "None" => {
+            if crate::ir::option_is_niche(ty) {
+                // The niche encoding: `None` is the null pointer itself.
+                return GenValue {
+                    value: "null".to_string(),
+                    ty: ty.clone(),
+                };
+            }
             // `None` has no payload, but a `string` payload field is written as
             // `null` rather than left `undef`: the value owns whatever is in
             // that field, and releasing an absent payload must be a no-op. A
@@ -2247,6 +2259,13 @@ fn gen_call(
                 Some(a) => gen_expr(ctx, a),
                 None => zero_of(&TypeKind::I64, ctx),
             };
+            if name == "Some" && crate::ir::option_is_niche(ty) {
+                // The niche encoding: `Some(p)` is `p` itself.
+                return GenValue {
+                    value: payload.value,
+                    ty: ty.clone(),
+                };
+            }
             let (tag, field) = match name.as_str() {
                 "Some" => (1u8, 1u32),
                 "Ok" => (0, 1),
@@ -2958,13 +2977,18 @@ fn gen_try(ctx: &mut FnCtx<'_>, expr: &HirExpr, result_ty: &TypeKind) -> GenValu
     let err_label = ctx.alloc_label_base() + "_try_err";
     let cont_label = ctx.alloc_label_base() + "_try_cont";
 
-    let tag = ctx.tmp();
-    ctx.push(format!(
-        "{tag} = extractvalue {subject_repr} {}, 0",
-        value.value
-    ));
     let is_ok = ctx.tmp();
-    ctx.push(format!("{is_ok} = icmp eq i8 {tag}, {success_tag}"));
+    if crate::ir::option_is_niche(&value.ty) {
+        // The niche encoding has no tag word: success is a non-null pointer.
+        ctx.push(format!("{is_ok} = icmp ne i8* {}, null", value.value));
+    } else {
+        let tag = ctx.tmp();
+        ctx.push(format!(
+            "{tag} = extractvalue {subject_repr} {}, 0",
+            value.value
+        ));
+        ctx.push(format!("{is_ok} = icmp eq i8 {tag}, {success_tag}"));
+    }
     ctx.push(format!(
         "br i1 {is_ok}, label %{ok_label}, label %{err_label}"
     ));
@@ -3033,7 +3057,11 @@ fn gen_try(ctx: &mut FnCtx<'_>, expr: &HirExpr, result_ty: &TypeKind) -> GenValu
     } else if matches!(value.ty, TypeKind::Option(_)) {
         // `None` carries no payload, so its tag is the whole value: the
         // `Option` shapes may differ for the same reason the `Result` ones
-        // may, and nothing has to be carried across.
+        // may, and nothing has to be carried across. A niche return type is
+        // the null pointer itself.
+        if crate::ir::option_is_niche(&ctx.ret_type) {
+            emit_try_exit(ctx, "null", retain_early);
+        } else {
         let mut built = ctx.tmp();
         ctx.push(format!("{built} = insertvalue {ret_repr} undef, i8 0, 0"));
         let absent = string_payload_fields(&ctx.ret_type);
@@ -3063,17 +3091,23 @@ fn gen_try(ctx: &mut FnCtx<'_>, expr: &HirExpr, result_ty: &TypeKind) -> GenValu
             }
         }
         emit_try_exit(ctx, &built, retain_early);
+        }
     } else {
         ctx.push("; `?` in a function whose return type cannot carry the failure".to_string());
         ctx.push("unreachable".to_string());
     }
 
     ctx.push(format!("{ok_label}:"));
-    let payload = ctx.tmp();
-    ctx.push(format!(
-        "{payload} = extractvalue {subject_repr} {}, 1",
-        value.value
-    ));
+    let payload = if crate::ir::option_is_niche(&value.ty) {
+        value.value.clone()
+    } else {
+        let payload = ctx.tmp();
+        ctx.push(format!(
+            "{payload} = extractvalue {subject_repr} {}, 1",
+            value.value
+        ));
+        payload
+    };
     // A `string` payload is a reference the caller now owns. When the subject
     // is a copy of a binding, that binding still owns its own reference and
     // releases it at scope exit, so this one is retained; a fresh aggregate

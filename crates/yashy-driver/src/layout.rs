@@ -242,6 +242,12 @@ pub fn padding_bytes(name: &str, decls: &HirDecls) -> usize {
 /// `Option` and `Result` carry an explicit tag, and a pointer keeps all of its
 /// bit patterns meaningful, so Yashy 1.0 exploits no niche. The report says so
 /// rather than inventing one the backend does not use.
+///
+/// `Option[*mut T]`/`Option[*const T]`/`Option[CPtr]` do use the null niche
+/// in the backend (the layout walk sizes them as the bare pointer, and FFI
+/// already crossed them that way), but `Option` is a builtin with no
+/// declared name for this report to attach the fact to; a struct wrapping
+/// one reports through its field layout. Declared enums still carry tags.
 pub fn niche(_name: &str, _decls: &HirDecls) -> Option<String> {
     None
 }

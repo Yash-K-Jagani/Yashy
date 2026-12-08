@@ -106,6 +106,15 @@ pub fn gen_ffi_call(
                 .params
                 .get(index)
                 .is_some_and(|param| is_ptr_option(&param.ty.kind))
+            && crate::ir::option_is_niche(&arg.ty)
+        {
+            // The niche encoding is already the C spelling: forward as-is.
+            operands.push(format!("i8* {}", arg.value));
+        } else if is_ptr_option(&arg.ty)
+            && decl
+                .params
+                .get(index)
+                .is_some_and(|param| is_ptr_option(&param.ty.kind))
         {
             // Yashy's `{ i8, i8* }` becomes one C pointer: `None` is null and
             // `Some(p)` is p. The null check selects between them without a
@@ -186,6 +195,10 @@ pub fn gen_ffi_call(
     }
 
     if !result.is_empty() && is_ptr_option(&decl.ret.kind) && is_ptr_option(expected) {
+        if crate::ir::option_is_niche(expected) {
+            // The niche encoding is already the C spelling: pass through.
+            return result;
+        }
         // The C callee returned a bare pointer. null is `None`; any other
         // address is `Some`. Rebuild the aggregate the Yashy caller expects.
         let present = ctx.tmp();

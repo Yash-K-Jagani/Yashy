@@ -438,6 +438,21 @@ pub(crate) fn option_from_flag(
     option_ty: &TypeKind,
 ) -> GenValue {
     let element_repr = repr_type(element);
+    if crate::ir::option_is_niche(option_ty) {
+        // The niche encoding: the payload pointer, or null on a miss.
+        let payload = ctx.tmp();
+        ctx.push(format!("{payload} = load {element_repr}, ptr {out_slot}"));
+        let cond = ctx.tmp();
+        ctx.push(format!("{cond} = trunc i64 {flag} to i1"));
+        let picked = ctx.tmp();
+        ctx.push(format!(
+            "{picked} = select i1 {cond}, {element_repr} {payload}, {element_repr} null"
+        ));
+        return GenValue {
+            value: picked,
+            ty: option_ty.clone(),
+        };
+    }
     let tag = ctx.tmp();
     ctx.push(format!("{tag} = trunc i64 {flag} to i8"));
     let first = option_tagged(ctx, &tag, option_ty);
@@ -460,6 +475,13 @@ pub(crate) fn some_from_payload(
     element: &TypeKind,
     option_ty: &TypeKind,
 ) -> GenValue {
+    if crate::ir::option_is_niche(option_ty) {
+        // The niche encoding: the payload pointer is the whole value.
+        return GenValue {
+            value: payload.to_string(),
+            ty: option_ty.clone(),
+        };
+    }
     let first = option_tagged(ctx, tag, option_ty);
     option_payload(ctx, &first, payload, element, option_ty)
 }
@@ -568,12 +590,17 @@ pub fn gen_index_direct(
         span: yashy_common::Span::new(0, 0),
     }));
     let option = gen_index(ctx, base, index, &option_ty, proven);
-    let option_repr = repr_type(&option_ty);
-    let payload = ctx.tmp();
-    ctx.push(format!(
-        "{payload} = extractvalue {option_repr} {}, 1",
-        option.value
-    ));
+    let payload = if crate::ir::option_is_niche(&option_ty) {
+        option.value.clone()
+    } else {
+        let option_repr = repr_type(&option_ty);
+        let payload = ctx.tmp();
+        ctx.push(format!(
+            "{payload} = extractvalue {option_repr} {}, 1",
+            option.value
+        ));
+        payload
+    };
     GenValue {
         value: payload,
         ty: elem_ty.clone(),

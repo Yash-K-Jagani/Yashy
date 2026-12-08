@@ -155,6 +155,12 @@ fn layout_inner(ty: &TypeKind, decls: &dyn Decls, seen: &mut Vec<String>) -> Opt
             result
         }
         TypeKind::Option(inner) => {
+            if matches!(inner.kind, TypeKind::Ptr(_) | TypeKind::CPtr(_)) {
+                // The null niche: `None` is a null pointer and `Some(p)` is
+                // `p`, so the layout is the payload's own. The codegen
+                // (`ir::option_is_niche`) encodes it the same way.
+                return layout_inner(&inner.kind, decls, seen);
+            }
             let payload = layout_inner(&inner.kind, decls, seen)?;
             let tag = layout_inner(&TypeKind::CInt(8), decls, seen)?;
             fields_layout_from(vec![tag, payload])

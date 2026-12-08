@@ -209,21 +209,26 @@ fn a_returned_pointer_escapes_and_loses_noalias_and_readonly() {
 }
 
 #[test]
-fn a_pointer_returned_inside_an_aggregate_escapes_too() {
+fn a_pointer_returned_in_an_option_escapes_too() {
+    // `Option[*mut T]` uses the null niche, so the return is the bare
+    // pointer (null for `None`), exactly as a plain `*mut T` return.
     let (ir, _) = lower(STORES);
     assert_eq!(
         signature(&ir, &yashy_codegen::ir::fn_symbol("keep")),
-        "define { i8, i8* } @yashy_fn_keep(i8* nonnull align 8 %arg0) {"
+        "define i8* @yashy_fn_keep(i8* nonnull align 8 %arg0) {"
     );
 }
 
 #[test]
-fn an_option_carried_pointer_is_not_a_bare_pointer() {
+fn an_option_carried_pointer_is_a_bare_pointer_without_attributes() {
+    // The niche makes the parameter a bare pointer, but it may be null
+    // (`None`), so the bare-pointer attributes verifier facts prove about
+    // a plain `*mut T` parameter must not attach to it.
     let (ir, _) = lower(OPTION);
     let line = signature(&ir, &yashy_codegen::ir::fn_symbol("maybe"));
     assert!(
-        line.contains("{ i8, i8* } %arg0"),
-        "the payload is a struct, not a pointer: {line}"
+        line.contains("i8* %arg0"),
+        "the niche payload is the bare pointer: {line}"
     );
     for attribute in ["noalias", "nonnull", "readonly", "align"] {
         assert!(

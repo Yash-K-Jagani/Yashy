@@ -67,6 +67,28 @@ fn the_layout_walk_uses_the_same_order() {
     assert_eq!(layout(&TypeKind::I64, &NoDecls).unwrap().size, 8);
 }
 
+#[test]
+fn an_option_of_a_pointer_uses_the_null_niche() {
+    // `Option[*mut T]` is a bare pointer: null is None, so the layout is the
+    // payload's own (8 bytes), where a tagged `Option[int]` pays for the tag.
+    let decls = NoDecls;
+    let ty = |kind: TypeKind| yashy_hir::ty::Type {
+        kind,
+        span: yashy_common::Span::new(0, 0),
+    };
+    let ptr = TypeKind::Ptr(Box::new(ty(TypeKind::I64)));
+    let niche = layout(&TypeKind::Option(Box::new(ty(ptr))), &decls)
+        .expect("a niche option layout exists");
+    assert_eq!((niche.size, niche.align), (8, 8));
+
+    let tagged = layout(
+        &TypeKind::Option(Box::new(ty(TypeKind::I64))),
+        &decls,
+    )
+    .expect("a tagged option layout exists");
+    assert_eq!((tagged.size, tagged.align), (16, 8));
+}
+
 struct Recursive;
 
 impl Decls for Recursive {

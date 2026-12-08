@@ -274,8 +274,18 @@ fn rest_view(ctx: &mut FnCtx<'_>, base: &str, array: &str, rest: &RestBinding) -
 }
 
 fn emit_tag_test(ctx: &mut FnCtx<'_>, pattern: &HirPattern, subject: &GenValue) -> Option<String> {
-    let user = ctx.module.enum_variants(&subject.ty);
     let name = pattern_variant_name(pattern)?;
+    if crate::ir::option_is_niche(&subject.ty) {
+        // No tag word: `None` is the null pointer, `Some(p)` is not null.
+        let is_match = ctx.tmp();
+        let op = if name == "None" { "eq" } else { "ne" };
+        ctx.push(format!(
+            "{is_match} = icmp {op} i8* {}, null",
+            subject.value
+        ));
+        return Some(is_match);
+    }
+    let user = ctx.module.enum_variants(&subject.ty);
     let tag = variant_tag(&subject.ty, name, user)?;
     let subject_repr = repr_type(&subject.ty);
     let tag_type = ctx.module.tag_type(&subject.ty);
@@ -375,6 +385,10 @@ fn or_all(ctx: &mut FnCtx<'_>, conditions: Vec<String>) -> Option<String> {
 
 /// Extract one field of the subject aggregate.
 fn extract_field(ctx: &mut FnCtx<'_>, subject: &GenValue, index: u32) -> String {
+    if crate::ir::option_is_niche(&subject.ty) && index == 0 {
+        // The niche payload is the value itself; there is no aggregate.
+        return subject.value.clone();
+    }
     let payload = ctx.tmp();
     ctx.push(format!(
         "{payload} = extractvalue {} {}, {index}",
