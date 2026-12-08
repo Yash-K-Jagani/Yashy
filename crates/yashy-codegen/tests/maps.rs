@@ -30,7 +30,7 @@ fn emit(src: &str) -> String {
 fn map_new_carries_the_key_kind_and_the_two_strides() {
     let ir = emit("fn main() { let map[int]int m = map_new(); m.free(); }");
     assert!(
-        ir.contains("call i8* @yashy_map_new(i64 0, i64 8, i64 8)"),
+        ir.contains("call i8* @yashy_map_new(i64 0, i64 8, i64 0, i64 8)"),
         "an `i64` key is kind 0 with an eight-byte key and value:\n{ir}"
     );
 }
@@ -39,7 +39,7 @@ fn map_new_carries_the_key_kind_and_the_two_strides() {
 fn a_string_key_map_is_created_as_kind_two() {
     let ir = emit("fn main() { let map[string]int m = map_new(); m.free(); }");
     assert!(
-        ir.contains("call i8* @yashy_map_new(i64 2, i64 8, i64 8)"),
+        ir.contains("call i8* @yashy_map_new(i64 2, i64 8, i64 0, i64 8)"),
         "a `string` key is kind 2 and still one word wide:\n{ir}"
     );
 }
@@ -48,7 +48,7 @@ fn a_string_key_map_is_created_as_kind_two() {
 fn a_bool_key_map_is_created_as_kind_one() {
     let ir = emit("fn main() { let map[bool]int m = map_new(); m.free(); }");
     assert!(
-        ir.contains("call i8* @yashy_map_new(i64 1, i64 1, i64 8)"),
+        ir.contains("call i8* @yashy_map_new(i64 1, i64 1, i64 0, i64 8)"),
         "a `bool` key is kind 1 with a one-byte key:\n{ir}"
     );
 }

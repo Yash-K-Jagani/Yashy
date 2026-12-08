@@ -39,7 +39,7 @@ declare void @yashy_slice_slice(ptr, ptr, i64, i64, i64)
 declare void @yashy_slice_slice_strings(ptr, ptr, i64, i64)
 declare void @yashy_slice_free(ptr)
 declare void @yashy_slice_free_strings(ptr)
-declare i8* @yashy_map_new(i64, i64, i64)
+declare i8* @yashy_map_new(i64, i64, i64, i64)
 declare void @yashy_map_free(i8*)
 declare void @yashy_map_insert(i8*, ptr, ptr)
 declare i64 @yashy_map_get(i8*, ptr, ptr)
@@ -219,7 +219,7 @@ entry:
 %slot19 = alloca %yashy_str
 call void @yashy_runtime_init()
 call void @yashy_args_init(i32 %argc, i8** %argv)
-%t0 = call i8* @yashy_map_new(i64 2, i64 8, i64 8)
+%t0 = call i8* @yashy_map_new(i64 2, i64 8, i64 0, i64 8)
 store i8* %t0, ptr %slot0
 %t1 = load i8*, ptr %slot0
 %t2 = load %yashy_str, ptr @.str.0

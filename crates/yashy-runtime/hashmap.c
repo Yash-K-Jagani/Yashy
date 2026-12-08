@@ -37,6 +37,7 @@ enum {
 struct yashy_map {
     long long key_kind;
     long long key_size;
+    long long value_kind;
     long long value_size;
     long long len;
     long long cap;
@@ -205,10 +206,14 @@ static int yashy_map_grow(yashy_map *map) {
     return 1;
 }
 
-yashy_map *yashy_map_new(long long key_kind, long long key_size, long long value_size) {
+yashy_map *yashy_map_new(long long key_kind, long long key_size,
+                         long long value_kind, long long value_size) {
     yashy_map *map;
 
     if (key_kind != 0 && key_kind != 1 && key_kind != 2) {
+        return NULL;
+    }
+    if (value_kind < 0 || value_kind > 6) {
         return NULL;
     }
     if (key_size <= 0 || value_size <= 0) {
@@ -221,6 +226,7 @@ yashy_map *yashy_map_new(long long key_kind, long long key_size, long long value
     memset(map, 0, sizeof *map);
     map->key_kind = key_kind;
     map->key_size = key_size;
+    map->value_kind = value_kind;
     map->value_size = value_size;
     return map;
 }
@@ -247,6 +253,33 @@ void yashy_map_free(yashy_map *map) {
     yashy_free(map);
 }
 
+/* Release one stored handle value: kinds 1/2/3 are a bare mutex, channel
+ * or pointer; 4/5/6 wrap the same in an `Option` slot (`{ i8, handle }`
+ * with the payload at offset 8 on every supported target), released only
+ * when the tag says `Some`. Plain values (kind 0) own nothing. */
+static void yashy_map_release_handle(long long kind, void *handle) {
+    if (kind == 1) {
+        yashy_mutex_free(handle);
+    } else if (kind == 2) {
+        yashy_chan_free(handle);
+    } else if (kind == 3) {
+        yashy_free(handle);
+    }
+}
+
+static void yashy_map_release_value(const yashy_map *map, const void *slot) {
+    if (map->value_kind >= 1 && map->value_kind <= 3) {
+        yashy_map_release_handle(map->value_kind, *(void *const *)slot);
+    } else if (map->value_kind >= 4) {
+        if (*(const unsigned char *)slot != 0) {
+            yashy_map_release_handle(
+                map->value_kind - 3,
+                *(void *const *)((const unsigned char *)slot + 8)
+            );
+        }
+    }
+}
+
 void yashy_map_insert(yashy_map *map, const void *key, const void *value) {
     int found = 0;
     long long slot;
@@ -264,7 +297,13 @@ void yashy_map_insert(yashy_map *map, const void *key, const void *value) {
         return;
     }
     if (found) {
-        /* The stored key and its reference stay; only the value changes. */
+        /* The stored key and its reference stay; only the value changes.
+         * A handle value being replaced is released here, so overwriting
+         * a handle-valued entry cannot leak the old handle. */
+        yashy_map_release_value(
+            map,
+            map->values + slot * map->value_size
+        );
         memcpy(
             map->values + slot * map->value_size,
             value,

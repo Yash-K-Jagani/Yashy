@@ -1,0 +1,16 @@
+// A map of mutexes: inserting over a key releases the old handle in
+// the runtime, reads copy the handle out, and the entry finally read
+// is freed through its copy before the map goes.
+
+fn main() {
+    let map[string]Mutex guards = map_new();
+    guards.insert("a", mutex_new());
+    guards.insert("a", mutex_new());
+    if let Some(m) = guards.get("a") {
+        m.lock();
+        m.unlock();
+        print(41);
+        m.free();
+    }
+    guards.free();
+}

@@ -1428,8 +1428,11 @@ dropped:
   elements next, `Mutex`/`Channel` fixed-array elements after that,
   `Task` struct fields last (await through a bound copy; direct field
   await refused), and recursive `Option`/`Result` wrappers of admitted
-  handles in every position above after that. Pointers and everything
-  containing them stay refused. `thread_spawn` also looks through an
+  handles in every position above after that, and handle map values last
+  (`Mutex`/`Channel`/pointer and `Option` of them; the runtime releases
+  the old handle on overwrite, and `map_free` never releases values).
+  `Task` map values and pointer positions on `object`s stay refused.
+  `thread_spawn` also looks through an
   aggregate, so a struct that hides an array or pointer cannot cross a thread
   boundary. An array or map field is still a non-owning header by design
   (`docs/tutorial/04-structs.md`), so copying that header and freeing through

@@ -17222,9 +17222,10 @@ fn slice_element_is_operable(kind: &TypeKind) -> bool {
 ///
 /// Numbers and `bool` are plain machine words. A `string` is *not* accepted:
 /// the M6 map would have to retain the handle on insert and release it on
-/// overwrite, removal, and free, and it does none of those. Slice elements
-/// gained exactly that treatment in Task 10; map values did not, so the
-/// restriction stands rather than shipping a dangling reference.
+/// overwrite, removal, and free, and it does none of those. Handles ride
+/// the slice-element discipline instead: insert overwriting a key releases
+/// the old handle in the runtime, reads copy the handle out, and the map's
+/// own free never releases values (free through copies first).
 fn map_value_is_supported(kind: &TypeKind) -> bool {
     matches!(
         kind,
@@ -17235,7 +17236,22 @@ fn map_value_is_supported(kind: &TypeKind) -> bool {
             | TypeKind::CUInt(_)
             | TypeKind::CFloat(_)
             | TypeKind::CSize
-    )
+    ) || handle_value_supported(kind)
+}
+
+/// Whether a map value type's handles ride the usual discipline: a bare
+/// `Mutex`/`Channel`/pointer, or an `Option` of one. The runtime releases
+/// the old handle on overwrite (see `value_kind` in `hashmap.c`), and
+/// `map_free` never releases values, so each entry's handle must be freed
+/// through a `get` copy before the map goes.
+fn handle_value_supported(kind: &TypeKind) -> bool {
+    match kind {
+        TypeKind::Mutex | TypeKind::Channel(_) | TypeKind::Ptr(_) | TypeKind::CPtr(_) => true,
+        TypeKind::Option(inner) => {
+            matches!(inner.kind, TypeKind::Mutex | TypeKind::Channel(_) | TypeKind::Ptr(_) | TypeKind::CPtr(_))
+        }
+        _ => false,
+    }
 }
 
 /// Whether a map key can be hashed and compared by the runtime.

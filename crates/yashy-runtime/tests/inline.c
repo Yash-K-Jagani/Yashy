@@ -88,7 +88,7 @@ static void check_alloc_small(void) {
 }
 
 static void check_map_get_fast(void) {
-    yashy_map *map = yashy_map_new(0, (long long)sizeof(long long),
+    yashy_map *map = yashy_map_new(0, (long long)sizeof(long long), 0,
                                   (long long)sizeof(long long));
     long long key = 7;
     long long missing = 8;

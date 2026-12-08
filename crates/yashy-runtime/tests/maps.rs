@@ -49,7 +49,7 @@ impl Static {
 /// An empty table with the given key kind (0 = i64, 1 = bool, 2 = string) and
 /// strides. The tables below all store `i64` values, so `value_size` is 8.
 unsafe fn table(kind: i64, key_size: i64) -> *mut YashyMap {
-    let map = yashy_map_new(kind, key_size, 8);
+    let map = yashy_map_new(kind, key_size, 0, 8);
     assert!(!map.is_null(), "the runtime must create the table");
     map
 }
@@ -358,9 +358,10 @@ fn null_and_invalid_tables_are_rejected_without_crashing() {
 
         // The compiler only ever passes 0/1/2 and positive strides; a bad call
         // is a null table rather than a table that faults on insert.
-        assert!(yashy_map_new(3, 8, 8).is_null());
-        assert!(yashy_map_new(0, 0, 8).is_null());
-        assert!(yashy_map_new(0, 8, 0).is_null());
+        assert!(yashy_map_new(3, 8, 0, 8).is_null());
+        assert!(yashy_map_new(0, 0, 0, 8).is_null());
+        assert!(yashy_map_new(0, 8, 7, 8).is_null());
+        assert!(yashy_map_new(0, 8, 0, 0).is_null());
     }
 }
 

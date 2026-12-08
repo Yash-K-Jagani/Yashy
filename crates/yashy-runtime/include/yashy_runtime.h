@@ -860,7 +860,7 @@ void yashy_slice_slice_strings(yashy_slice *out, yashy_slice *source,
 
 /* ---- Maps ----
  *
- *     declare i8* @yashy_map_new(i64, i64, i64)
+ *     declare i8* @yashy_map_new(i64, i64, i64, i64)
  *     declare void @yashy_map_free(i8*)
  *     declare void @yashy_map_insert(i8*, ptr, ptr)
  *     declare i64 @yashy_map_get(i8*, ptr, ptr)
@@ -871,9 +871,15 @@ void yashy_slice_slice_strings(yashy_slice *out, yashy_slice *source,
  *     declare void @yashy_map_values({ i8*, i64, i64 }*, i8*)
  *
  * A map value is an opaque pointer to an open-addressing table. `map_new`
- * records the *key kind* once -- 0 = `i64`, 1 = `bool`, 2 = `string` -- plus
- * the two element strides, and every later call is just the table, a key slot
- * and a value slot. The table allocates its arrays on the first insert.
+ * records the *key kind* once -- 0 = `i64`, 1 = `bool`, 2 = `string` -- and
+ * the *value kind* -- 0 = plain bytes, 1 = `Mutex`, 2 = `Channel`,
+ * 3 = pointer, 4/5/6 = `Option` of those -- plus the two element strides,
+ * and every later call is just the table, a key slot and a value slot. The
+ * table allocates its arrays on the first insert. Overwriting an existing
+ * key releases the old value when the value kind names a handle, so a
+ * handle-valued map cannot leak through overwrite; `yashy_map_free`
+ * releases string keys and the arrays but never values (free live values
+ * through copies first, as with slice elements).
  *
  * `yashy_map_insert` copies the key and the value. A `string` key is a handle:
  * the table retains it, so the map owns its own reference and the caller's
@@ -895,9 +901,11 @@ void yashy_slice_slice_strings(yashy_slice *out, yashy_slice *source,
  * the order the keys were inserted in. The key array owns a reference of its
  * own for every `string` key it copies, so the map can be freed without
  * pulling the strings out from under the array. The value array owns nothing:
- * a map value is always a number or a `bool`. */
+ * a plain map value is always a number or a `bool`; a handle value is one
+ * copied handle, owned by whoever frees it through a copy. */
 typedef struct yashy_map yashy_map;
-yashy_map *yashy_map_new(long long key_kind, long long key_size, long long value_size);
+yashy_map *yashy_map_new(long long key_kind, long long key_size,
+                         long long value_kind, long long value_size);
 void yashy_map_free(yashy_map *map);
 void yashy_map_insert(yashy_map *map, const void *key, const void *value);
 long long yashy_map_get(const yashy_map *map, const void *key, void *out);

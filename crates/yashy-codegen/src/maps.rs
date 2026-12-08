@@ -51,8 +51,8 @@ fn unit() -> GenValue {
     }
 }
 
-/// Lower `map_new() -> map[K]V` to one call carrying the key kind and the two
-/// element strides.
+/// Lower `map_new() -> map[K]V` to one call carrying the key kind, the value
+/// kind, and the two element strides.
 ///
 /// The new table allocates nothing until the first insert, so an empty map is
 /// one small allocation and no arrays.
@@ -65,13 +65,33 @@ pub fn gen_new(ctx: &mut FnCtx<'_>, ty: &TypeKind) -> GenValue {
     };
     let table = ctx.tmp();
     ctx.push(format!(
-        "{table} = call i8* @yashy_map_new(i64 {kind}, i64 {}, i64 {})",
+        "{table} = call i8* @yashy_map_new(i64 {kind}, i64 {}, i64 {}, i64 {})",
         map_elem_size(&key.kind),
+        value_kind(&value.kind),
         map_elem_size(&value.kind)
     ));
     GenValue {
         value: table,
         ty: ty.clone(),
+    }
+}
+
+/// The value-kind code `hashmap.c` expects: 0 plain bytes, 1 `Mutex`,
+/// 2 `Channel`, 3 pointer, 4/5/6 `Option` of those. The runtime uses it
+/// only to release a handle being overwritten; everything else about the
+/// value is opaque bytes to it.
+fn value_kind(kind: &TypeKind) -> i64 {
+    match kind {
+        TypeKind::Mutex => 1,
+        TypeKind::Channel(_) => 2,
+        TypeKind::Ptr(_) | TypeKind::CPtr(_) => 3,
+        TypeKind::Option(inner) => match inner.kind {
+            TypeKind::Mutex => 4,
+            TypeKind::Channel(_) => 5,
+            TypeKind::Ptr(_) | TypeKind::CPtr(_) => 6,
+            _ => 0,
+        },
+        _ => 0,
     }
 }
 

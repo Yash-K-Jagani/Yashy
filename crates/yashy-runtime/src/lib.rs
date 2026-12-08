@@ -375,10 +375,12 @@ pub struct YashyMap {
 
 unsafe extern "C" {
     /// Creates an empty table. `key_kind` is 0 for `i64`, 1 for `bool`, 2 for
-    /// `string`. Nothing is allocated until the first insert.
+    /// `string`; `value_kind` is 0 plain, 1 `Mutex`, 2 `Channel`, 3 pointer,
+    /// 4/5/6 `Option` of those. Nothing is allocated until the first insert.
     pub fn yashy_map_new(
         key_kind: c_longlong,
         key_size: c_longlong,
+        value_kind: c_longlong,
         value_size: c_longlong,
     ) -> *mut YashyMap;
 }
