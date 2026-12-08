@@ -14,4 +14,12 @@ fn main() {
     const startup = once();
     print(startup.enter());
     print(!startup.enter());
+
+    let cell = sync.mutex_value(41);
+    const guard = cell.lock();
+    print(guard.get());
+    guard.set(42);
+    print(guard.get());
+    guard.unlock();
+    cell.free();
 }

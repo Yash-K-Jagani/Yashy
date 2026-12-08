@@ -1238,6 +1238,14 @@ struct Binding {
     /// When this binding holds the result of `next()` on the named
     /// iterator, matching it against `None` closes that iterator.
     iter_src: Option<String>,
+    /// Whether this binding is a `Locked[T]` guard (see
+    /// `is_locked_guard_ty`): reads (`get`/`set`) and a second `unlock`
+    /// after the first are diagnosed.
+    guard: bool,
+    /// Root binding name for a guard and its plain copies
+    /// (`let h = g`): unlocking any copy spends them all, so the
+    /// transition propagates to every binding with the same root.
+    guard_root: Option<String>,
 }
 
 type Scope = Vec<Binding>;
@@ -1304,6 +1312,25 @@ impl TypestatePass<'_> {
                             tracked: true,
                             iter_closed: false,
                             iter_src: None,
+                            guard: is_locked_guard_ty(&yashy_hir::hir::expr_ty(init).kind),
+                            guard_root: if is_locked_guard_ty(&yashy_hir::hir::expr_ty(init).kind) {
+                                Some(name.clone())
+                            } else {
+                                None
+                            },
+                        });
+                    }
+                } else if let Some((state, root)) = self.guard_source(init) {
+                    if let Some(frame) = self.frames.last_mut() {
+                        frame.push(Binding {
+                            name: name.clone(),
+                            span: *span,
+                            state,
+                            tracked: true,
+                            iter_closed: false,
+                            iter_src: None,
+                            guard: true,
+                            guard_root: root,
                         });
                     }
                 } else if let Some(src) = self.iterator_source(init) {
@@ -1317,6 +1344,8 @@ impl TypestatePass<'_> {
                             tracked: false,
                             iter_closed: false,
                             iter_src: Some(src),
+                            guard: false,
+                            guard_root: None,
                         });
                     }
                 }
@@ -1341,12 +1370,20 @@ impl TypestatePass<'_> {
                     if let Some(frame) = self.frames.last_mut() {
                         for (name, _) in pattern.bindings() {
                             frame.push(Binding {
-                                name,
+                                name: name.clone(),
                                 span: *span,
                                 state,
                                 tracked: true,
                                 iter_closed: false,
                                 iter_src: None,
+                                guard: is_locked_guard_ty(&yashy_hir::hir::expr_ty(init).kind),
+                                guard_root: if is_locked_guard_ty(
+                                    &yashy_hir::hir::expr_ty(init).kind,
+                                ) {
+                                    Some(name.clone())
+                                } else {
+                                    None
+                                },
                             });
                         }
                     }
@@ -1357,14 +1394,30 @@ impl TypestatePass<'_> {
                 self.walk(value);
                 let new_state = resource_state_of_init(value);
                 if let Some(state) = new_state {
+                    let guard = is_locked_guard_ty(&yashy_hir::hir::expr_ty(value).kind);
                     if let Some(binding) = self.find_mut(name) {
                         binding.state = state;
                         binding.tracked = true;
+                        binding.guard = guard;
+                        binding.guard_root = if guard {
+                            Some(binding.name.clone())
+                        } else {
+                            None
+                        };
+                    }
+                } else if let Some((state, root)) = self.guard_source(value) {
+                    if let Some(binding) = self.find_mut(name) {
+                        binding.state = state;
+                        binding.tracked = true;
+                        binding.guard = true;
+                        binding.guard_root = root;
                     }
                 } else {
                     // Rebinding a non-resource value resets tracking.
                     if let Some(binding) = self.find_mut(name) {
                         binding.tracked = false;
+                        binding.guard = false;
+                        binding.guard_root = None;
                     }
                 }
                 true
@@ -1556,6 +1609,33 @@ impl TypestatePass<'_> {
                     }
                     return;
                 }
+                // A guard read (`get`/`set`) after unlock: the binding is
+                // tracked in `Unlocked`, below its required `Locked`.
+                {
+                    let leaf = callee
+                        .last()
+                        .map(|s| s.rsplit('.').next().unwrap_or(s.as_str()))
+                        .unwrap_or("");
+                    if leaf == "get" || leaf == "set" {
+                        if let Some(HirExpr::Ident(path, span, _)) = args.first() {
+                            if path.len() == 1 {
+                                if let Some(name) = path.first() {
+                                    let bad = self.find(name).is_some_and(|b| {
+                                        b.tracked && b.guard && b.state == State::Unlocked
+                                    });
+                                    if bad {
+                                        self.report_bad_transition(
+                                            name,
+                                            State::Unlocked,
+                                            State::Locked,
+                                            *span,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 // Determine if this is a state-changing transition.
                 let transition = transition_for(callee);
                 // Walk args, but for the resource arg of a transition, handle state.
@@ -1591,6 +1671,30 @@ impl TypestatePass<'_> {
                                             self.report_bad_transition(name, from, req, sp);
                                         } else {
                                             binding.state = next;
+                                            let spent_root =
+                                                if binding.guard && next == State::Unlocked {
+                                                    binding
+                                                        .guard_root
+                                                        .clone()
+                                                        .or_else(|| Some(binding.name.clone()))
+                                                } else {
+                                                    None
+                                                };
+                                            drop(binding);
+                                            // Unlocking one guard copy spends
+                                            // every copy of the same guard.
+                                            if let Some(root) = spent_root {
+                                                for frame in self.frames.iter_mut() {
+                                                    for alias in frame.iter_mut() {
+                                                        if alias.guard
+                                                            && alias.guard_root.as_deref()
+                                                                == Some(root.as_str())
+                                                        {
+                                                            alias.state = State::Unlocked;
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1759,6 +1863,26 @@ impl TypestatePass<'_> {
     /// The iterator a `next()` result flows from: the receiver of a
     /// direct `it.next()`, or the iterator a binding holding such a
     /// result was bound from.
+    /// `let h = g` where `g` is a tracked guard: the copy inherits the
+    /// guard's state and root, so unlocking through either name spends
+    /// both.
+    fn guard_source(&self, expr: &HirExpr) -> Option<(State, Option<String>)> {
+        if let HirExpr::Ident(path, ..) = expr {
+            if path.len() == 1 {
+                if let Some(binding) = self.find(path.first().unwrap()) {
+                    if binding.tracked && binding.guard {
+                        let root = binding
+                            .guard_root
+                            .clone()
+                            .or_else(|| Some(binding.name.clone()));
+                        return Some((binding.state, root));
+                    }
+                }
+            }
+        }
+        None
+    }
+
     fn iterator_source(&self, expr: &HirExpr) -> Option<String> {
         match expr {
             HirExpr::Call { callee, args, .. } if is_iterator_next(callee) => {
@@ -1782,6 +1906,8 @@ impl TypestatePass<'_> {
                     tracked: true,
                     iter_closed: false,
                     iter_src: None,
+                    guard: false,
+                    guard_root: None,
                 });
             }
         }
@@ -1869,10 +1995,25 @@ fn pattern_is_none(pattern: &HirPattern) -> bool {
     matches!(pattern, HirPattern::UnitVariant { path, .. } if path.last().map(|s| s.as_str()) == Some("None"))
 }
 
+/// Whether `kind` is the guard type `sync.Locked[T]` (by final path
+/// segment, so test-local shapes count too). The typestate pass tracks
+/// guard bindings by this name: `lock()` registers `Locked`, the guard's
+/// `unlock()` spends it, and reads after that are diagnosed.
+fn is_locked_guard_ty(kind: &yashy_hir::ty::TypeKind) -> bool {
+    matches!(kind, yashy_hir::ty::TypeKind::Struct(name)
+        if name == "Locked"
+            || name.ends_with(".Locked")
+            || name.starts_with("Locked_")
+            || name.contains(".Locked_"))
+}
+
 fn resource_state_of_init(expr: &HirExpr) -> Option<State> {
     match expr {
         HirExpr::Try { expr, .. } => resource_state_of_init(expr),
         HirExpr::Call { callee, .. } => {
+            if is_locked_guard_ty(&yashy_hir::hir::expr_ty(expr).kind) {
+                return Some(State::Locked);
+            }
             let name = callee.last().map(|s| s.as_str()).unwrap_or("");
             match name {
                 "mutex_new" => Some(State::Unlocked),
@@ -1904,6 +2045,8 @@ fn transition_for(callee: &[String]) -> Option<(State, State)> {
             // Check for .free() method calls - callee like ["Type", "free"] or ["free"]
             if name == "free" {
                 Some((State::Allocated, State::Freed))
+            } else if name == "Locked.unlock" || name.ends_with(".Locked.unlock") {
+                Some((State::Locked, State::Unlocked))
             } else {
                 None
             }
@@ -1975,6 +2118,8 @@ fn merge_states(states: &[StateFrames], out: &mut Vec<Diagnostic>, file: FileId)
                 tracked,
                 iter_closed,
                 iter_src,
+                guard: first.guard,
+                guard_root: first.guard_root.clone(),
             });
         }
         merged.push(merged_scope);

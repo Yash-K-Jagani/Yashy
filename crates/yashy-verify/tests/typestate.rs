@@ -50,6 +50,102 @@ fn closing_a_channel_twice_is_rejected() {
 }
 
 #[test]
+fn unlocking_a_guard_twice_is_rejected() {
+    let source = "\
+struct Locked { id: int }
+impl Locked {
+    pub fn unlock(self) { }
+    pub fn get(self) -> int { return self.id; }
+}
+struct Cell { id: int }
+fn lock_cell(Cell cell) -> Locked { return Locked { id: cell.id }; }
+fn main() {
+    let cell = Cell { id: 0 };
+    const g = lock_cell(cell);
+    g.unlock();
+    g.unlock();
+}
+";
+    let report = verify_source(source);
+    for d in &report.diagnostics {
+        eprintln!("DIAG: code={:?} msg={}", d.code, d.message);
+    }
+    assert_eq!(codes(&report), vec!["E1400"], "{:?}", report.diagnostics);
+}
+
+#[test]
+fn reading_a_guard_after_unlock_is_rejected() {
+    let source = "\
+struct Locked { id: int }
+impl Locked {
+    pub fn unlock(self) { }
+    pub fn get(self) -> int { return self.id; }
+}
+struct Cell { id: int }
+fn lock_cell(Cell cell) -> Locked { return Locked { id: cell.id }; }
+fn main() {
+    let cell = Cell { id: 0 };
+    const g = lock_cell(cell);
+    g.unlock();
+    print(g.get());
+}
+";
+    let report = verify_source(source);
+    assert!(
+        codes(&report).contains(&"E1400"),
+        "{:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn unlocking_a_copied_guard_twice_is_rejected() {
+    let source = "\
+struct Locked { id: int }
+impl Locked {
+    pub fn unlock(self) { }
+    pub fn get(self) -> int { return self.id; }
+}
+struct Cell { id: int }
+fn lock_cell(Cell cell) -> Locked { return Locked { id: cell.id }; }
+fn main() {
+    let cell = Cell { id: 0 };
+    const g = lock_cell(cell);
+    const h = g;
+    h.unlock();
+    g.unlock();
+}
+";
+    let report = verify_source(source);
+    assert!(
+        codes(&report).contains(&"E1400"),
+        "{:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn a_guard_used_once_is_clean() {
+    let source = "\
+struct Locked { id: int }
+impl Locked {
+    pub fn unlock(self) { }
+    pub fn get(self) -> int { return self.id; }
+}
+struct Cell { id: int }
+fn lock_cell(Cell cell) -> Locked { return Locked { id: cell.id }; }
+fn main() {
+    let cell = Cell { id: 7 };
+    const g = lock_cell(cell);
+    print(g.get());
+    g.unlock();
+}
+";
+    let report = verify_source(source);
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
 fn using_a_channel_after_close_is_rejected() {
     let source = "fn main() { let Channel[int] c = chan_new(4); c.close(); c.send(1); }";
     assert!(codes(&verify_source(source)).contains(&"E1401"));

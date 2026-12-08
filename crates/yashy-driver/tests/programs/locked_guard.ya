@@ -1,0 +1,14 @@
+// The `Locked[T]` guard from `sync`: lock a `MutexValue`, read and
+// write through the guard, unlock, and free the cell's handle.
+
+import sync;
+
+fn main() {
+    let cell = sync.mutex_value(41);
+    const guard = cell.lock();
+    print(guard.get());
+    guard.set(42);
+    print(guard.get());
+    guard.unlock();
+    cell.free();
+}

@@ -2796,6 +2796,14 @@ fn condvar() -> Condvar
 
 Create a generation-based condition variable.
 
+### `mutex_value`
+
+```yashy
+fn mutex_value[T](T initial) -> MutexValue[T]
+```
+
+A fresh `MutexValue` holding `initial`, unlocked.
+
 ### `once`
 
 ```yashy

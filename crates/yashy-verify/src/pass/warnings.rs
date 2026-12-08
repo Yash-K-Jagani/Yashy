@@ -4,7 +4,8 @@
 //! - E2000: a `const`/`let` binding is never read
 //! - E2001: an `import` is never used
 //! - E2002: a statement cannot be reached
-//! - E2003: a parameter is never read
+//! - E2003: a parameter is never read (the `self` receiver is exempt: its
+//!   spelling is mandatory, so a stateless impl ignores it legitimately)
 //!
 //! The pass is a single walk over the typed HIR. It collects the set of
 //! identifiers that are read, the set of imports that are used, and the
@@ -279,6 +280,18 @@ fn collect_reads_in_expr(expr: &HirExpr, reads: &mut HashSet<String>) {
         HirExpr::Cast { expr, .. } | HirExpr::Try { expr, .. } => {
             collect_reads_in_expr(expr, reads);
         }
+        // `t.await` reads `t`, and `spawn(f, x)` reads both the worker and
+        // its arguments; neither operand is a plain `Ident` the walk would
+        // otherwise see only through these arms.
+        HirExpr::Await { expr, .. } => {
+            collect_reads_in_expr(expr, reads);
+        }
+        HirExpr::Spawn { callee, args, .. } => {
+            collect_reads_in_expr(callee, reads);
+            for arg in args {
+                collect_reads_in_expr(arg, reads);
+            }
+        }
         HirExpr::SwitchExpr { subject, arms, .. } => {
             collect_reads_in_expr(subject, reads);
             for arm in arms {
@@ -304,9 +317,11 @@ fn collect_reads_in_expr(expr: &HirExpr, reads: &mut HashSet<String>) {
 fn check_fn(function: &HirFn, reads: &HashSet<String>, out: &mut Vec<Diagnostic>) {
     let file = function.file;
 
-    // E2003: unused parameters.
+    // E2003: unused parameters. The `self` receiver is exempt: its spelling
+    // is required by the language, so a stateless impl (a global allocator,
+    // say) cannot rename it away and must not be warned for ignoring it.
     for param in &function.params {
-        if !param.name.starts_with('_') && !reads.contains(&param.name) {
+        if param.name != "self" && !param.name.starts_with('_') && !reads.contains(&param.name) {
             out.push(Diagnostic::warning(
                 codes::UNUSED_PARAMETER,
                 file,

@@ -126,3 +126,59 @@ impl Once {
         return false;
     }
 }
+
+/// A value guarded by a mutex, handed out one `Locked` guard at a time.
+pub struct MutexValue[T] {
+    handle: Mutex,
+    value: T,
+}
+
+/// A held lock on a `MutexValue`: the only way to reach the value.
+/// Release it with `unlock`; afterwards the guard is spent and the
+/// verifier diagnoses further reads.
+pub struct Locked[T] {
+    cell: *mut MutexValue[T],
+}
+
+/// A fresh `MutexValue` holding `initial`, unlocked.
+pub fn mutex_value[T](T initial) -> MutexValue[T] {
+    return MutexValue {
+        handle: mutex_new(), value: initial
+    };
+}
+
+impl MutexValue[T] {
+    /// Take the lock and hand out the guard. The receiver is the cell's
+    /// address, so the guard names the caller's own binding.
+    pub fn lock(self: *mut MutexValue[T]) -> Locked[T] {
+        const h = self[0].handle;
+        h.lock();
+        return Locked {
+            cell: self
+        };
+    }
+
+    /// Release the cell's handle. Call only while unlocked.
+    pub fn free(self: *mut MutexValue[T]) {
+        const h = self[0].handle;
+        h.free();
+    }
+}
+
+impl Locked[T] {
+    /// The guarded value, copied out under the lock.
+    pub fn get(self) -> T {
+        return self.cell[0].value;
+    }
+
+    /// Replace the guarded value.
+    pub fn set(self, T value) {
+        self.cell[0].value = value;
+    }
+
+    /// Release the lock. The guard is spent afterwards.
+    pub fn unlock(self) {
+        const h = self.cell[0].handle;
+        h.unlock();
+    }
+}

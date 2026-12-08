@@ -1110,10 +1110,16 @@ claimed green here.
   fields were admitted 2026-12-08 under the slice-field discipline (struct
   is `Copy`; free exactly once through a bound copy), and `lock`/`unlock`
   on a field receiver followed the same day (free keeps the binding
-  requirement). `Locked[T]` as a language-level guard type still needs
-  consumption semantics — an `unlock` that spends the guard — plus a
-  field-address expression for typed access; structs are `Copy` today, so
-  a copied guard could unlock twice. It lands with aggregate ownership.
+  requirement). The `Locked[T]` guard landed 2026-12-08 as a stdlib type
+  in `sync` (`MutexValue[T]` + `mutex_value`), with consumption tracked by
+  the verifier typestate pass by type name: `lock()` registers the binding
+  as `Locked`, `unlock()` spends it (including plain copies of the binding,
+  via a shared alias root), and a read (`get`/`set`) or second `unlock`
+  afterwards is `E1400`. Field access goes through the guard's `*mut`
+  cell pointer (`self[0].field` spelling). What remains untracked: guards
+  copied through aggregates, function returns or parameters — typestate is
+  per-binding within a function — so consumption is a verifier discipline
+  on the direct binding, not move semantics.
 
 - **Atomic verifier effect and generic `AtomicPtr[T]`** — owner: compiler/core.
   `AtomicI64`, `AtomicU64`, `AtomicBool` and an opaque `AtomicPtr` handle now
@@ -1138,8 +1144,9 @@ claimed green here.
   `saved` reported; declared representations keep declaration order. The
   null niche landed for `Option[*mut T]`/`Option[*const T]`/`Option[CPtr]`
   on 2026-12-08 (bare pointer, the encoding FFI already used, so it is
-  ABI-safe by construction); a niche for declared enums remains blocked
-  on aggregate ownership — an enum field cannot hold `*mut T` yet.
+  ABI-safe by construction); declared enums keep a tag even with a single
+  pointer payload (pointer payloads were admitted 2026-12-08; niche
+  encoding for declared enums remains owed).
 
 - **Runtime allocation routing** — **closed 2026-11-30.** Every allocator call in
   the six compiled C sources now goes through the allocator interface: tracked
@@ -1431,7 +1438,9 @@ dropped:
   handles in every position above after that, and handle map values last
   (`Mutex`/`Channel`/pointer and `Option` of them; the runtime releases
   the old handle on overwrite, and `map_free` never releases values).
-  `Task` map values and pointer positions on `object`s stay refused.
+  `Task` map values and pointer positions on `object`s stay refused. The
+  `Locked[T]` guard from `sync` landed on top of these admissions
+  (2026-12-08; see the lock-guard row above for its consumption limits).
   `thread_spawn` also looks through an
   aggregate, so a struct that hides an array or pointer cannot cross a thread
   boundary. An array or map field is still a non-owning header by design
