@@ -1162,8 +1162,10 @@ claimed green here.
   two-variant shape — one unit variant plus one single-pointer payload
   stores no tag (`enum_niche_payload` in `yashy-hir` decides, the backend
   defines the type as the bare pointer, and `inspect --layout` reports
-  `"niche": "null"`); wider shapes (three or more variants, multi-field
-  payloads) keep their tag.
+  `"niche": "null"`). That is the whole null niche: one null pattern can
+  name only one unit variant, and pointer tagging to mint more patterns
+  is an explicit 11A non-goal, so wider shapes (three or more variants,
+  multi-field payloads) keep their tag by design, not by omission.
 
 - **Runtime allocation routing** — **closed 2026-11-30.** Every allocator call in
   the six compiled C sources now goes through the allocator interface: tracked
@@ -1431,7 +1433,7 @@ dropped:
 
 - Phase 11A: the declared-enum null niche landed 2026-12-08 for the
   two-variant shape (one unit, one single-pointer payload; wider shapes
-  keep their tag — see the layout row). Real
+  keep their tag by design — see the layout row). Real
   runtime size
   classes landed 2026-12-08 (pooled bins to 64 KiB behind a sized free; the
   report's `size_class` mirrors the allocator's table), and the three
