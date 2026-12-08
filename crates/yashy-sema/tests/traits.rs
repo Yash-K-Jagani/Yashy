@@ -371,10 +371,10 @@ fn two_instantiations_produce_two_symbols_naming_their_impls() {
         .items
         .iter()
         .find_map(|item| match item {
-            HirItem::Fn(f) if f.name == "show_it_Point" => Some(format!("{f:?}")),
+            HirItem::Fn(f) if f.name == "show_it__Point" => Some(format!("{f:?}")),
             _ => None,
         })
-        .expect("a show_it_Point instantiation");
+        .expect("a show_it__Point instantiation");
     assert!(
         point_body.contains("Point.Show.show"),
         "the Point instantiation calls Point's impl: {point_body}"
@@ -383,10 +383,10 @@ fn two_instantiations_produce_two_symbols_naming_their_impls() {
         .items
         .iter()
         .find_map(|item| match item {
-            HirItem::Fn(f) if f.name == "show_it_Circle" => Some(format!("{f:?}")),
+            HirItem::Fn(f) if f.name == "show_it__Circle" => Some(format!("{f:?}")),
             _ => None,
         })
-        .expect("a show_it_Circle instantiation");
+        .expect("a show_it__Circle instantiation");
     assert!(
         circle_body.contains("Circle.Show.show"),
         "the Circle instantiation calls Circle's impl: {circle_body}"

@@ -89,18 +89,18 @@ fn a_generic_impl_registers_a_method_on_each_monomorph() {
     assert_eq!(
         emitted
             .iter()
-            .filter(|name| **name == "Box_i64.get")
+            .filter(|name| **name == "Box__i64.get")
             .count(),
         1,
-        "one Box_i64.get, got {emitted:?}"
+        "one Box__i64.get, got {emitted:?}"
     );
     assert_eq!(
         emitted
             .iter()
-            .filter(|name| **name == "Box_string.get")
+            .filter(|name| **name == "Box__string.get")
             .count(),
         1,
-        "one Box_string.get, got {emitted:?}"
+        "one Box__string.get, got {emitted:?}"
     );
 }
 
@@ -125,9 +125,9 @@ fn a_generic_enum_constructs_and_matches() {
     .expect("Maybe[int] constructs from its payload");
     let emitted = emitted_types(&hir);
     assert_eq!(
-        emitted.iter().filter(|name| name.as_str() == "Maybe_i64").count(),
+        emitted.iter().filter(|name| name.as_str() == "Maybe__i64").count(),
         1,
-        "one Maybe_i64 definition, got {emitted:?}"
+        "one Maybe__i64 definition, got {emitted:?}"
     );
 }
 
@@ -163,9 +163,9 @@ fn one_instantiation_emits_one_type_irrespective_of_use_count() {
     .expect("used twice, one monomorph");
     let emitted = emitted_types(&hir);
     assert_eq!(
-        emitted.iter().filter(|name| name.as_str() == "Pair_i64").count(),
+        emitted.iter().filter(|name| name.as_str() == "Pair__i64").count(),
         1,
-        "one Pair_i64 definition, got {emitted:?}"
+        "one Pair__i64 definition, got {emitted:?}"
     );
 }
 
@@ -179,12 +179,12 @@ fn two_instantiations_emit_two_types() {
     .expect("both instantiations");
     let emitted = emitted_types(&hir);
     assert!(
-        emitted.contains(&"Pair_i64".to_string()),
-        "Pair_i64 is emitted: {emitted:?}"
+        emitted.contains(&"Pair__i64".to_string()),
+        "Pair__i64 is emitted: {emitted:?}"
     );
     assert!(
-        emitted.contains(&"Pair_string".to_string()),
-        "Pair_string is emitted: {emitted:?}"
+        emitted.contains(&"Pair__string".to_string()),
+        "Pair__string is emitted: {emitted:?}"
     );
 }
 
@@ -245,7 +245,7 @@ fn two_instantiations_do_not_unify() {
     )
     .expect_err("Pair[string] is not a Pair[int]");
     assert!(
-        diags.iter().any(|d| d.message.contains("expected `Pair_i64`, found `Pair_string`")),
+        diags.iter().any(|d| d.message.contains("expected `Pair__i64`, found `Pair__string`")),
         "the two instantiations stay distinct: {diags:?}"
     );
 }
@@ -268,12 +268,12 @@ fn a_generic_type_inside_a_generic_function_monomorphises_per_t() {
         })
         .collect();
     assert!(
-        names.contains(&"first_i64"),
-        "first_i64 exists: {names:?}"
+        names.contains(&"first__i64"),
+        "first__i64 exists: {names:?}"
     );
     assert!(
-        names.contains(&"first_string"),
-        "first_string exists: {names:?}"
+        names.contains(&"first__string"),
+        "first__string exists: {names:?}"
     );
 }
 

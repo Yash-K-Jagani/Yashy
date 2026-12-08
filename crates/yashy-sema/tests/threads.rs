@@ -198,20 +198,22 @@ fn a_linear_container_cannot_cross_a_thread_boundary_yet() {
 }
 
 #[test]
-fn an_aggregate_cannot_hide_an_owned_handle() {
-    // The same reason a function value cannot be a field: the aggregate is
-    // copied by value and has no destructor, so a second copy would free the
-    // one handle twice. The supported spelling is an `int` handle.
-    assert_rejected(
-        "struct Buf { p: *mut int } fn main() { }",
-        "a struct field cannot hold `*mut int` yet",
+fn pointer_fields_are_admitted_but_pointer_wrappers_are_not() {
+    // Bare pointer fields/enum payloads ride the copy discipline (free
+    // exactly once through a bound copy; the verifier withholds
+    // bare-pointer facts where they are touched). A wrapper of a pointer
+    // is still refused: the aggregate is copied by value with no
+    // destructor, so a second copy would free the one handle twice.
+    assert!(
+        check("struct Buf { p: *mut int } fn main() { }").is_ok(),
+        "a bare pointer struct field is admitted"
+    );
+    assert!(
+        check("enum E { One(*mut int) } fn main() { }").is_ok(),
+        "a bare pointer enum payload is admitted"
     );
     assert_rejected(
         "struct Maybe { p: Option[*mut int] } fn main() { }",
         "a struct field cannot hold `Option[*mut int]` yet",
-    );
-    assert_rejected(
-        "enum E { One(*mut int) } fn main() { }",
-        "an enum field cannot hold `*mut int` yet",
     );
 }

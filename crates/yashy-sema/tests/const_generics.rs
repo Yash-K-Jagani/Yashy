@@ -81,7 +81,7 @@ fn a_generic_function_instantiates_per_const_value() {
     .expect("the const argument fixes the parameter and array length");
     let text = format!("{:?}", program.items);
     assert!(
-        text.contains("first_cint2") && text.contains("first_cint3"),
+        text.contains("first__cint2") && text.contains("first__cint3"),
         "one function per const value: {text}"
     );
 }
@@ -94,7 +94,7 @@ fn a_bracket_layout_query_names_an_instantiation() {
     )
     .expect("size_of[T]() names the instantiation");
     let text = format!("{:?}", program.items);
-    assert!(text.contains("Buffer_cint4"), "{text}");
+    assert!(text.contains("Buffer__cint4"), "{text}");
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn a_repr_c_const_buffer_keeps_its_abi_shape() {
     )
     .expect("the tag and the four bytes stay adjacent");
     let text = format!("{:?}", program.items);
-    assert!(text.contains("Buffer_cint4"), "{text}");
+    assert!(text.contains("Buffer__cint4"), "{text}");
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn a_const_binding_names_a_const_argument() {
     )
     .expect("a checked const int names the instantiation");
     let text = format!("{:?}", program.items);
-    assert!(text.contains("Buffer_cint16"), "{text}");
+    assert!(text.contains("Buffer__cint16"), "{text}");
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn a_const_fn_can_compute_a_const_argument() {
     )
     .expect("the folded const fn value is the array length");
     let text = format!("{:?}", program.items);
-    assert!(text.contains("Buffer_cint8"), "{text}");
+    assert!(text.contains("Buffer__cint8"), "{text}");
 }
 
 #[test]
