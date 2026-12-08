@@ -237,6 +237,51 @@ fn main() {
 }
 
 #[test]
+fn locking_a_mutex_field_then_awaiting_is_rejected() {
+    let source = "\
+async fn g() -> int { return 1; }
+struct Guard { handle: Mutex }
+async fn f() -> int {
+    let guard = Guard { handle: mutex_new() };
+    guard.handle.lock();
+    let n = g().await;
+    guard.handle.unlock();
+    return n;
+}
+fn main() { print(block_on(f())); }
+";
+    let report = verify_source(source);
+    for d in &report.diagnostics {
+        eprintln!("DIAG: code={:?} msg={}", d.code, d.message);
+    }
+    assert_eq!(codes(&report), vec!["E1702"]);
+}
+
+#[test]
+fn locking_two_mutex_fields_in_opposite_orders_is_rejected() {
+    let source = "\
+struct Guard { handle: Mutex }
+fn main() {
+    let a = Guard { handle: mutex_new() };
+    let b = Guard { handle: mutex_new() };
+    a.handle.lock();
+    b.handle.lock();
+    b.handle.unlock();
+    a.handle.unlock();
+    b.handle.lock();
+    a.handle.lock();
+    a.handle.unlock();
+    b.handle.unlock();
+}
+";
+    let report = verify_source(source);
+    for d in &report.diagnostics {
+        eprintln!("DIAG: code={:?} msg={}", d.code, d.message);
+    }
+    assert_eq!(codes(&report), vec!["E1704"], "{:?}", report.diagnostics);
+}
+
+#[test]
 fn waiting_without_a_generation_is_a_lint_warning() {
     let source = "\
 struct Condvar { id: int }

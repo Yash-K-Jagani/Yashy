@@ -1027,6 +1027,23 @@ fn first_arg_name(args: &[HirExpr]) -> Option<String> {
     match args.first()? {
         HirExpr::AddrOf { name, .. } => Some(name.clone()),
         HirExpr::Ident(path, ..) if path.len() == 1 => path.first().cloned(),
+        // A lock through a field (`self.handle.lock()`, `g.handle.lock()`)
+        // names its lock by the dotted path, so the hold walk tracks the
+        // same handle the binding-copy pattern (`const h = g.handle`) did.
+        HirExpr::FieldAccess { .. } => path_name(args.first().unwrap()),
+        _ => None,
+    }
+}
+
+/// The dotted name of a binding-or-field chain: `g`, `self.handle`,
+/// `a.b.c`. `None` outside a name-rooted chain.
+fn path_name(expr: &HirExpr) -> Option<String> {
+    match expr {
+        HirExpr::Ident(path, ..) => Some(path.join(".")),
+        HirExpr::FieldAccess { base, field, .. } => {
+            Some(format!("{}.{}", path_name(base)?, field))
+        }
+        HirExpr::Move(inner, ..) => path_name(inner),
         _ => None,
     }
 }
