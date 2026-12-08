@@ -1,0 +1,19 @@
+// `Task` handles as slice elements: indexing binds a copy of the task,
+// which is awaited exactly once through that copy.
+
+async fn g() -> int { return 41; }
+
+async fn main_task() -> int {
+    let jobs = []Task[int] { g(), g() };
+    let total = 0;
+    if let Some(t) = jobs[0] {
+        total = total + t.await;
+    }
+    if let Some(t) = jobs[1] {
+        total = total + t.await;
+    }
+    jobs.free();
+    return total;
+}
+
+fn main() { print(block_on(main_task())); }

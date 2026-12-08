@@ -621,6 +621,12 @@ fn awaiting_a_locally_bound_task_at_top_level() {
 }
 
 #[test]
+fn tasks_in_a_slice_await_through_index_copies() {
+    let output = build_and_run("task_slice");
+    assert_eq!(stdout_of(&output), "82\n");
+}
+
+#[test]
 fn a_mutex_field_is_admitted_but_other_handles_are_not() {
     let output = build_and_run("mutex_field");
     assert_eq!(stdout_of(&output), "2\n");
