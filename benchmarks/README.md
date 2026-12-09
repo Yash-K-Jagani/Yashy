@@ -593,6 +593,30 @@ pass). This row is the clearest example of what the check costs and of what the
 opt-out is for: see [what the check
 costs](../README.md#what-the-check-costs).
 
+**Interleaved checked-vs-wrapping at `x86-64-v3` (2026-12-09).** The plan's
+`loop` row asks for the checked binary against the wrapping one, measured
+interleaved on both operating systems. Both binaries were built from one
+compiler with `-O2 --cpu=x86-64-v3`; 21 rounds alternated their order (the
+second binary first on odd rounds), after two warm-up runs each. The ratio is
+the median of the per-round checked/wrapping ratios, and the two programs print
+the same value (`29999999900000000`), so the comparison is one loop.
+
+| Host | Checked median | Wrapping median | Ratio (min–max) |
+|---|---:|---:|---:|
+| Windows, 12-core | 187.7 ms | 66.7 ms | **2.792** (2.433–3.311) |
+| Linux (WSL), 12-core | 174.0 ms | 59.0 ms | **2.983** (2.431–3.414) |
+
+The 1.2× bound is **not met** and the row stays open with a measured gap
+rather than an unmeasured claim. The cause is the one this section already
+named: at `x86-64-v3` the wrapping loop vectorises (four `i64` adds per
+instruction) and the checked loop cannot, because the accumulator's
+per-iteration overflow check is a potentially-faulting branch in the body.
+The index and loop-bound checks are already elided (the `bounds` pass proves
+`0..n`), so what remains is the accumulator check. Closing the row needs the
+check hoisted out of the loop or widened and checked once, with the trap still
+reported for an overflow — that is the "hoist, do not delete" half of the codegen
+plan, not another measurement.
+
 ### `float` — 100,000,000 iterations
 
 | Language | min ms | median ms | ns/iteration |

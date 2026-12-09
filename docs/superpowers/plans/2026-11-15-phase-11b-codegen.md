@@ -115,6 +115,16 @@ measured row, not a default someone turned on.
   on one row that loses another is not a win.
   *Owed as of 2026-11-26:* the benchmark rows need interleaved Windows and Linux
   runs, which this host cannot supply.
+  *Measured 2026-12-09:* both rows are now interleaved on Windows and Linux.
+  `fib` closed at 1.05–1.07 startup-adjusted (see `docs/gates.md`). `loop` at
+  `-O2 --cpu=x86-64-v3` measured 2.792× on Windows (187.7 vs 66.7 ms) and
+  2.983× on Linux/WSL (174.0 vs 59.0 ms), 21 alternating rounds, median of
+  per-round ratios; both programs print the same value. The 1.2× gate is
+  **not** met: the index and loop-bound checks are elided, but the
+  accumulator's per-iteration check blocks vectorisation at v3. The row stays
+  open with the measured gap; closing it needs the accumulator check hoisted
+  or widened and checked once (Step 2's "hoist, do not delete" half).
+  Recorded in `benchmarks/README.md`.
 
 - [x] **Step 4: Commit.**
 

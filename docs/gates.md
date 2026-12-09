@@ -1487,6 +1487,19 @@ claimed green here.
   2026-12-08: `yashy_cache::remote` + `yashyc cache serve` +
   `--cache-remote`, read-through and verified — see the remote-cache
   test.)
+  **The `loop` measurement half closed 2026-12-09**, leaving the
+  optimization open and named: the checked and wrapping binaries were
+  built with one compiler at `-O2 --cpu=x86-64-v3` and alternated over
+  21 interleaved rounds (median of per-round ratios) — Windows 187.7 vs
+  66.7 ms, **2.792×** (2.433–3.311); Linux/WSL 174.0 vs 59.0 ms,
+  **2.983×** (2.431–3.414); both print `29999999900000000`. The 1.2×
+  bound in the 11B plan is not met: at `x86-64-v3` the wrapping loop
+  vectorises and the checked loop cannot, because the accumulator's
+  per-iteration check is a faulting branch in the body. Index and
+  loop-bound checks are already elided by the `bounds` pass, so the
+  remaining fix is hoisting the accumulator check out of the loop or
+  widening and checking once (the "hoist, do not delete" half), with
+  the trap still reported. Recorded in `benchmarks/README.md`.
   Landed 2026-12-08 from this list: loop-check hoisting for range loops
   (the contracts walk proves `for i in 0..xs.len()` indices in range,
   so the check is deleted rather than merely unreported) and the
