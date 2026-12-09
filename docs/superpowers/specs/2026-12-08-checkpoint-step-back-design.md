@@ -213,6 +213,18 @@ channel decisions, and the debugger cannot name what it stopped on.
    trace, so an editor session steps backward without the original
    process. Gate: a DAP-level test driving launch-on-trace,
    reverseContinue, and a variables read at the earlier stop.
+   *Adapter landed 2026-12-08:* `yashy-lsp --dap` builds once, records
+   one deterministic run, and every stop re-executes to one event
+   sequence after verifying the recorded prefix. `stepBack` moves one
+   event, `reverseContinue` to the previous lock/channel hand-off
+   (refusing by name when there is none), the scheduler scope exposes
+   the runtime dump, and each stop reports its replay count and wall
+   time. `cargo test -p yashy-lsp --test reverse_step` pins the step
+   sequences and requires the same event to expose identical state
+   from both directions. Hosting the in-process ring in a live
+   debuggee session — so a backward step restores the nearest
+   checkpoint instead of replaying from event 0 — remains phase 3's
+   open half.
 
 Each phase lands on its own, in order; phase 1 is useful without 2
 and 3, which is why it goes first. The phase 10 gate row

@@ -56,6 +56,41 @@ stderr, so stdout stays available to the program being debugged.
   is opt-in: set `YASHY_LLDB_TEST=1` (CI does) and a host without LLDB prints a
   skip note instead of failing.
 
+## Deterministic reverse stepping (DAP)
+
+`yashy-lsp --dap` speaks the Debug Adapter Protocol over stdio. You give it a
+program, and it records one run under the deterministic scheduler; every stop
+then re-executes that run up to one event and verifies the recorded prefix
+before showing state, so a divergence is a refusal naming the event rather
+than a guess.
+
+```json
+{ "type": "request", "seq": 1, "command": "launch",
+  "arguments": { "program": "main.ya" } }
+```
+
+`stepBack` moves one event earlier, `reverseContinue` moves to the previous
+lock or channel hand-off (and refuses when there is none), and `next`/`stepIn`
+move one event later. Each `stopped` event carries a `_yashy` block with the
+event sequence, the replayed event count and the wall time, so the cost of a
+backward step is measured rather than hidden. The `scheduler` scope is the
+runtime's own dump: the virtual clock, each task's state (and which channel,
+join or timer it is blocked on), channel contents and mutex holders. That is
+what makes a concurrency bug visible — at a channel send you see the receiver
+blocked with its queue, and at a lock acquire you see the holder.
+
+The adapter steps by restart-and-replay, not by snapshot: `yashyc record`'s
+trace file plus re-execution is enough, and no checkpoint is serialized. The
+runtime's in-process checkpoint ring (see `docs/gates.md`) is what a future
+live-session adapter would host to bound the work of a backward step; today a
+step at event N replays N events, and the `_yashy.replayed` field says so.
+Source-level variables are native-debugger work (`yashyc debug` and LLDB);
+the DAP exposes the scheduler, not DWARF locals.
+
+The gate is `cargo test -p yashy-lsp --test reverse_step`: a scripted session
+steps forward and backward over a recorded run and requires the same event to
+expose identical scheduler state from both directions.
+
 ## What is not there yet
 
 - A scripted debugger session is not part of the default test run: it needs

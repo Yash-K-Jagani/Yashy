@@ -1111,8 +1111,20 @@ claimed green here.
   absolute stack and heap addresses, so it is only restorable in the
   process that took it. The trace therefore stays schema 1, and
   `yashyc replay --to` keeps restarting from event 0
-  (restart-and-replay). Still open in this row: DAP reverse stepping
-  (phase 3) driving the ring in a live session, the toolchain archive
+  (restart-and-replay). **DAP adapter landed 2026-12-08:**
+  `yashy-lsp --dap` builds once, records one deterministic run, and
+  every stop re-executes to one event sequence after verifying the
+  recorded prefix; `stepBack`/`reverseContinue` walk backward by
+  restart-and-replay (`reverseContinue` to the previous lock or channel
+  hand-off, refusing by name when there is none), the `scheduler` scope
+  is the runtime's task/channel/mutex dump, and each stop's `_yashy`
+  block reports the event sequence, replayed count and wall time.
+  `cargo test -p yashy-lsp --test reverse_step` pins the sequences and
+  requires the same event to expose identical state from both
+  directions. Still open in this row: hosting the ring in a live
+  debuggee session so a backward step restores the nearest checkpoint
+  instead of replaying from event 0, DAP source variables (native
+  `yashyc debug` reads DWARF; the DAP does not), the toolchain archive
   hash above, and the schema-2 question recorded as settled against
   serialized checkpoints (same address fact). Two boundaries are named, not hidden:
   retained frees mean a checkpoint session holds freed memory until it

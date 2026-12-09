@@ -1568,6 +1568,22 @@ Execs the sibling `yashy-lsp` binary on stdio, so an editor needs one
 command. A missing sibling exits 2 naming the path; the server's exit code
 is propagated. `yashyc doctor` reports the lookup.
 
+## `yashy-lsp --dap`
+
+The same binary, in Debug Adapter Protocol mode: an editor's debugger points
+at `yashy-lsp --dap` and sends `launch` with the `.ya` source (and optionally a
+`trace` written by `yashyc record`). The adapter builds the program once,
+records one deterministic run, and every stop re-executes the program under the
+deterministic scheduler up to one event, verifying the recorded prefix before
+showing state. `stepBack` and `reverseContinue` therefore walk backward by
+restart-and-replay — `reverseContinue` lands on the previous lock or channel
+event and refuses by name when there is none — and each stop's `_yashy` block
+reports the event sequence, how many events were replayed and the wall time.
+The `scheduler` scope exposes the runtime's task, channel and mutex dump at the
+stop. `continue` runs to the end. Source-level variables are not claimable
+through the DAP yet; use `yashyc debug` and LLDB for those. See
+[debugging](debugging.md#deterministic-reverse-stepping-dap).
+
 ## `yashyc profile <file.ya>`
 
 Builds and runs the program, printing the measured wall time. A recorded
