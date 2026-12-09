@@ -1121,12 +1121,17 @@ claimed green here.
   block reports the event sequence, replayed count and wall time.
   `cargo test -p yashy-lsp --test reverse_step` pins the sequences and
   requires the same event to expose identical state from both
-  directions. Still open in this row: hosting the ring in a live
-  debuggee session so a backward step restores the nearest checkpoint
-  instead of replaying from event 0, DAP source variables (native
-  `yashyc debug` reads DWARF; the DAP does not), the toolchain archive
-  hash above, and the schema-2 question recorded as settled against
-  serialized checkpoints (same address fact). Two boundaries are named, not hidden:
+  directions. The adapter does not host the in-process ring by design:
+  a checkpoint restore deliberately excludes main's stack and context
+  (main drives the rewind), so it cannot move main's source position —
+  and an editor's step-back must move main, which is the whole point.
+  Editor step-back is therefore restart-and-replay, and each stop
+  reports the replay cost. The ring stays the runtime primitive for an
+  in-process, worker-focused session. Still open in this row: DAP
+  source variables (native `yashyc debug` reads DWARF; the DAP does
+  not), the toolchain archive hash above, and the schema-2 question
+  recorded as settled against serialized checkpoints (same address
+  fact). Two boundaries are named, not hidden:
   retained frees mean a checkpoint session holds freed memory until it
   ends, and only blocks that move through the runtime's allocation
   interface are catalogued (FFI memory is outside it by design).
@@ -1418,10 +1423,14 @@ claimed green here.
   closed 2026-11-29 (`audit --alloc` reports zero direct-libc sites); the
   trait, size classes and the stack-promoted view ship; the 1M-key map row and
   the two-OS startup gate have the dated rows above. Still owed and named, not
-  dropped: a used niche for declared enums (Task 1 Step 2; `Option[*mut T]`
-  gained the null niche 2026-12-08 — bare pointer, the encoding FFI already
-  used — but declared enums keep their tag: pointer payloads were admitted
-  2026-12-08, the niche encoding for them was not). Landed since: real
+  dropped: a used niche for declared enums (Task 1 Step 2). The null
+  niche landed for `Option[*mut T]`/`Option[*const T]`/`Option[CPtr]`
+  on 2026-12-08, and declared enums followed the same day for the
+  two-variant shape — one unit variant plus one single-pointer payload
+  stores no tag (see the layout row above). Wider pointer shapes keep
+  their tag by design, because one null pattern can name only one unit
+  variant and pointer tagging to mint more is an explicit 11A
+  non-goal. Landed since: real
   runtime size
   classes (2026-12-08 — pooled
   bins to 64 KiB behind a sized free, and the report's `size_class` now

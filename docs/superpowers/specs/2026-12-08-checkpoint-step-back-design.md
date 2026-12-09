@@ -193,9 +193,10 @@ channel decisions, and the debugger cannot name what it stopped on.
    liveness: frees are retained while tracking, a capture copies live
    block bytes, the size-class bins and the leak counter, and a restore
    copies them back and releases the blocks allocated after the capture.
-   Remaining for
-   2b: DAP reverse stepping (phase 3) driving the in-process ring, and
-   the trace-format question. *Ring landed 2026-12-08 (POSIX):*
+   Remaining for 2b: the trace-format question, settled below (schema 1,
+   no serialized checkpoints). DAP reverse stepping (phase 3) landed
+   separately over restart-and-replay, not by hosting this ring. *Ring
+   landed 2026-12-08 (POSIX):*
    `yashy_sched_checkpoint_ring_configure/note/nearest` takes a
    checkpoint every N trace events, stops at the byte budget or the
    64-slot ring, and returns the nearest checkpoint at or before a
@@ -221,10 +222,12 @@ channel decisions, and the debugger cannot name what it stopped on.
    the runtime dump, and each stop reports its replay count and wall
    time. `cargo test -p yashy-lsp --test reverse_step` pins the step
    sequences and requires the same event to expose identical state
-   from both directions. Hosting the in-process ring in a live
-   debuggee session — so a backward step restores the nearest
-   checkpoint instead of replaying from event 0 — remains phase 3's
-   open half.
+   from both directions. The adapter does not host the ring: a restore
+   excludes main's stack and context (main drives the rewind), so a
+   live session could not step main backward, and an editor's step-back
+   must move main. Restart-and-replay is the phase-3 mechanism; the ring
+   stays the in-process primitive for a worker-focused session. Phase 3
+   is met.
 
 Each phase lands on its own, in order; phase 1 is useful without 2
 and 3, which is why it goes first. The phase 10 gate row

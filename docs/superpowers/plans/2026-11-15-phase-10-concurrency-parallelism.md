@@ -276,8 +276,11 @@ the AI phase's reproducible agent runs.
   carried forward in `docs/gates.md`.
   *Update 2026-12-01:* I/O redaction (`record::redact`, on by default) and the
   compiler content hash in the header (with a matching refusal in `replay`) are
-  now closed and tested; only checkpoint backward stepping and the toolchain
-  archive hash remain, both in `docs/gates.md`.
+  now closed and tested. *Update 2026-12-08:* backward stepping landed in two
+  pieces — the runtime's in-process checkpoint ring (POSIX) and the DAP adapter
+  (`yashy-lsp --dap`, `cargo test -p yashy-lsp --test reverse_step`), which
+  steps backward by restart-and-replay because a restore excludes main's stack
+  and context. The toolchain archive hash remains in `docs/gates.md`.
 - [x] **Step 2: A trace is a program, not a log.** Replay drives the same runtime
   through recorded nondeterminism (scheduler choices, syscall results, clock,
   RNG, address-space layout) and asserts that unrecorded nondeterminism is
@@ -292,6 +295,16 @@ the AI phase's reproducible agent runs.
   lock state and channel state are in the checkpoint; a step backward costs
   bounded work and is measured. A debugger UI that asks for a step the trace
   cannot prove is refused, never shown as a guess.
+  *Update 2026-12-08:* the ring
+  (`yashy_sched_checkpoint_ring_configure/note/nearest`, POSIX) captures every
+  N trace events with a byte budget, rewinds to the nearest checkpoint at or
+  before a target and reports the replay distance; `cargo test -p
+  yashy-runtime --test sched` proves the rewound replay reaches the same
+  state. The editor surface is `yashy-lsp --dap` over restart-and-replay
+  (`cargo test -p yashy-lsp --test reverse_step`), because a restore excludes
+  main's stack and context — main drives the rewound execution — so a live
+  session could not step main backward. Checkpoints are never serialized into
+  the trace (absolute addresses are process-local); the trace stays schema 1.
 - [x] **Step 4: Redaction and size are part of the format.** Every recorded I/O
   buffer, environment value, path and argument is redacted by capability and by
   user-declared secret keys before it is written; a `--record-secrets=no`
